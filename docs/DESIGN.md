@@ -15,19 +15,55 @@ without the PS4 compatibility layer AstroBotVR2 needs.
   addresses are per firmware.
 - Published tables stop at 13.60. None of the three projects has a 14.23 profile.
 
+- VIVR on a flat PS5 title: `EnableVrMode` answered `0x80290019` with the attribute set, until the output service was
+  patched. One of its checks concerns a TV output that is not in the default format; that title ran at 120 Hz with HDR.
+  Whether RE2 at 60 Hz without HDR passes is not known.
+- `libSceVideoOut` keeps its own copy of the attribute, so it is better set before the game opens its output.
+
+## What RE2 itself offers (static analysis of the analysed build)
+
+- The engine's VR classes are there (`via.vr.*`, `via.hid.hmd.Morpheus`), but the device side is stubbed and the renderer
+  never refers to them. There is no built-in VR mode to switch on. The executable does not import the headset libraries.
+- **Camera.** One function builds the projection matrix, `exe+0x1ea19f0` (output matrix, `via.Camera`), and one the view
+  matrix, `exe+0x1ea1820`. Both the game and the renderer call them, some forty places in all.
+- **Picture.** Three TV buffers are registered at `exe+0x2b6ebc4`, tiled, with colour compression metadata. The format is
+  `0x8100000000000000` in SDR and `0x8100070400000000` in what looks like the HDR path. Flips go through the GPU command buffer
+  (`sceAgcDcbSetFlip`), not `sceVideoOutSubmitFlip`. The compression means the headset can't be assumed to read these
+  buffers as they are: the frame may have to be copied or decompressed first.
+
+## Decision: two cameras in one frame
+
+Each eye gets its own camera and half of the picture, at 60 frames per second, which the headset shows at 120 Hz. The
+split-screen co-op port of this same build already draws two cameras at 59.9 to 60 fps on a PS5 Pro. The resolution per
+eye that this leaves in VR still has to be measured. Alternate eyes, or one view plus depth, are the fallbacks.
+
+## Stage 1: test picture
+
+`re2vr1.elf` waits for RE2 to open, sets the attribute in the kernel's record of the process (gone when the game
+closes, nothing on disk changes), and starts a module in the game that brings the headset up, shows a picture for 30
+seconds and shuts down. The output service is not patched. It answers, by exit code:
+
+| Result | Meaning | Next |
+|---|---|---|
+| 10 | picture shown | stage 2: put the game's frame there |
+| 11 | libraries do not see a PS VR2 title | set the attribute before launch, in the app database |
+| 12 | output refused | find how the output service decides on 14.23 |
+| 13 | headset not opened | turn it on and repeat |
+| 14 | another step failed | see the report: memory, tracker or reprojection |
+
+The picture has a grid by viewing angle, a yellow disc meant to appear 1.5 m away, a red square only for the left eye, a
+blue one only for the right, red/green/blue/white patches and a white mark that runs once a second. It follows the head
+for 10 seconds and then stays in place.
+
+`make test` runs the same loader and module on a PC against a simulated game and headset. That checks order, parameters,
+clean-up and the removal of the hook; it can't tell what a real console answers.
+
 ## Open questions, in order
 
-1. **Exports on 14.23.** The probe takes them from the kernel's copy of the module's symbol table, so no decrypted
-   library is needed. Internal, non-exported functions are not covered.
-2. **The output gate.** Does 14.23 refuse a flat title as 13.60 does, and can the game be classified as a VR title at
-   launch instead of patching the service?
-3. **Memory.** VIVR measured about 153 MB for the headset's buffers. RE2's free direct memory is unknown.
-4. **Stereo.** Candidates:
-   - the engine draws two cameras in one frame, one per half of the picture;
-   - alternate eyes on successive frames, as REFramework offers on PC;
-   - one view plus depth, as VIVR does.
-
-   The first two give each eye its own real view. The choice depends on measured frame rate.
+1. **The output gate** on 14.23, for a title launched as flat. Stage 1 answers it.
+2. **Memory.** The headset needs about 150 MB. Stage 1 reports the largest free block and which request fails.
+3. **Reading the game's frame**: compression, and which buffer is current.
+4. **Resolution per eye** that keeps 60 fps with two cameras.
 
 ## Safety rules
 

@@ -2,14 +2,15 @@
 
 Resident Evil 2 (2019) in the PlayStation VR2 on a jailbroken PS5: single player, stereo 3D, head tracking.
 
-> **Early work.** Nothing here shows a picture in the headset yet. The first piece is a read-only probe.
+> **Early work.** Nothing here has shown a picture in the headset yet. There is a read-only probe and a test picture,
+> neither run on a console so far.
 
 ## Plan
 
 | Stage | Goal | Status |
 |---|---|---|
 | 0 | Survey: headset library, its exports and the game's classification on the console's firmware | probe ready, not run yet |
-| 1 | A test picture in the headset from inside the game | |
+| 1 | A test picture in the headset from inside the game | written, passes on a simulated headset, not run on a console yet |
 | 2 | The game's own picture on a large virtual screen | |
 | 3 | One view per eye, and the head moving the camera | |
 | 4 | First person, menus and HUD, comfort options | |
@@ -27,6 +28,17 @@ classified the game. It never reads code and never writes to the game or the sys
     python3 tools/exports.py vr_PPSAxxxxx.txt         # names the exports in a report
 
 Firmware 14.23 needs ps5-payload-sdk at commit `dfcd88c` or later.
+
+## Test picture
+
+`re2vr1.elf` shows a test picture on the PS VR2 for 30 seconds from inside RE2 and then removes itself. Only the build
+`PPSA04288` with 80165 types is accepted. Turn HDR off and set the console to 60 Hz first.
+
+1. With RE2 **closed**, send the payload.
+2. Open RE2 when the notification asks for it, turn the headset on and stay in the main menu.
+3. After a minute the test starts. The report is `/data/re2vr/re2vr1.txt`.
+
+`make test` runs it on a PC against a simulated game and headset (needs the SDK and a C compiler).
 
 ## Credits and license
 

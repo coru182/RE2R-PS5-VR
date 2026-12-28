@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/* Notifications. Plain ASCII: the console's font handles it everywhere. */
+#ifdef SPANISH
+#define T_CLOSE_FIRST "RE2 ya esta abierto. Cerralo y manda esto de nuevo desde el menu de la consola."
+#define T_OPEN_NOW "Listo. Abri RE2 ahora, prende el visor y quedate en el menu principal."
+#define T_TIMEOUT "RE2 no se abrio a tiempo. No se modifico nada."
+#define T_MARKED "RE2 detectado y marcado para PS VR2. Quedate en el menu: la prueba arranca en 1 minuto."
+#define T_STARTING "Arranca la prueba. Ponete el visor: la imagen dura unos 30 segundos."
+#define T_OTHER_BUILD "No es la version de RE2 analizada. No se toco el juego."
+#define T_DIRTY "RE2 ya tiene otro mod cargado. Cerralo y repeti sin otros mods."
+#define T_FAILED "La prueba no pudo arrancar. El motivo esta en"
+#define T_OK "Se mostro la imagen en el visor. Pasame"
+#define T_STOPPED "La prueba se detuvo sin imagen. El motivo esta en"
+#define T_REFUSED "La consola no le dio el visor al juego. Pasame"
+#define T_HEADSET "No encontre el visor prendido. El detalle esta en"
+#define T_GAME_CLOSED "RE2 se cerro durante la prueba. Pasame"
+#define T_STUCK "La prueba quedo trabada. Cerra RE2 y pasame"
+#else
+#define T_CLOSE_FIRST "RE2 is already open. Close it and send this again from the home screen."
+#define T_OPEN_NOW "Ready. Open RE2 now, turn the headset on and stay in the main menu."
+#define T_TIMEOUT "RE2 was not opened in time. Nothing was changed."
+#define T_MARKED "RE2 found and marked for PS VR2. Stay in the menu: the test starts in 1 minute."
+#define T_STARTING "The test is starting. Put the headset on: the picture lasts about 30 seconds."
+#define T_OTHER_BUILD "This is not the RE2 build that was analysed. The game was not touched."
+#define T_DIRTY "RE2 already has another mod loaded. Close it and repeat without other mods."
+#define T_FAILED "The test could not start. The reason is in"
+#define T_OK "The picture was shown in the headset. Report:"
+#define T_STOPPED "The test stopped without a picture. The reason is in"
+#define T_REFUSED "The console did not give the headset to the game. Report:"
+#define T_HEADSET "No headset turned on. Details in"
+#define T_GAME_CLOSED "RE2 closed during the test. Report:"
+#define T_STUCK "The test got stuck. Close RE2. Report:"
+#endif
