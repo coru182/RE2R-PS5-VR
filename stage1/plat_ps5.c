@@ -5,6 +5,7 @@
 #include <sys/sysctl.h>
 #include <sys/types.h>
 #include <sys/user.h>
+#include <fcntl.h>
 #include <unistd.h>
 
 #include <ps5/kernel.h>
@@ -12,6 +13,7 @@
 
 #include "plat.h"
 
+#define PROC_DYNLIB 0x3e8 /* struct proc: loaded modules (ps5-payload-sdk, crt/kernel.c) */
 #define INFO_TITLE 0x10
 #define INFO_ATTR3 0x4c
 #define ATTR3_VR2 0x400u
@@ -44,7 +46,15 @@ int plat_find(const char *title) {
     return pid;
 }
 
-uint64_t plat_base(int pid) { return (uint64_t)kernel_dynlib_mapbase_addr(pid, 0); }
+uint64_t plat_base(int pid) {
+    /* The SDK follows the module list without looking: a process that is still starting has none, and
+     * following a null pointer in the kernel would bring the console down. */
+    uint64_t list = 0;
+    const intptr_t kproc = kernel_get_proc(pid);
+    if (!kproc || kernel_copyout(kproc + PROC_DYNLIB, &list, sizeof list) || list >> 47 != 0x1ffff)
+        return 0;
+    return (uint64_t)kernel_dynlib_mapbase_addr(pid, 0);
+}
 
 bool plat_peek(int pid, uint64_t at, void *to, size_t n) {
     for (size_t i = 0; i < n;) {
@@ -142,6 +152,38 @@ int plat_mark_vr2(int pid) {
     return attr3 & ATTR3_VR2 ? 1 : -1;
 }
 
+void plat_system_log(void) {
+    static const char *const words[] = {"VR", "vr", "Hmd", "hmd", "HMD", "ayout", "AvControl", "HEAD", "inematic", "2port"};
+    static int fd = -2, lines;
+    static char line[300];
+    static size_t len;
+    char b[4096];
+    if (fd == -2)
+        say("system log: %s", (fd = open("/dev/klog", O_RDONLY | O_NONBLOCK)) < 0 ? "not available" : "open");
+    if (fd < 0)
+        return;
+    for (int t = 0; t < 32; t++) {
+        const ssize_t n = read(fd, b, sizeof b);
+        if (n <= 0)
+            return;
+        for (ssize_t i = 0; i < n; i++) {
+            if (b[i] != '\n') {
+                if (len < sizeof line - 1 && b[i] >= ' ' && b[i] < 127)
+                    line[len++] = b[i];
+                continue;
+            }
+            line[len] = 0;
+            len = 0;
+            bool keep = false;
+            for (size_t w = 0; w < sizeof words / sizeof *words && !keep; w++)
+                keep = strstr(line, words[w]) != NULL;
+            if (keep && lines < 600) {
+                lines++;
+                say("  sys| %s", line);
+            }
+        }
+    }
+}
 void plat_sleep(unsigned ms) { usleep(ms * 1000); }
 void plat_notify(const char *text) {
     static Note n;

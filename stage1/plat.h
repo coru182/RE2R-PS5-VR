@@ -16,6 +16,8 @@ bool plat_exec(int pid, uint64_t at, size_t n);                    /* makes memo
 uint64_t plat_sym(int pid, const char *lib, const char *name);
 /* Sets the PS VR2 bit in the kernel's record of the title. 1 = set, 0 = it was there, -1 = not done */
 int plat_mark_vr2(int pid);
+/* Adds to the report what the system has logged about the headset and the output since the last call. */
+void plat_system_log(void);
 void plat_sleep(unsigned ms);
 void plat_notify(const char *text);
 uint32_t plat_firmware(void);

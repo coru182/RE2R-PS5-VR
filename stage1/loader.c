@@ -3,6 +3,8 @@
  *
  *  1. Waits for RE2 to be opened and marks it as a PS VR2 title in the kernel's record of the
  *     process. It lasts until the game closes; nothing on disk changes.
+ *     At the same moment it makes the game leave memory for the headset: the renderer takes all the
+ *     direct memory that is free when it starts, and it is told that there is a little less.
  *  2. Checks that it is the build that was analysed, by its data.
  *  3. Hooks one per-frame function, which asks for memory and starts the module (vr.c).
  *  4. Finds the headset libraries' functions for the module and writes down what it reports.
@@ -20,7 +22,7 @@
 #include "shared.h"
 #include "text.h"
 
-#define VERSION "1"
+#define VERSION "2"
 #ifndef MENU_WAIT_S
 #define MENU_WAIT_S 60
 #endif
@@ -40,6 +42,12 @@
 #define CAVE_AT 0x5a18400ull    /* free space after the code */
 #define UPDATE_AT 0x9cab80ull   /* InputSystem:update, once per frame */
 #define UPDATE_ID 140325u
+/* The renderer's start asks how much direct memory is free and takes it all. */
+#define ASK_AT 0x2b6d2d2ull  /* its call to sceKernelAvailableDirectMemorySize */
+#define ASK_FN 0x5a15c00ull  /* that import */
+#define ASK_STUB 0x5a18380ull /* free space after the code */
+#define RESERVE (256u << 20)
+static const uint8_t ASK_CODE[5] = {0xE8, 0x29, 0x89, 0xEA, 0x02};
 static const uint8_t UPDATE_HEAD[8] = {0x55, 0x48, 0x89, 0xE5, 0x41, 0x57, 0x41, 0x56};
 
 _Static_assert(BRIDGE_SIZE == B_SIZE && BRIDGE_PAGES * 4096 == B_USED, "bridge.h");
@@ -66,7 +74,7 @@ void say(const char *f, ...) {
 static int end(int r, const char *text, const char *detail) {
     char s[400];
     say("RESULT %d: %s", r, detail);
-    snprintf(s, sizeof s, "re2vr1: %s %s", text, r ? path : "");
+    snprintf(s, sizeof s, "re2vr1 v" VERSION ": %s %s", text, r ? path : "");
     plat_notify(s);
     if (report)
         fclose(report);
@@ -83,6 +91,50 @@ static bool same_game(void) {
     if (table < base)
         table += base + TDB_AT;
     return plat_read(pid, table + UPDATE_ID * 16ull + 8, &fn, 8) && fn == base + UPDATE_AT;
+}
+
+static void rel32(uint8_t *at, uint64_t next, uint64_t to) {
+    const int32_t d = (int32_t)(to - next);
+    memcpy(at, &d, 4);
+}
+/* Has to happen between the game's start and its renderer's: a race of a few seconds. */
+static bool reserve_memory(void) {
+    uint8_t code[5], stub[] = {0x41, 0x50,                   /* push r8 (where the size goes) */
+                               0xE8, 0, 0, 0, 0,             /* the original call */
+                               0x41, 0x58,                   /* pop r8 */
+                               0x49, 0x81, 0x28, 0, 0, 0, 0, /* sub qword [r8], RESERVE */
+                               0xC3};
+    const uint32_t less = RESERVE;
+    uint32_t h[5];
+    int t = 0;
+    for (; t < 4000; t++, plat_sleep(5)) { /* wait for the executable to be in memory */
+        base = plat_base(pid);
+        if (base && plat_read(pid, base + TDB_AT, h, sizeof h) && !memcmp(h, "TDB", 4) && plat_peek(pid, base + ASK_AT, code, 5))
+            break;
+        if (t % 200 == 199 && plat_find(TITLE) != pid)
+            return false;
+    }
+    if (t == 4000 || h[1] != 70 || h[3] != N_TYPES || h[4] != N_METHODS || memcmp(code, ASK_CODE, 5)) {
+        say("memory: the place to change is not as expected, left alone");
+        return false;
+    }
+    rel32(stub + 3, base + ASK_STUB + 7, base + ASK_FN);
+    memcpy(stub + 12, &less, 4);
+    rel32(code + 1, base + ASK_AT + 5, base + ASK_STUB);
+    if (!plat_write(pid, base + ASK_STUB, stub, sizeof stub) || !plat_write(pid, base + ASK_AT + 1, code + 1, 4))
+        return false;
+    say("memory: the game will leave %u MB free (ready after %d ms)", RESERVE >> 20, t * 5);
+    return true;
+}
+/* The renderer asks once, at its start; afterwards the call goes back as it was. */
+static void restore_memory_call(void) {
+    say("memory: the call is %s", plat_write(pid, base + ASK_AT + 1, ASK_CODE + 1, 4) ? "back as it was" : "NOT back");
+}
+static void wait_ms(unsigned ms) {
+    for (unsigned i = 0; i <= ms; i += 100) {
+        plat_system_log();
+        plat_sleep(100);
+    }
 }
 
 static bool set(uint64_t v) { return plat_write(pid, slot, &v, 8); }
@@ -159,7 +211,8 @@ static uint32_t drain(uint64_t mem, uint32_t from, uint32_t to) {
 static int wait_for_game(void) {
     if (plat_find(TITLE))
         return end(1, T_CLOSE_FIRST, "the game was already open");
-    plat_notify("re2vr1: " T_OPEN_NOW);
+    plat_notify("re2vr1 v" VERSION ": " T_OPEN_NOW);
+    plat_system_log();
     for (int i = 0; i < 9000 && !(pid = plat_find(TITLE)); i++)
         plat_sleep(20);
     if (!pid)
@@ -173,10 +226,13 @@ static int wait_for_game(void) {
     }
     if (marked < 0)
         return end(1, T_FAILED, "the game could not be marked as a PS VR2 title. Nothing was changed.");
-    plat_notify("re2vr1: " T_MARKED);
-    plat_sleep(MENU_WAIT_S * 1000);
+    if (!reserve_memory())
+        return end(1, T_OTHER_BUILD, "the game's start is not as analysed");
+    plat_notify("re2vr1 v" VERSION ": " T_MARKED);
+    wait_ms(MENU_WAIT_S * 1000);
     if (plat_find(TITLE) != pid)
         return end(1, T_GAME_CLOSED, "the game closed before the test");
+    restore_memory_call();
     return 0;
 }
 
@@ -192,6 +248,7 @@ static int follow(uint64_t mem) {
         quiet = h.log_len == last_log ? quiet + 1 : 0;
         last_log = h.log_len;
         seen = drain(mem, seen, h.log_len);
+        plat_system_log();
         if (h.state == S_WANT_VR_SYMBOLS) {
             uint64_t f[N_VR];
             const int missing = resolve(f, N_SYSTEM, N_VR);
@@ -223,6 +280,7 @@ static int follow(uint64_t mem) {
     case R_SHOWN: return end(10, T_OK, "the headset showed the picture");
     case R_NOT_VR_APP: return end(11, T_REFUSED, "the libraries do not see the game as a PS VR2 title");
     case R_OUTPUT_REFUSED: return end(12, T_REFUSED, "the system refused the headset's output");
+    case R_MEMORY: return end(15, T_MEMORY, "no memory for the headset");
     case R_NO_HEADSET: return end(13, T_HEADSET, "the headset could not be opened");
     default: return end(14, T_STOPPED, "a step failed, see above");
     }
@@ -299,7 +357,7 @@ int main(void) {
         return end(3, T_FAILED, "the module could not be copied. It never ran.");
     }
     say("module at 0x%llx", (unsigned long long)mem);
-    plat_notify("re2vr1: " T_STARTING);
+    plat_notify("re2vr1 v" VERSION ": " T_STARTING);
     if (!set(mem | 1)) {
         unhook(mem);
         return end(3, T_FAILED, "the module could not be started");

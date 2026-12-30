@@ -16,11 +16,11 @@
 #define TEX_W (2 * EYE_W)
 #define TEX_BYTES (TEX_W * EYE_H * 4ull)
 #define NBUF 3
-#define PERIOD_US 16667u
 #define QUEUE_FULL 0x8A72001Au
 #define NOT_VR_APP 0x8A72001Fu
 #define VIDEO_BUSY 0x80290009u
 #define MODE_120HZ 0x2000Full
+#define MODE_90HZ 0x2000Cull
 #define DIRECT_END (16ll << 30)
 #define SETTLE_US 2000000u /* the headset's link retrains after VR mode starts; earlier flips wedge its queue */
 
@@ -188,6 +188,7 @@ typedef struct { void *layers; uint32_t count, pad; } LayerSet;
 
 static Mem m_tracker, m_work, m_display, m_eyes;
 static int hmd = -1, port = -1;
+static bool at_90hz;
 static bool up_hmd2, up_tracker, up_device, up_reproj, up_vr, up_buffers;
 static uint8_t layers[NBUF][0x130] __attribute__((aligned(16)));
 static LayerSet sets[NBUF];
@@ -300,9 +301,10 @@ static bool bring_up_output(void) {
     }
     up_reproj = true;
 
-    for (int i = 0; i < 5; i++) { /* the system can still be moving the headset out of its own screen */
-        rc = F->sceHmd2ReprojectionEnableVrMode(MODE_120HZ);
-        say("EnableVrMode(120 Hz) -> 0x%x", (unsigned)rc);
+    for (int i = 0; i < 6; i++) { /* the system can still be moving the headset out of its own screen */
+        at_90hz = i % 3 == 2;
+        rc = F->sceHmd2ReprojectionEnableVrMode(at_90hz ? MODE_90HZ : MODE_120HZ);
+        say("EnableVrMode(%d Hz) -> 0x%x", at_90hz ? 90 : 120, (unsigned)rc);
         if (!rc)
             break;
         F->sceKernelUsleep(2000000);
@@ -335,9 +337,9 @@ static bool bring_up_output(void) {
         return false;
     }
     up_buffers = true;
-    rc = F->sceVideoOutConfigureOutput(port, MODE_120HZ, NULL, NULL, 0);
-    const int half = F->sceHmd2ReprojectionSetRenderConfig(1, 0, 0);
-    say("120 Hz output -> 0x%x, one picture every two refreshes -> 0x%x", (unsigned)rc, (unsigned)half);
+    rc = F->sceVideoOutConfigureOutput(port, at_90hz ? MODE_90HZ : MODE_120HZ, NULL, NULL, 0);
+    const int half = F->sceHmd2ReprojectionSetRenderConfig(!at_90hz, 0, 0);
+    say("output -> 0x%x, %s -> 0x%x", (unsigned)rc, at_90hz ? "one picture every refresh" : "one picture every two refreshes", (unsigned)half);
 
     uint64_t v[32], first = 0, now = 0;
     bool any = false;
@@ -398,15 +400,15 @@ static void layer_for(uint8_t out[0x148], const Pose *p, uint64_t time, uint64_t
 /* The first third follows the head; then the picture stays where it was, so the head can move over it. */
 static void show(void) {
     static uint8_t layer[0x148] __attribute__((aligned(16)));
-    const uint64_t start = F->sceKernelGetProcessTime(), length = B->seconds * 1000000ull;
+    const uint64_t start = F->sceKernelGetProcessTime(), length = B->seconds * 1000000ull, period = at_90hz ? 11111 : 16667;
     Pose pose = {{0, 0, 0}, {0, 0, 0, 1}};
     uint64_t last = 0, now, reported = start;
     int tracked = 0, full = 0, failed = 0;
     bool fixed = false, told = false;
     B->result = R_FRAMES;
     for (uint64_t frame = 1; (now = F->sceKernelGetProcessTime()) - start < length && !B->stop; frame++) {
-        if (last && last + PERIOD_US - 300 > now)
-            F->sceKernelUsleep((unsigned)(last + PERIOD_US - 300 - now));
+        if (last && last + period - 300 > now)
+            F->sceKernelUsleep((unsigned)(last + period - 300 - now));
         last = F->sceKernelGetProcessTime();
         int rc = F->sceHmd2ReprojectionBeginFrame(frame);
         for (int t = 0; (uint32_t)rc == QUEUE_FULL && t < 60; t++) {

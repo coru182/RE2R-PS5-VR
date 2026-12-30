@@ -13,6 +13,7 @@
 #define T_STOPPED "La prueba se detuvo sin imagen. El motivo esta en"
 #define T_REFUSED "La consola no le dio el visor al juego. Pasame"
 #define T_HEADSET "No encontre el visor prendido. El detalle esta en"
+#define T_MEMORY "RE2 no dejo memoria para el visor. Cerralo y repeti una vez. Si vuelve a pasar, pasame"
 #define T_GAME_CLOSED "RE2 se cerro durante la prueba. Pasame"
 #define T_STUCK "La prueba quedo trabada. Cerra RE2 y pasame"
 #else
@@ -28,6 +29,7 @@
 #define T_STOPPED "The test stopped without a picture. The reason is in"
 #define T_REFUSED "The console did not give the headset to the game. Report:"
 #define T_HEADSET "No headset turned on. Details in"
+#define T_MEMORY "RE2 left no memory for the headset. Close it and repeat once. Report:"
 #define T_GAME_CLOSED "RE2 closed during the test. Report:"
 #define T_STUCK "The test got stuck. Close RE2. Report:"
 #endif

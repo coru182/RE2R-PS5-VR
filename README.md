@@ -2,15 +2,15 @@
 
 Resident Evil 2 (2019) in the PlayStation VR2 on a jailbroken PS5: single player, stereo 3D, head tracking.
 
-> **Early work.** Nothing here has shown a picture in the headset yet. There is a read-only probe and a test picture,
-> neither run on a console so far.
+> **Early work.** Nothing here has shown a picture in the headset yet. The test picture has run once on a
+> console: the headset opened, but the game had left no memory for it.
 
 ## Plan
 
 | Stage | Goal | Status |
 |---|---|---|
 | 0 | Survey: headset library, its exports and the game's classification on the console's firmware | probe ready, not run yet |
-| 1 | A test picture in the headset from inside the game | written, passes on a simulated headset, not run on a console yet |
+| 1 | A test picture in the headset from inside the game | the headset opens; version 2 makes room in memory, not run on a console yet |
 | 2 | The game's own picture on a large virtual screen | |
 | 3 | One view per eye, and the head moving the camera | |
 | 4 | First person, menus and HUD, comfort options | |

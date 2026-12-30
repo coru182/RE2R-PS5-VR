@@ -49,7 +49,8 @@ seconds and shuts down. The output service is not patched. It answers, by exit c
 | 11 | libraries do not see a PS VR2 title | set the attribute before launch, in the app database |
 | 12 | output refused | find how the output service decides on 14.23 |
 | 13 | headset not opened | turn it on and repeat |
-| 14 | another step failed | see the report: memory, tracker or reprojection |
+| 14 | another step failed | see the report: tracker, reprojection or output |
+| 15 | no memory for the headset | the change to the renderer's start came too late |
 
 The picture has a grid by viewing angle, a yellow disc meant to appear 1.5 m away, a red square only for the left eye, a
 blue one only for the right, red/green/blue/white patches and a white mark that runs once a second. It follows the head
@@ -58,10 +59,20 @@ for 10 seconds and then stays in place.
 `make test` runs the same loader and module on a PC against a simulated game and headset. That checks order, parameters,
 clean-up and the removal of the hook; it can't tell what a real console answers.
 
+### Seen on a console (PS5 Pro, 14.23)
+
+First run: setting the attribute works (`0x40044` to `0x40444`, record at `proc+0x460`), both libraries load, all 22
+functions resolve, `sceHmd2Initialize` answers 0 and the headset opens. Then the tracker's 32 MB fail: RE2 leaves
+**0 MB** of direct memory. Its renderer asks how much is free when it starts (`exe+0x2b6d2d2`) and takes everything.
+
+Version 2 changes that call before the renderer starts, so that the game sees 256 MB less, and puts it back a minute
+later. It also tries 90 Hz when 120 Hz is refused, and copies the system log's lines about the headset to the report.
+If the change ever comes too late, the engine's own allocator is the alternative (`exe+0x2b85d10`, then `0x2b5f600`).
+
 ## Open questions, in order
 
 1. **The output gate** on 14.23, for a title launched as flat. Stage 1 answers it.
-2. **Memory.** The headset needs about 150 MB. Stage 1 reports the largest free block and which request fails.
+2. **Memory.** The headset needs about 150 MB. Whether RE2 runs a whole session with 256 MB less is not known.
 3. **Reading the game's frame**: compression, and which buffer is current.
 4. **Resolution per eye** that keeps 60 fps with two cameras.
 

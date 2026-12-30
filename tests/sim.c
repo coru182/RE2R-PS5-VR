@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* A pretend game and a pretend headset, to run the real loader and module on a PC.
- * MODE: ok | refused | notvr | nohmd | nomem | missing | stuck | closes | dirty | build | open
+ * MODE: ok | refused | notvr | nohmd | nomem | missing | stuck | closes | late | only90 | dirty | build | open
  * The headset side only accepts the order and the parameters described by the reference projects;
  * anything else is counted as a mistake. It says nothing about what a real console answers. */
 #include <pthread.h>
@@ -24,7 +24,8 @@ static volatile unsigned long calls;
 #define CHECK(c) do { if (!(c)) { mistakes++; printf("MISTAKE sim.c:%d: %s\n", __LINE__, #c); } } while (0)
 
 /* ---- system */
-static int64_t given; /* direct memory in use */
+static int64_t given;          /* direct memory in use by the module */
+static uint64_t pool = 9ull << 30, taken; /* what the console has for the game, and what the game took */
 static uint64_t f_time(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000 + (uint64_t)t.tv_nsec / 1000; }
 static int f_sleep(unsigned us) { usleep(us); return 0; }
 static void *f_mmap(void *a, size_t n, int p, int f, int fd, long o) {
@@ -32,10 +33,10 @@ static void *f_mmap(void *a, size_t n, int p, int f, int fd, long o) {
     uint8_t *r = mmap(NULL, n + 0x4000, p, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     return (void *)(((uintptr_t)r + 0x3fff) & ~0x3fffull);
 }
-static int f_avail(int64_t a, int64_t b, uint64_t al, int64_t *at, uint64_t *n) { (void)a; (void)b; (void)al; *at = 0; *n = 300u << 20; return 0; }
+static int f_avail(int64_t a, int64_t b, uint64_t al, int64_t *at, uint64_t *n) { (void)a; (void)b; (void)al; *at = 0; *n = pool - taken; return 0; }
 static int f_alloc(int64_t a, int64_t b, uint64_t n, uint64_t al, int type, int64_t *at) {
     CHECK(!a && b > 0 && !(n & 0xffff) && al >= 0x10000 && type == 12);
-    if (IS("nomem") && n > 50u << 20) return (int)0x80020023;
+    if ((IS("nomem") && n > 50u << 20) || n > pool - taken - (uint64_t)given) return (int)0x80020023;
     *at = 0x10000000 + given; given += (int64_t)n; return 0;
 }
 static int f_map(void **va, uint64_t n, int prot, int flags, int64_t at, uint64_t al) {
@@ -65,9 +66,9 @@ static SizeAlign h_work(void) { return (SizeAlign){1u << 20, 0x10000}; }
 static SizeAlign h_display(void) { return (SizeAlign){96u << 20, 0x10000}; }
 static int h_rinit(const void *p, const void *r) { uint64_t m[2]; memcpy(m, p, 16); CHECK(H.hmd && H.device && !r && m[0] && m[1] && m[0] != m[1] && ((uint32_t *)p)[4] == 256 && ((uint32_t *)p)[5] == 0x1f00 && ((uint32_t *)p)[6] == 1); H.reproj = 1; return 0; }
 static int h_rterm(void) { CHECK(H.reproj && !H.vr && !H.port); H.reproj = 0; return 0; }
-static int h_enable(uint64_t m) { CHECK(H.reproj && m == 0x2000f && !H.port); if (IS("stuck")) for (;;) sleep(100); if (IS("refused")) return (int)0x80290019; H.vr = 1; H.began = f_time(); return 0; }
+static int h_enable(uint64_t m) { CHECK(H.reproj && (m == 0x2000f || m == 0x2000c) && !H.port); if (IS("only90") && m == 0x2000f) return (int)0x80290019; if (IS("stuck")) for (;;) sleep(100); if (IS("refused")) return (int)0x80290019; H.vr = 1; H.began = f_time(); return 0; }
 static int h_disable(void) { CHECK(H.vr); H.vr = 0; return 0; }
-static int h_config(uint64_t a, uint64_t b, uint64_t c) { CHECK(a == 1 && !b && !c && H.vr); return 0; }
+static int h_config(uint64_t a, uint64_t b, uint64_t c) { CHECK(a == !IS("only90") && !b && !c && H.vr); return 0; }
 static uint64_t open_frame;
 static int h_begin(uint64_t f) {
     CHECK(H.vr && H.buffers && f_time() - H.began > 1900000);
@@ -92,7 +93,7 @@ static int v_register(int h, int s, int from, void *b, int n, void *a, int cat, 
 }
 static int v_unregister(int h, int s) { static int busy; CHECK(h == 0x99 && !s && H.buffers); if (busy++ < 2) return (int)0x80290009; H.buffers = 0; return 0; }
 static int v_flip(int h, int i, int m, int64_t a) { CHECK(h == 0x99 && i >= 0 && i < 3 && m == 2 && (uint64_t)a == open_frame); H.last_ended = open_frame; H.submitted++; return 0; }
-static int v_output(int h, uint64_t m, const void *o, const void *r, uint64_t z) { CHECK(h == 0x99 && m == 0x2000f && !o && !r && !z); return 0; }
+static int v_output(int h, uint64_t m, const void *o, const void *r, uint64_t z) { CHECK(h == 0x99 && m == (IS("only90") ? 0x2000cu : 0x2000fu) && !o && !r && !z); return 0; }
 static int v_blank(int h, void *s) { CHECK(h == 0x99); *(uint64_t *)s = f_time() / 8333; return 0; }
 static int t_query(const void *p, void *o) { uint32_t *r = o; CHECK(*(const uint32_t *)p == 0x20); r[1] = 32u << 20; r[2] = 0x10000; return 0; }
 static int t_init(const void *p) { const uint32_t *u = p; uint64_t m; memcpy(&m, u + 8, 8); CHECK(u[0] == 0x48 && u[2] == 700 && u[3] == 700 && u[4] == 0x1f00 && u[6] == 0x1f00 && m && u[10] == 32u << 20 && u[11] == 0x10000); H.tracker = 1; return 0; }
@@ -131,6 +132,11 @@ static void save_picture(void) { /* the texture is found through its descriptor,
 static double body(long a, long b, long c, long d, long e, long f, double x, double y) { return (double)(a + b + c + d + e + f) + x + y; }
 static void *loop(void *x) {
     (void)x;
+    /* the renderer's start: asks how much is free, through the real call, and takes it */
+    int64_t at; uint64_t n = 0;
+    if (!IS("late")) usleep(300000);
+    ((int (*)(int64_t, int64_t, uint64_t, int64_t *, uint64_t *))(void *)(g + 0x2b6d2d1))(0, 1ll << 40, 0, &at, &n);
+    taken = n;
     double (*f)(long, long, long, long, long, long, double, double) = (void *)(g + UPDATE_AT);
     for (long i = 1;; i++) {
         CHECK(f(1, 2, 3, 4, 5, 6, 1.5, (double)i) == 22.5 + (double)i);
@@ -148,6 +154,10 @@ static void start_game(void) {
     memcpy(g + TDB_AT, h, sizeof h); memcpy(g + TDB_AT + 0x70, &tab, 8); memcpy(g + TDB_AT + tab + 140325 * 16 + 8, &f, 8);
     uint8_t code[] = {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56, 0x48,0xB8,0,0,0,0,0,0,0,0, 0xFF,0xD0, 0x41,0x5E,0x41,0x5F,0x5D,0xC3};
     memcpy(code + 10, &go, 8); memcpy(g + UPDATE_AT, code, sizeof code);
+    static const uint8_t ask[] = {0x50, 0xE8, 0x29, 0x89, 0xEA, 0x02, 0x59, 0xC3};
+    memcpy(g + 0x2b6d2d1, ask, sizeof ask);
+    uint8_t import[12] = {0x48, 0xB8, [10] = 0xFF, [11] = 0xE0}; void *to = f_avail;
+    memcpy(import + 2, &to, 8); memcpy(g + 0x5a15c00, import, 12);
     if (IS("dirty")) g[TDB_AT + 0xE8] = 9;
     pthread_t p; pthread_create(&p, NULL, loop, NULL);
 }
@@ -155,7 +165,7 @@ int plat_find(const char *t) {
     static int asked; CHECK(!strcmp(t, "PPSA04288"));
     if (getenv("MODE")) mode = getenv("MODE");
     if (asked++ < 3 && !IS("open")) return 0;
-    if (!opened) { opened = 1; start_game(); }
+    if (!opened) { opened = 1; start_game(); if (IS("late")) usleep(100000); }
     return closed_game ? 0 : 5;
 }
 uint64_t plat_base(int pid) { (void)pid; return (uint64_t)(uintptr_t)g; }
@@ -171,13 +181,14 @@ uint64_t plat_sym(int pid, const char *lib, const char *name) {
     return 0;
 }
 int plat_mark_vr2(int pid) { (void)pid; return 1; }
+void plat_system_log(void) {}
 void plat_sleep(unsigned ms) { usleep(ms * 1000); }
 void plat_notify(const char *t) { printf("[notice] %s\n", t); }
 uint32_t plat_firmware(void) { return 0x14230000; }
 const char *plat_dir(void) { return getenv("OUT") ? getenv("OUT") : "build/out"; }
 __attribute__((destructor)) static void summary(void) {
     static const uint8_t head[8] = {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56};
-    const unsigned long c = calls; usleep(50000);
-    printf("SIM mistakes %d, game alive %d, function restored %d, direct memory left %lld, headset off %d\n", mistakes, calls > c, g && !memcmp(g + UPDATE_AT, head, 8), (long long)given,
+    usleep(400000); const unsigned long c = calls; usleep(50000);
+    printf("SIM mistakes %d, game alive %d, code restored %d, direct memory left %lld, headset off %d\n", mistakes, calls > c, g && !memcmp(g + UPDATE_AT, head, 8) && g[0x2b6d2d3] == 0x29 && g[0x2b6d2d5] == 0xEA, (long long)given,
            !(H.hmd2 | H.hmd | H.tracker | H.device | H.reproj | H.vr | H.port | H.buffers));
 }
