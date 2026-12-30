@@ -11,7 +11,7 @@ re2vrprobe.elf: probe/probe.c probe/text.h
 
 # Two parts run inside the game, and the simulator uses the same files.
 # The headset's: position independent, no imports.
-MODULE := vr headset picture screen base
+MODULE := vr headset pace picture screen base
 build/%.o: src/%.c $(HEADERS)
 	@mkdir -p build
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -fPIC -ffreestanding -fno-stack-protector -fno-math-errno -fvisibility=hidden -march=x86-64-v2 -c -o $@ $<
@@ -45,12 +45,12 @@ re2vr.elf: src/loader.c src/plat_ps5.c src/bridge.S $(INSIDE) $(HEADERS)
 
 # The loader and both parts on a PC, against a simulated game and headset.
 build/sim: src/loader.c src/bridge.S tests/sim.c tests/real.h $(INSIDE) $(HEADERS)
-	$(HOST_CC) -std=gnu11 -g -O1 -Wall -Wextra -Isrc $(BLOBS) -DMENU_WAIT_S=1 -DQUIET_S=5 -DNO_BLACK_BOX -o $@ src/loader.c src/bridge.S tests/sim.c -lpthread -lm -ldl
+	$(HOST_CC) -std=gnu11 -g -O1 -Wall -Wextra -Isrc $(BLOBS) -DQUIET_S=5 -DNO_BLACK_BOX -o $@ src/loader.c src/bridge.S tests/sim.c -lpthread -lm -ldl
 test: build/sim
 	sh tests/run.sh
 # With the game's own functions and types, for whoever has them (see tests/real.h): GAME=directory make real-test
 build/sim-hooks: src/loader.c src/bridge.S tests/sim.c tests/real.h tests/hooks.lua $(INSIDE) $(HEADERS)
-	$(HOST_CC) -std=gnu11 -g -O1 -Wall -Wextra -Isrc $(subst core/scene.lua,tests/hooks.lua,$(BLOBS)) -DHOOKS -DMENU_WAIT_S=1 -DQUIET_S=5 -DNO_BLACK_BOX -o $@ src/loader.c src/bridge.S tests/sim.c -lpthread -lm -ldl
+	$(HOST_CC) -std=gnu11 -g -O1 -Wall -Wextra -Isrc $(subst core/scene.lua,tests/hooks.lua,$(BLOBS)) -DHOOKS -DQUIET_S=5 -DNO_BLACK_BOX -o $@ src/loader.c src/bridge.S tests/sim.c -lpthread -lm -ldl
 real-test: build/sim build/sim-hooks
 	sh tests/run_real.sh
 

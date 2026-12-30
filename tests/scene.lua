@@ -92,7 +92,7 @@ M["via.Joint"] = {
     set_LocalPosition = function(o, v) o.pos = v * 1 end, set_LocalRotation = function(o, v) o.turn = v * 1 end,
 }
 M["via.render.RenderOutput"] = { Cut = function(o) o.cuts = (o.cuts or 0) + 1 end }
-local renderer = new("via.render.RenderConfig", { props = { RenderingMethod = 2, AntiAliasing = 1, SharpnessSetting = 0, LensDistortionSetting = 0, TransparentBufferQuality = 3, MotionBlurEnable = true, DepthOfFiledEnable = true, ChromaticAberration = false, FilmGrainEnable = true, LensFlareEnable = true } })
+local renderer = new("via.render.RenderConfig", { props = { RenderingMethod = 2, AntiAliasing = 1, SharpnessSetting = 0, LensDistortionSetting = 0, TransparentBufferQuality = 3, MotionBlurEnable = true, DepthOfFiledEnable = true, ChromaticAberration = false, FilmGrainEnable = true, LensFlareEnable = true, ShadowQuality = 3, AOSetting = 1 } })
 local used_memory = 1000
 M["via.render.Renderer"] = { get_RenderConfig = function() return renderer.at end, get_UsedVramSize64 = function() return used_memory << 20 end, get_VramSize64 = function() return 4096 << 20 end }
 local fail -- a method that fails now
@@ -193,6 +193,18 @@ local function camera_now(go)
         far = c.props.FarClipPlane, id = o.props.RenderOutputID, region = o.props.Region and region(o), quality = o.props.ImageQuality, half = o.props.Interleave == true, film = o.props.Cutscene, manual = o.props.ManualAspectUse, draw = go.draw, projection = nil }
 end
 local hooked = false
+-- How long things take: the GPU, at a quality of 0.7, and the game's own code. The headset wants a picture so often, and turns off for a moment to want another thing.
+local GPU, CPU, every, slowed, back_in = 7000, 5000, 11122, false, nil
+local function clock()
+    if sim.slow() ~= slowed then slowed, back_in, head.on = sim.slow(), 200, false wear() end
+    if back_in then
+        back_in = back_in - 1
+        if back_in == 0 then back_in, every, head.on = nil, slowed and 16683 or 11122, true wear() end
+    end
+    local q = R and R.main.half and 0.7 or R and R.main.quality or 0.7
+    local gpu = GPU * (0.4 + 0.6 * (q / 0.7) ^ 2)
+    sim.pace(math.floor(math.max(every, gpu, CPU)), math.floor(gpu), every)
+end
 local function second() for _, g in ipairs(created) do if g.valid then return g end end end
 local function frame() -- one of the game's
     local game_sees = camera_now(main_go)
@@ -223,13 +235,14 @@ local function frame() -- one of the game's
     same_turn(after.local_turn, game_sees.local_turn, "the game's camera turn after the frame")
     same3(after.local_pos, game_sees.local_pos.x, game_sees.local_pos.y, game_sees.local_pos.z, "the game's camera place after the frame", 1e-6)
     for _, k in ipairs({ "fov", "vertical", "aspect", "near", "far" }) do check(after[k] == game_sees[k], "the game's camera %s after the frame: %s, not %s", k, tostring(after[k]), tostring(game_sees[k])) end
+    clock()
     number = sim.next_frame()
     sim.fire("frame")
     if hooked then
         local p = sim.projection(part(main_go, "via.Camera").at)
         check(p[1] == 100 and p[6] == 105 and sim.mirror(part(main_go, "via.Camera").at)[9] == 324, "a projection changed outside of the drawing")
     end
-    if sim.hooks(true, no_scenes) == 5 then hooked = true end
+    if sim.hooks(true, no_scenes) == 6 then hooked = true end
 end
 local function frames(k) for _ = 1, k do frame() end end
 local function look_from(x, y, z, yaw, pitch)
@@ -264,13 +277,14 @@ local function drawn_as(quality, half, method, smooth, what, sharp)
     end
     check(R.method == method and R.smooth == smooth and R.sharp == (sharp or 0), "%s: method %s, anti-aliasing %s, sharpness %s", what, tostring(R.method), tostring(R.smooth), tostring(R.sharp))
 end
-drawn_as(0.8, false, 0, 1, "all the columns")
+drawn_as(0.7, false, 0, 1, "all the columns")
 check(R.show == vr.INSIDE, "it does not show the inside: %s", tostring(R.show))
-check(renderer.props.LensDistortionSetting == 2 and renderer.props.TransparentBufferQuality == 5 and renderer.props.MotionBlurEnable == false and renderer.props.FilmGrainEnable == false, "the settings of the game")
-check(part(main_go, "via.render.MotionBlur").props.Enabled == false, "motion blur is on")
+check(renderer.props.LensDistortionSetting == 2 and renderer.props.TransparentBufferQuality == 5 and renderer.props.MotionBlurEnable == false and renderer.props.FilmGrainEnable == false and
+    renderer.props.ShadowQuality == 2 and renderer.props.AOSetting == 0, "the settings of the game")
+check(part(main_go, "via.render.MotionBlur").props.Enabled == false and part(main_go, "via.render.SSAOControl").props.Enabled == false, "motion blur or the shade in the corners is on")
 check(part(main_go, "via.render.ToneMapping").props.Vignetting == 2, "dark corners: %s", tostring(part(main_go, "via.render.ToneMapping").props.Vignetting))
 check(part(created[1], "via.render.LDRPostProcess").props.ColorCorrect == part(main_go, "via.render.LDRPostProcess").props.ColorCorrect, "the eyes do not share their colours")
-check(not part(created[1], "via.render.MotionBlur") and not part(created[1], "via.render.ExperimentalRayTrace"), "an effect that does not go with two eyes")
+check(not part(created[1], "via.render.MotionBlur") and not part(created[1], "via.render.SSAOControl") and not part(created[1], "via.render.ExperimentalRayTrace"), "an effect that does not go with two eyes")
 check(out.cuts == 1 and part(created[1], "via.render.RenderOutput").cuts == 1, "the history of the picture was not cut")
 
 ---------------------------------------------------------------- 3. where the eyes are
@@ -352,7 +366,7 @@ frame() shown("Gui_Late", 0, 0, 0, "a new one, before it is known") frame() show
 
 ---------------------------------------------------------------- 5. what the game changes in its camera
 out.props.ImageQuality, out.props.Interleave, out.props.Cutscene, renderer.props.RenderingMethod = 0.6, true, true, 2
-frame() drawn_as(0.8, false, 0, 1, "after the game changes it")
+frame() drawn_as(0.7, false, 0, 1, "after the game changes it")
 part(main_go, "via.render.ToneMapping").props.EV = 0.9
 part(main_go, "via.render.MotionBlur").props.Enabled = true
 frames(20)
@@ -366,7 +380,7 @@ local function on_the_screen(what)
     check(m.quality == 0.75 and m.half == true and R.method == 2 and R.smooth == 1 and R.sharp == 0, "%s: its way of drawing: %s, half %s, method %s, anti-aliasing %s, sharpness %s", what, tostring(m.quality), tostring(m.half), tostring(R.method), tostring(R.smooth), tostring(R.sharp))
     check(m.fov == 50 and same_turn(m.turn, main_go.transform.joints[1].base.turn, what) == nil, "%s: its camera moved", what)
     check(not R.second or not R.second.draw and R.second.region == "0 0 0 0", "%s: the other eye still draws", what)
-    check(part(main_go, "via.render.MotionBlur").props.Enabled == true and part(main_go, "via.render.DepthOfField").props.Enabled == false, "%s: effects", what)
+    check(part(main_go, "via.render.MotionBlur").props.Enabled == true and part(main_go, "via.render.SSAOControl").props.Enabled == true and part(main_go, "via.render.DepthOfField").props.Enabled == false, "%s: effects", what)
     check(part(main_go, "via.render.ToneMapping").props.Vignetting == 0, "%s: dark corners", what)
 end
 gui.props.IsGuiOpen = true
@@ -408,7 +422,7 @@ frames(40) check(#created == 4 and R.show == vr.INSIDE, "it does not make its ca
 head.inside = false wear()
 frames(20) on_the_screen("asked by the player") check(R.show == nil, "hidden")
 check(renderer.props.LensDistortionSetting == 0 and renderer.props.TransparentBufferQuality == 3 and renderer.props.MotionBlurEnable == true and renderer.props.DepthOfFiledEnable == true and renderer.props.FilmGrainEnable == true and
-    renderer.props.LensFlareEnable == true and renderer.props.ChromaticAberration == false, "the settings of the game did not come back")
+    renderer.props.LensFlareEnable == true and renderer.props.ChromaticAberration == false and renderer.props.ShadowQuality == 3 and renderer.props.AOSetting == 1, "the settings of the game did not come back")
 head.inside = true wear() frames(22) check(R.show == vr.INSIDE, "and inside again")
 
 ---------------------------------------------------------------- 9. something fails
@@ -429,7 +443,7 @@ local function next_way(blinks, what) -- how many times the picture goes away af
     head.change = head.change + 1 wear()
     local from, seen, gone, last = #lines, false, 0, nil
     frame() -- the one in which it is asked for is already on its way
-    for _ = 1, 60 + 36 * blinks do
+    for _ = 1, 60 + 54 * (blinks + 1) do
         frame()
         check(R.show == vr.INSIDE or R.show == vr.NOTHING, "%s: neither inside nor hidden: %s", what, tostring(R.show))
         if R.show == vr.INSIDE then seen = true elseif seen and last == vr.INSIDE then gone = gone + 1 end
@@ -438,47 +452,66 @@ local function next_way(blinks, what) -- how many times the picture goes away af
     check(gone == blinks and last == vr.INSIDE, "%s: it went away %d times, not %d", what, gone, blinks)
     check(said("@way " .. blinks, from), "%s: the player does not know", what)
 end
-drawn_as(0.8, false, 0, 1, "way 1")
-next_way(2, "way 2") drawn_as(1, true, 2, 1, "way 2") check(said("left 1920 x 2160, half of its columns in", #lines - 12), "the size of the half")
-sim.programs(true, true) -- the game has needed its file by now
-next_way(3, "way 3") drawn_as(0.8, false, 0, 0, "way 3") check(said("a sharp way true, a plain one true"), "it does not say how the picture is made big again")
-next_way(4, "way 4") drawn_as(0.8, false, 0, 1, "way 4")
--- The head is still for the picture, although it moves.
-local pos, turn, at = R.pos, R.turn, R.main.pos
-head.pos, head.turn = head.pos + V3(0.1, 0, 0), Y(40) wear() frames(3)
-same3(R.pos, pos.x, pos.y, pos.z, "the still head") same_turn(R.turn, turn, "the turn of the still head") same3(R.main.pos, at.x, at.y, at.z, "the left eye of the still head")
-head.centre = head.centre + 1 wear() frames(2)
-same3(R.pos, head.pos.x, head.pos.y, head.pos.z, "the still head, centred again") same_turn(R.turn, head.turn, "its turn, centred again")
+local function other_pace(way, what) -- to the one of 60 pictures per second, or from it: the headset turns off for a moment
+    local from, was = #lines, slowed
+    head.change = head.change + 1 wear() frames(20)
+    check(slowed ~= was and said("@way " .. way, from), "%s: the headset does not change", what)
+    on_the_screen(what .. ", while the headset is off") frames(250)
+    check(R.show == vr.INSIDE and slowed == not was, "%s: it does not come back inside", what)
+end
+local function menu(what) gui.props.IsGuiOpen = true frames(3) on_the_screen(what) gui.props.IsGuiOpen = false frames(40) check(R.show == vr.INSIDE, "it does not come back: %s", what) end
+drawn_as(0.7, false, 0, 1, "way 1")
+next_way(2, "way 2") drawn_as(0.7, false, 0, 0, "way 2") check(said("left 1344 x 1512 in", #lines - 12), "the size of what is drawn")
+next_way(3, "way 3") drawn_as(1, true, 2, 1, "way 3") check(said("left 1920 x 2160, half of its columns", #lines - 12), "the size of the game's own")
+other_pace(4, "way 4") drawn_as(0.8, false, 0, 1, "way 4")
 -- A menu puts all of the game's back, and the same way goes on after it. In there, the button does nothing.
 gui.props.IsGuiOpen = true frames(3) on_the_screen("a menu, from way 4")
 head.change = head.change + 1 wear() frames(5)
-gui.props.IsGuiOpen = false frames(40) drawn_as(0.8, false, 0, 1, "way 4 after a menu") check(R.show == vr.INSIDE, "it does not come back to way 4")
-used_memory = 3900 -- with little memory, the largest is left out
-next_way(1, "way 1 again, as 5 does not fit") check(said("way 5 does not fit"), "it does not say why")
-used_memory = 4050 -- and with almost none, all but the game's own
-gui.props.IsGuiOpen = true frames(3) from = #lines gui.props.IsGuiOpen = false frames(40) drawn_as(1, true, 2, 1, "almost no memory") check(said("@way 2", from), "the player does not know that there is no memory")
-next_way(2, "way 2, the only one")
-used_memory = 1000 next_way(3, "way 3, as there is memory again") next_way(4, "way 4, before way 5") next_way(5, "way 5, with memory") next_way(1, "way 1 with memory") next_way(2, "way 2 again") next_way(3, "way 3 again") next_way(4, "way 4 again")
-next_way(5, "way 5") drawn_as(1, false, 0, 1, "way 5") check(said("left 1920 x 2160 in", #lines - 12), "the size of what is drawn")
--- The game is slow: it draws less, a little at a time, and stays there.
-sim.pace(20000) frames(250) check(R.main.quality < 0.95 and R.main.quality == R.second.quality, "slow, and the quality is %s", tostring(R.main.quality))
-frames(1500) drawn_as(0.6, false, 0, 1, "the least") sim.pace(16683) frames(300) drawn_as(0.6, false, 0, 1, "after it was slow")
-next_way(1, "way 1 after it was slow") drawn_as(0.8, false, 0, 1, "way 1 after it was slow") check(said("way 5: 5", #lines - 40), "it does not say how it went")
-sim.pace(33366) frames(50) sim.pace(16683) frames(400) drawn_as(0.8, false, 0, 1, "slow for only a moment")
-head.inside = false wear() frames(20) on_the_screen("out, from way 1") head.inside = true wear() frames(30)
+gui.props.IsGuiOpen = false frames(40) drawn_as(0.8, false, 0, 1, "way 4 after a menu") check(R.show == vr.INSIDE and slowed, "it does not come back to way 4")
+other_pace(1, "from way 4 to 1") drawn_as(0.7, false, 0, 1, "way 1 again")
+-- The GPU has room: after a while and a menu, a better picture. Then another one does not fit in the time there is.
+menu("too soon") drawn_as(0.7, false, 0, 1, "after a menu that came too soon")
+frames(1000) drawn_as(0.7, false, 0, 1, "it gets better while it is seen") menu("the GPU has room") drawn_as(0.8, false, 0, 1, "the GPU had room")
+frames(1000) menu("the GPU has no more room") drawn_as(0.8, false, 0, 1, "the GPU had no more room")
+-- With little memory, no better one, and what does not fit is left out.
+GPU = 5000 used_memory = 4050 frames(1000) from = #lines menu("little memory") check(said("way 1 does not fit", from) and said("@way 3", from), "the player does not know that there is no memory") drawn_as(1, true, 2, 1, "way 3, with little memory")
+used_memory = 1000 other_pace(4, "way 4, with memory again") other_pace(1, "way 1, with memory again") drawn_as(0.8, false, 0, 1, "way 1, with memory again") used_memory = 3990
+frames(1000) menu("no memory for a better one") drawn_as(0.8, false, 0, 1, "no memory for a better one") used_memory = 1000
+-- The scene is too much for the GPU: it draws less, until it can, and does not try the larger one again.
+GPU = 9500 frames(400) drawn_as(0.7, false, 0, 1, "too much for the GPU") check(said("down to a quality of 0.7"), "it does not say that it draws less")
+GPU = 5000 frames(1500) menu("after it was too much") drawn_as(0.7, false, 0, 1, "it tries the larger one again")
+GPU = 13000 frames(400) drawn_as(0.6, false, 0, 1, "the least") frames(3000) drawn_as(0.6, false, 0, 1, "it goes on at the least") check(not slowed, "it gives up although it almost holds the pace")
+GPU = 7000 frames(200)
+-- For a moment, or by little, nothing happens.
+CPU = 40000 frames(20) CPU = 5000 frames(400) CPU = 12500 frames(3000) check(not slowed and R.main.quality == 0.6, "80 pictures per second are better than 60") CPU = 5000
+-- It is not the GPU, and it is a lot: 60 pictures per second.
+from = #lines CPU = 14500 frames(1200) check(slowed and said("@slow", from) and not said("@way", from), "it does not go to 60 pictures per second") frames(100) drawn_as(0.8, false, 0, 1, "60 pictures per second")
+frames(3000) check(slowed and R.show == vr.INSIDE and R.main.quality == 0.8, "it does not stay at 60") CPU = 5000
+other_pace(1, "from 60 to way 1") next_way(2, "way 2 again") next_way(3, "way 3 again") check(said("way 2, quality 0.7: 89.9 frames per second", #lines - 20), "it does not say how it went")
+head.inside = false wear() frames(20) on_the_screen("out, from way 3") head.inside = true wear() frames(30)
 -- One of the two programs that make the picture big again is not in the game: the other one. None of them: only what is drawn at its full size.
 local function again(what) -- the script gives up, and is loaded again
     fail = "set_Rotation" frames(700) fail = nil frames(2)
-    check(sim.load_script(SCENE, "scene.lua"), "the script does not load again: %s", what) frames(180)
+    check(sim.load_script(SCENE, "scene.lua"), "the script does not load again: %s", what) frames(240)
     check(R.show == vr.INSIDE, "it does not go in: %s", what)
 end
-sim.programs(false, true) again("only the plain one") drawn_as(0.8, false, 0, 1, "only the plain one", 1) next_way(2, "way 2, plain") drawn_as(1, true, 2, 1, "way 2, plain")
-sim.programs(true, false) again("only the sharp one") drawn_as(0.8, false, 0, 1, "only the sharp one", 2)
-gui.props.IsGuiOpen = true frames(3) on_the_screen("a menu, sharp") gui.props.IsGuiOpen = false frames(40)
-from = #lines sim.programs(false, false) again("none of them") frames(60) drawn_as(1, true, 2, 1, "none of them") check(said("@way 2", from), "the player does not know")
-next_way(5, "way 5 without them") sim.pace(20000) frames(400) drawn_as(1, false, 0, 1, "slow without them") sim.pace(16683) next_way(2, "way 2 without them")
+sim.programs(false, true) again("only the plain one") drawn_as(0.7, false, 0, 1, "only the plain one", 1) next_way(2, "way 2, plain") next_way(3, "way 3, plain") drawn_as(1, true, 2, 1, "way 3, plain")
+sim.programs(true, false) again("only the sharp one") drawn_as(0.7, false, 0, 1, "only the sharp one", 2) menu("a menu, sharp")
+from = #lines sim.programs(false, false) again("none of them") frames(60) drawn_as(1, true, 2, 1, "none of them") check(said("@way 3", from), "the player does not know")
+next_way(3, "way 3, the only one")
+-- The headset only takes 120 Hz: 60 pictures per second from the start, and the last way has nothing to ask for.
+sim.programs(true, true) every = 16683 again("at 120 Hz") drawn_as(0.7, false, 0, 1, "at 120 Hz") next_way(2, "way 2 at 120 Hz") next_way(3, "way 3 at 120 Hz") next_way(4, "way 4 at 120 Hz") check(not slowed, "it asks for what it has") next_way(1, "way 1 at 120 Hz")
+CPU = 25000 frames(3000) check(not slowed and R.show == vr.INSIDE, "it asks for less than 60") CPU, every = 5000, 11122
 -- The function of the scenes could not be taken over: only the game's own way.
 no_scenes = true again("without the function of the scenes") drawn_as(1, true, 2, 1, "without the function of the scenes")
+
+---------------------------------------------------------------- video memory: a block that is given back twice does not get to the game
+local block = 0x23f07d3000
+local h = 0x50c5d1f
+for i = 0, 6 do h = ((h ~ (block >> (8 * i) & 255)) * 0x1000193) & 0xffffffff end
+check(sim.give_back(block, h & 0x7ffff), "a block at its place") check(sim.give_back(block, ((h & 0x7ffff) + 7) & 0x7ffff), "a block after its place") check(sim.give_back(block, ((h & 0x7ffff) - 1) & 0x7ffff), "a block right before its place")
+from = #lines frame() check(not said("twice", from), "it speaks of nothing")
+check(not sim.give_back(block), "a block that is not there got to the game") frame() check(said("back twice, 1 so far: 0x23f07d3000, from", from), "it does not say that a block was given back twice")
 
 ---------------------------------------------------------------- 11. what the script asked for exists in the game
 for _, group in ipairs({ "methods not found", "types not found", "fields not found", "unimplemented API", "game calls", "game field reads", "unsupported ValueType fields", "avisos", "warnings", "errors in events", "could not create" }) do

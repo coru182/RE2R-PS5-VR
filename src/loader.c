@@ -5,7 +5,8 @@
  *     process. It lasts until the game closes; nothing on disk changes.
  *     At the same moment it makes the game leave memory for the headset: the renderer takes all the
  *     direct memory that is free when it starts, and it is told that there is a little less.
- *  2. Checks that it is the build that was analysed, by its data, and finds its picture for the TV.
+ *  2. As soon as the game draws, checks that it is the build that was analysed, by its data, and finds its
+ *     picture for the TV.
  *  3. Hooks one per-frame function, which asks for memory and calls the two parts of the mod: the
  *     headset's module (vr.c) and the script core (core/), which moves the game's cameras.
  *  4. Stays with the game until it closes: finds the headset libraries' functions, writes the jumps
@@ -27,10 +28,8 @@
 #include "text.h"
 
 #define NAME "re2vr"
-#define VERSION "5"
-#ifndef MENU_WAIT_S
-#define MENU_WAIT_S 45
-#endif
+#define VERSION "6"
+#define FIRST_FRAMES 60 /* once the game has drawn these, all that is needed from it is in place */
 #ifndef QUIET_S
 #define QUIET_S 60
 #endif
@@ -63,7 +62,7 @@ void say(const char *f, ...) {
 static int end(int r, const char *text, const char *detail) {
     char s[400];
     say("RESULT %d: %s", r, detail);
-    snprintf(s, sizeof s, NAME " v" VERSION ": %s %s", text, r ? path : "");
+    snprintf(s, sizeof s, NAME " v" VERSION ": %s %s", text, report ? path : "");
     plat_notify(s);
     if (report)
         fclose(report);
@@ -127,8 +126,8 @@ static void wait_ms(unsigned ms) {
 }
 
 static bool set(uint64_t v) { return plat_write(pid, slot, &v, 8); }
-static bool answer(uint64_t from, uint64_t *v) { /* the game can be loading: up to a minute */
-    for (int i = 0; i < 6000; i++) {
+static bool answer(uint64_t from, uint64_t *v) { /* the game can be loading: up to two minutes */
+    for (int i = 0; i < 12000; i++) {
         if (!plat_read(pid, slot, v, 8))
             return false;
         if (*v != from)
@@ -241,17 +240,17 @@ static int resolve(uint64_t *to, int from, int n) {
     return missing;
 }
 
-/* The object that holds the game's pictures for the TV. It is made while the game starts. */
+/* The object that holds the game's pictures for the TV. The game makes it while it starts: up to two minutes. */
 static bool heap(uint64_t p) { return p > 0x10000 && !(p & 7) && p < 1ull << 47; }
 static uint64_t find_output(void) {
     static uint8_t o[O_BYTES];
     uint64_t p = 0, color[3], meta[3], label, before = 0, after = 0;
     uint32_t w = 0, h = 0, video = 0, target[32];
     for (int t = 0;; t++) {
-        if (t == 300)
+        if (t == 1200 || (t % 10 == 9 && plat_find(TITLE) != pid))
             return 0;
         if (t)
-            wait_ms(200);
+            wait_ms(0);
         const uint64_t at[3] = {base + RENDERER_AT, 8, 0x28};
         bool ok = true;
         p = 0;
@@ -266,8 +265,10 @@ static uint64_t find_output(void) {
         memcpy(color, o + O_COLOR, sizeof color);
         memcpy(meta, o + O_META, sizeof meta);
         memcpy(&label, o + O_DONE, 8);
-        if (heap(label) && color[0] && color[1] && color[2] && plat_read(pid, label, &before, 8) && before)
+        if (heap(label) && color[0] && color[1] && color[2] && plat_read(pid, label, &before, 8) && before >= FIRST_FRAMES && same_game()) {
+            say("the game draws, %d ms later", t * 100);
             break;
+        }
     }
     wait_ms(500);
     plat_read(pid, label, &after, 8);
@@ -314,11 +315,17 @@ static void drain(Log *l, uint32_t to) {
             l->len = 0;
             say("  %s| %s", l->who, l->line);
             if (l->line[0] == '@') { /* for the player */
+                static const struct { const char *what, *text; } known[] = {{"rays", T_RAYS}, {"screen", T_ONLY_SCREEN}, {"headset", T_TURN_ON}, {"slow", T_SLOW}};
                 static const char *const ways[] = {T_WAYS};
-                const char *const what = l->line + 1;
-                const unsigned way = strncmp(what, "way ", 4) ? 0 : (unsigned)what[4] - '0';
+                const char *text = l->line + 1;
+                const unsigned way = strncmp(text, "way ", 4) ? 0 : (unsigned)text[4] - '0';
                 char s[600];
-                snprintf(s, sizeof s, NAME " v" VERSION ": %s", !strcmp(what, "rays") ? T_RAYS : !strcmp(what, "screen") ? T_ONLY_SCREEN : way - 1 < sizeof ways / sizeof *ways ? ways[way - 1] : what);
+                if (way - 1 < sizeof ways / sizeof *ways)
+                    text = ways[way - 1];
+                for (size_t k = 0; k < sizeof known / sizeof *known; k++)
+                    if (!strcmp(text, known[k].what))
+                        text = known[k].text;
+                snprintf(s, sizeof s, NAME " v" VERSION ": %s", text);
                 plat_notify(s);
             }
         }
@@ -374,8 +381,6 @@ static uint64_t clock_rate(void) {
 }
 
 static int wait_for_game(void) {
-    if (plat_find(TITLE))
-        return end(1, T_CLOSE_FIRST, "the game was already open");
     plat_notify(NAME " v" VERSION ": " T_OPEN_NOW);
     plat_system_log();
     for (int i = 0; i < 9000 && !(pid = plat_find(TITLE)); i++)
@@ -394,10 +399,6 @@ static int wait_for_game(void) {
     if (!reserve_memory())
         return end(1, T_OTHER_BUILD, "the game's start is not as analysed");
     plat_notify(NAME " v" VERSION ": " T_MARKED);
-    wait_ms(MENU_WAIT_S * 1000);
-    if (plat_find(TITLE) != pid)
-        return end(1, T_GAME_CLOSED, "the game closed before the start");
-    restore_memory_call();
     return 0;
 }
 
@@ -542,6 +543,8 @@ static bool copy_in(uint64_t mem, const uint8_t *m, uint8_t *check) {
 }
 
 int main(void) {
+    if (plat_find(TITLE)) /* the report, if there is one, can be of the mod that is in there: it is left alone */
+        return end(1, T_CLOSE_FIRST, "the game was already open");
     mkdir(plat_dir(), 0777);
     snprintf(path, sizeof path, "%s/" NAME ".txt", plat_dir());
     report = fopen(path, "w");
@@ -550,14 +553,16 @@ int main(void) {
     if (r)
         return r;
 
-    /* checks: up to here only the mark was written */
+    /* checks: up to here only the mark and that call were written */
     uint64_t v = 0;
     uint8_t head[8];
-    base = plat_base(pid);
-    if (!base || !same_game())
-        return end(2, T_OTHER_BUILD, "not the analysed build");
     say("base 0x%llx", (unsigned long long)base);
     const uint64_t output = find_output();
+    if (plat_find(TITLE) != pid)
+        return end(1, T_GAME_CLOSED, "the game closed before the start");
+    restore_memory_call();
+    if (!same_game())
+        return end(2, T_OTHER_BUILD, "not the analysed build");
     if (!output)
         return end(16, T_PICTURE, "the game's picture is not as analysed. The game was not touched.");
     slot = base + SLOT_AT;

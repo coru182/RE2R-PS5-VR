@@ -2,15 +2,17 @@
 /* Notifications. Plain ASCII: the console's font handles it everywhere. */
 #ifdef SPANISH
 #define T_CLOSE_FIRST "RE2 ya esta abierto. Cerralo y manda esto de nuevo desde el menu de la consola."
-#define T_OPEN_NOW "Listo. Abri RE2 ahora, prende el visor y quedate en el menu principal."
+#define T_OPEN_NOW "Listo. Prende el visor y abri RE2."
 #define T_TIMEOUT "RE2 no se abrio a tiempo. No se modifico nada."
-#define T_MARKED "RE2 detectado. Quedate en el menu principal: el visor arranca en 1 minuto."
+#define T_MARKED "RE2 detectado. El visor arranca solo en unos segundos."
+#define T_TURN_ON "Prende el visor: lo estoy esperando. El juego sigue en la TV."
 #define T_STARTING "Arranca el visor. Ponetelo ahora."
 #define T_SHOWING "RE2 ya se ve en el visor. L3 y R3 juntos centran la vista; mantenidos, entras o salis del juego."
 #define T_ONLY_SCREEN "No pude meterte adentro del juego: queda la pantalla gigante. El motivo esta en el informe."
 #define T_RAYS "No pude apagar el trazado de rayos, y con el no te puedo meter adentro. Apagalo en Opciones, Graficos."
-#define T_WAYS "modo 1 de 5: imagen completa, al 80%", "modo 2 de 5: como la version 4, corregido", "modo 3 de 5: sin mezclar cuadros", \
-    "modo 4 de 5: prueba con la cabeza quieta. Es normal ver bordes negros al girar", "modo 5 de 5: imagen completa, al 100%"
+#define T_SLOW "RE2 no llega a 90 cuadros por segundo: sigo a 60. El visor se apaga un momento."
+#define T_WAYS "modo 1 de 4: 90 cuadros", "modo 2 de 4: 90 cuadros, sin mezclarlos entre si", "modo 3 de 4: 90 cuadros, como dibuja RE2 en la TV", \
+    "modo 4 de 4: 60 cuadros, como la version 5. El visor se apaga un momento"
 #define T_CRASHED "RE2 se cayo. El detalle esta en"
 #define T_OTHER_BUILD "No es la version de RE2 analizada. No se toco el juego."
 #define T_PICTURE "La imagen de RE2 no es como esperaba. No se toco el juego. Pasame"
@@ -25,15 +27,17 @@
 #define T_STUCK "Quedo trabado. Cerra RE2 y pasame"
 #else
 #define T_CLOSE_FIRST "RE2 is already open. Close it and send this again from the home screen."
-#define T_OPEN_NOW "Ready. Open RE2 now, turn the headset on and stay in the main menu."
+#define T_OPEN_NOW "Ready. Turn the headset on and open RE2."
 #define T_TIMEOUT "RE2 was not opened in time. Nothing was changed."
-#define T_MARKED "RE2 found. Stay in the main menu: the headset starts in 1 minute."
+#define T_MARKED "RE2 found. The headset starts by itself in a few seconds."
+#define T_TURN_ON "Turn the headset on: waiting for it. The game goes on on the TV."
 #define T_STARTING "The headset is starting. Put it on now."
 #define T_SHOWING "RE2 is in the headset. L3 and R3 together centre the view; held, they take you in or out of the game."
 #define T_ONLY_SCREEN "Could not take you inside the game: the big screen stays. The reason is in the report."
 #define T_RAYS "Ray tracing could not be turned off, and with it on you cannot go inside. Turn it off in Options, Graphics."
-#define T_WAYS "way 1 of 5: the whole picture, at 80%", "way 2 of 5: as in version 4, corrected", "way 3 of 5: frames are not blended", \
-    "way 4 of 5: a test with a still head. Black edges are normal when it turns", "way 5 of 5: the whole picture, at 100%"
+#define T_SLOW "RE2 does not reach 90 frames per second: going on at 60. The headset turns off for a moment."
+#define T_WAYS "way 1 of 4: 90 frames", "way 2 of 4: 90 frames, not blended with each other", "way 3 of 4: 90 frames, drawn as RE2 does for the TV", \
+    "way 4 of 4: 60 frames, as in version 5. The headset turns off for a moment"
 #define T_CRASHED "RE2 crashed. The details are in"
 #define T_OTHER_BUILD "This is not the RE2 build that was analysed. The game was not touched."
 #define T_PICTURE "RE2's picture is not as expected. The game was not touched. Report:"

@@ -31,12 +31,13 @@ enum {
     O_WIDTH = 0x008,
     O_HEIGHT = 0x00c,
     O_VIDEO = 0x010,  /* VideoOut handle */
-    O_SENT = 0x174,   /* the last frame given to the GPU */
+    O_SENT = 0x178,   /* the last frame given to the GPU: written right before */
     O_TARGET = 0x218, /* its colour target: sixteen pairs of register and value */
     O_COLOR = 0x298,  /* three pictures; frame n goes to number n % 3 */
     O_META = 0x2b0,   /* the compression data of each */
     O_DONE = 0x320,   /* -> the last frame the GPU finished */
     O_NEXT = 0x344,   /* the frame being built */
+    O_SYNC = 0x355,   /* set: each picture waits for the TV's refresh */
     O_TWO = 0x356,    /* set: only two pictures in use, number n % 2 */
     O_HDR = 0x5b4,
     O_BYTES = 0x5b8,
@@ -48,7 +49,14 @@ enum {
 #define F_FRAME_AT 0x1eecc00ull      /* around every script step: begin, clean the locals, end */
 #define F_LOCALS_AT 0x1eed790ull
 #define F_FRAME_END_AT 0x1eecc60ull
-#define G_APP_AT 0x8cf34a0ull        /* the application: its table of frame stages */
+#define G_APP_AT 0x8cf34a0ull        /* the application: its table of frame stages, and its clock */
+enum { /* floats. What the game moves things by is counted in frames of BASE_FPS */
+    APP_SPEED = 0x248,
+    APP_DELTA = 0x24c,    /* what the last frame took, times the speed */
+    APP_SECONDS = 0x254,  /* the same, in seconds */
+    APP_BASE_FPS = 0x260,
+    APP_MAX_FPS = 0x264,  /* no more frames than this */
+};
 #define G_VM_AT 0x8cf34b0ull
 #define G_WRAPPERS_AT 0x67e0010ull   /* functions that know how to call each kind of method */
 #define N_WRAPPERS 5510u
@@ -84,6 +92,16 @@ enum {
 #define PROGRAM_SHARP 0xe898c4c5u /* "CASScaling" */
 #define PROGRAM_PLAIN 0x35f4fd55u /* "CopyImageWithDepth" */
 #define F_HASH_AT 0x2015d20ull    /* (name, length, -1, length / 4, 0xcc9e2d51, 0x1b873593) */
+/* Video memory: (heap, address) gives a block back. The heap knows its blocks by their addresses, in a table that is open to
+ * all places from the hash of each; for one that is not there it crashes. */
+#define F_GIVE_BACK_AT 0x2b87140ull
+enum {
+    HEAP_TABLE = 0x160,
+    TABLE_KEYS = 0x1200018,
+    TABLE_PLACES = 0x80000,
+};
+#define HASH_START 0x50c5d1fu
+#define HASH_TIMES 0x1000193u
 enum {
     GUI_OBJECT = 0x10,    /* via.gui.GUI: its GameObject */
     GUI_TARGET = 0x40,    /* the texture it is drawn on, if any */

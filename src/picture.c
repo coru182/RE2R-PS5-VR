@@ -5,14 +5,18 @@
 #include "module.h"
 
 static uint32_t target[16]; /* the registers of the game's colour target */
+static uint64_t places[6];  /* of the pictures and of their compression data */
 uint32_t picture_w, picture_h;
 
 #define FIELD(type, at) (*(volatile type *)(uintptr_t)(B->output + (at)))
 #define PAIR(i) FIELD(uint32_t, O_TARGET + (i) * 8 + 4)
 
+static uint64_t place(int i) { return FIELD(uint64_t, (i < 3 ? O_COLOR : O_META) + i % 3 * 8); }
 bool picture_open(void) {
     for (int i = 0; i < 16; i++)
         target[i] = PAIR(i);
+    for (int i = 0; i < 6; i++)
+        places[i] = place(i);
     picture_w = (target[T_SIZE] >> 14 & 0x3fff) + 1;
     picture_h = (target[T_SIZE] & 0x3fff) + 1;
     const uint32_t format = target[T_INFO] >> 2 & 31;
@@ -20,6 +24,13 @@ bool picture_open(void) {
         format == 9 ? "10 bits" : format == 10 ? "8 bits" : "format not known", target[T_INFO] & INFO_COMPRESSED ? "compressed" : "plain",
         FIELD(uint8_t, O_HDR) ? "ON (colours will be wrong)" : "off", FIELD(uint8_t, O_TWO) ? 2 : 3, (int)picture_done());
     return format == 9 || format == 10;
+}
+
+bool picture_moved(void) {
+    for (int i = 0; i < 6; i++)
+        if (places[i] != place(i))
+            return true;
+    return PAIR(T_SIZE) != target[T_SIZE];
 }
 
 /* The descriptor a shader reads the picture with: what the game's own library makes of the same registers. */

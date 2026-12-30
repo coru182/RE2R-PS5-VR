@@ -221,7 +221,7 @@ static void release(void *c, uint64_t o) {
 static bool readable(void *c, uint64_t a, size_t n) { (void)c; (void)n; return a > 0x10000; }
 
 /* ---- the functions that core/eyes.c takes over: the game's own ones, and calls to them */
-enum { N_TAKEN = 5 };
+enum { N_TAKEN = 6 };
 static HookSlot slots[N_TAKEN];
 static int n_slots;
 static struct { uint32_t outputs, type; uint8_t overlay, depth, tone; int times; } drawn;
@@ -262,9 +262,21 @@ static void game_scene(uint8_t *layer) { /* tests/real.h runs the real one: this
     memcpy(layer + SCENE_NOW + INFO_VIEW, view, sizeof view);
     scenes++;
 }
+static uint8_t *heap; /* of video memory: only its table */
+static int given_back;
+static void game_give_back(uint8_t *h, uint64_t block) { /* as the real one, whose places are checked in tests/real.h */
+    uint64_t *const keys = (uint64_t *)(void *)(*(uint8_t **)(void *)(h + HEAP_TABLE) + TABLE_KEYS);
+    for (int i = 0; i < TABLE_PLACES; i++)
+        if (keys[i] == block) {
+            keys[i] = 0xffffffff;
+            given_back++;
+            return;
+        }
+    problems++; /* a crash */
+}
 HookSlot *hooks_own(uint64_t fn, void *entry) {
-    void *const real[N_TAKEN] = {(void *)game_projection, (void *)game_draw, (void *)game_matrix, (void *)game_mirror, (void *)game_scene};
-    static const uint64_t at[N_TAKEN] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT};
+    void *const real[N_TAKEN] = {(void *)game_projection, (void *)game_draw, (void *)game_matrix, (void *)game_mirror, (void *)game_scene, (void *)game_give_back};
+    static const uint64_t at[N_TAKEN] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT, F_GIVE_BACK_AT};
     HookSlot *s = &slots[n_slots];
     if (n_slots == N_TAKEN || fn != at[n_slots])
         problems++;
@@ -285,6 +297,22 @@ static int push_matrix(lua_State *L, const float *m) {
         lua_pushnumber(L, m[i]);
         lua_rawseti(L, -2, i + 1);
     }
+    return 1;
+}
+static int l_give_back(lua_State *L) { /* give_back(block, place): with a place, the game had it there. Whether the game's own ran */
+    const uint64_t block = (uint64_t)luaL_checkinteger(L, 1);
+    if (!heap) {
+        uint8_t *const table = calloc(1, TABLE_KEYS + 8 * TABLE_PLACES);
+        heap = calloc(1, 0x200);
+        memcpy(heap + HEAP_TABLE, &table, 8);
+        for (int i = 0; i < TABLE_PLACES; i++)
+            ((uint64_t *)(void *)(table + TABLE_KEYS))[i] = 0xffffffff;
+    }
+    if (!lua_isnoneornil(L, 2))
+        memcpy(*(uint8_t **)(void *)(heap + HEAP_TABLE) + TABLE_KEYS + 8 * luaL_checkinteger(L, 2), &block, 8);
+    const int before = given_back;
+    ((void (*)(uint8_t *, uint64_t))(uintptr_t)slots[5].entry)(heap, block);
+    lua_pushboolean(L, given_back > before);
     return 1;
 }
 static int l_projection(lua_State *L) {
@@ -361,9 +389,15 @@ static int l_draw(lua_State *L) { /* draw(gui) -> times, outputs, type, overlay,
 }
 
 /* ---- the headset's side */
-static uint64_t time_now = 1000000, frame_us = 16683;
+static uint64_t time_now = 1000000, frame_us = 11122;
 static uint64_t clock_us(void) { return ++time_now; }
-static int l_pace(lua_State *L) { frame_us = (uint64_t)luaL_checkinteger(L, 1); return 0; } /* pace(microseconds of each frame) */
+static int l_pace(lua_State *L) { /* pace(what each frame takes, what the GPU needs, how often the headset wants one): microseconds */
+    frame_us = (uint64_t)luaL_checkinteger(L, 1);
+    V->link.gpu = (uint32_t)luaL_checkinteger(L, 2);
+    V->link.every = (uint32_t)luaL_checkinteger(L, 3);
+    return 0;
+}
+static int l_slow(lua_State *L) { lua_pushboolean(L, (int)V->link.slow); return 1; }
 static int l_headset(lua_State *L) { /* headset(position, turn, inside, centre, on, change) */
     Link *k = &V->link;
     memcpy(k->pos, recore_to_vec(L, 1), 12);
@@ -468,7 +502,7 @@ int main(int c, char **v) {
     L0 = recore_lua(core);
     static const luaL_Reg f[] = {{"make", l_make}, {"refs", l_refs}, {"poke", l_poke}, {"poke4", l_poke4}, {"pokef", l_pokef}, {"peek4", l_peek4}, {"hooks", l_hooks}, {"projection", l_projection}, {"mirror", l_mirror},
                                  {"draw", l_draw}, {"headset", l_headset}, {"shot", l_shot_of}, {"next_frame", l_next}, {"fire", l_fire}, {"eyes_done", l_done}, {"loud", l_loud}, {"load_script", l_load},
-                                 {"stats", l_stats}, {"now_ms", l_time}, {"pace", l_pace}, {"scene", l_scene}, {"programs", l_programs}, {NULL, NULL}};
+                                 {"stats", l_stats}, {"now_ms", l_time}, {"pace", l_pace}, {"slow", l_slow}, {"give_back", l_give_back}, {"scene", l_scene}, {"programs", l_programs}, {NULL, NULL}};
     luaL_newlib(L0, f);
     lua_setglobal(L0, "sim");
     lua_register(L0, "__cost", l_cost);

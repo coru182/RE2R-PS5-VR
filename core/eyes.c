@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* Five functions of the game are taken over, and do nothing new until a script asks for it:
+/* Six functions of the game are taken over. Five do nothing new until a script asks for it:
  *   the projection of a camera      each eye sees more towards its own side, which a camera cannot do
  *   the reflection in a mirror      the same, for what the camera sees in it
  *   the matrices of a scene         the same, where the game goes without it: to blend each frame with the ones before
  *   the drawing of an interface     what goes on the screen (bullets, icons, texts) is placed in the world
  *   the place of an interface       where: on a panel that covers what the game's own camera sees
  * Between the start of BeginRendering and the end of EndRendering only: outside of that the game finds
- * everything as it left it. The ones of the interfaces are called from several threads. */
+ * everything as it left it. The ones of the interfaces are called from several threads.
+ * The last one, which gives a block of video memory back, only leaves out what would crash the game. */
 #include "eyes.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "game.h"
@@ -18,7 +20,7 @@
 typedef struct { float x, y, z; } Vec;
 static Arena *A;
 static Block *V;
-enum { PROJECTION, GUI_DRAW, GUI_MATRIX, MIRROR, SCENE, N_TAKEN };
+enum { PROJECTION, GUI_DRAW, GUI_MATRIX, MIRROR, SCENE, GIVE_BACK, N_TAKEN };
 static HookSlot *taken[N_TAKEN];
 static volatile bool on;
 
@@ -120,6 +122,40 @@ static void scene(uint8_t *layer) {
     }
 }
 
+/* ---- video memory: with the pictures changing size, the game can give the same block back twice. The second time it is not in
+ * the heap's table, and the game goes on with a block that does not exist. */
+enum { N_CALLERS = 10 };
+static struct { uint32_t times; uint64_t block, from[N_CALLERS]; } twice;
+static bool in_table(const uint8_t *heap, uint64_t block) {
+    const uint8_t *const keys = at(heap + HEAP_TABLE) + TABLE_KEYS;
+    uint32_t h = HASH_START;
+    for (int i = 0; i < 56; i += 8)
+        h = (h ^ (uint8_t)(block >> i)) * HASH_TIMES;
+    h = (h & (TABLE_PLACES - 1)) ^ (uint32_t)(block >> 56);
+    for (uint32_t n = 0; n < TABLE_PLACES; n++, h = (h + 1) & (TABLE_PLACES - 1))
+        if (u64(keys + 8ull * h) == block)
+            return true;
+    return false;
+}
+static void give_back(uint8_t *heap, uint64_t block) {
+    if (in_table(heap, block)) {
+        ((void (*)(uint8_t *, uint64_t))(uintptr_t)taken[GIVE_BACK]->tramp)(heap, block);
+        return;
+    }
+    const uint64_t *frame = __builtin_frame_address(0); /* the game keeps these: the caller's one, and where it goes on */
+    uint64_t from[N_CALLERS] = {0};
+    for (int i = 0; i < N_CALLERS && frame; i++) {
+        const uint64_t next = frame[0];
+        from[i] = frame[1];
+        if (next <= (uintptr_t)frame || next - (uintptr_t)frame > 0x10000 || next & 7)
+            break;
+        frame = (const uint64_t *)(uintptr_t)next;
+    }
+    twice.block = block;
+    memcpy(twice.from, from, sizeof from);
+    __atomic_fetch_add(&twice.times, 1, __ATOMIC_RELEASE);
+}
+
 /* ---- interfaces */
 enum { GUI_LEAVE, GUI_HIDE, GUI_PANEL };
 enum { N_GUIS = 512, N_NEW = 64 };
@@ -210,14 +246,14 @@ static const float *vec(lua_State *L, int i) {
     return v;
 }
 static int l_attach(lua_State *L) { /* takes the functions over; true once all of them are, and whether the one of the scenes is */
-    static const uint64_t at[N_TAKEN] = {[PROJECTION] = F_PROJECTION_AT, [GUI_DRAW] = F_GUI_DRAW_AT, [GUI_MATRIX] = F_GUI_MATRIX_AT, [MIRROR] = F_MIRROR_AT, [SCENE] = F_SCENE_AT};
-    void *const mine[N_TAKEN] = {[PROJECTION] = (void *)projection, [GUI_DRAW] = (void *)draw_gui, [GUI_MATRIX] = (void *)gui_matrix, [MIRROR] = (void *)mirror, [SCENE] = (void *)scene};
+    static const uint64_t at[N_TAKEN] = {[PROJECTION] = F_PROJECTION_AT, [GUI_DRAW] = F_GUI_DRAW_AT, [GUI_MATRIX] = F_GUI_MATRIX_AT, [MIRROR] = F_MIRROR_AT, [SCENE] = F_SCENE_AT, [GIVE_BACK] = F_GIVE_BACK_AT};
+    void *const mine[N_TAKEN] = {[PROJECTION] = (void *)projection, [GUI_DRAW] = (void *)draw_gui, [GUI_MATRIX] = (void *)gui_matrix, [MIRROR] = (void *)mirror, [SCENE] = (void *)scene, [GIVE_BACK] = (void *)give_back};
     bool ok = true;
     for (int i = 0; i < N_TAKEN; i++) {
         if (!taken[i])
             taken[i] = hooks_own(at[i], mine[i]);
         const uint32_t state = taken[i] ? taken[i]->state : H_REJECTED;
-        if (state == H_REJECTED && i >= MIRROR) /* it can go without these two */
+        if (state == H_REJECTED && i >= MIRROR) /* it can go without these */
             continue;
         ok = ok && state == H_ACTIVE;
         if (state == H_REJECTED)
@@ -227,14 +263,33 @@ static int l_attach(lua_State *L) { /* takes the functions over; true once all o
     lua_pushboolean(L, taken[SCENE] && taken[SCENE]->state == H_ACTIVE);
     return 2;
 }
-static int l_asks(lua_State *L) { /* inside, centre, on, change, and the time in microseconds */
+/* inside, centre, on, change, the time, how often it wants a picture and what the GPU needs for one, in microseconds */
+static int l_asks(lua_State *L) {
     const Link *k = &V->link;
     lua_pushboolean(L, (int)k->inside);
     lua_pushinteger(L, k->centre);
     lua_pushboolean(L, k->on && k->poses);
     lua_pushinteger(L, k->change);
     lua_pushinteger(L, (lua_Integer)V->f.sceKernelGetProcessTime());
-    return 5;
+    lua_pushinteger(L, k->every ? k->every : 11111);
+    lua_pushinteger(L, k->gpu);
+    return 7;
+}
+static int l_slow(lua_State *L) { /* slow(true): the game cannot make a picture for each refresh */
+    V->link.slow = lua_toboolean(L, 1) ? 1 : 0;
+    return 0;
+}
+static int l_twice(lua_State *L) { /* how many blocks of video memory were given back twice, and who did it the last time */
+    char s[N_CALLERS * 20 + 40];
+    const uint32_t n = __atomic_load_n(&twice.times, __ATOMIC_ACQUIRE);
+    lua_pushinteger(L, n);
+    if (!n)
+        return 1;
+    size_t k = (size_t)snprintf(s, sizeof s, "0x%llx, from", (unsigned long long)twice.block);
+    for (int i = 0; i < N_CALLERS && twice.from[i]; i++)
+        k += (size_t)snprintf(s + k, sizeof s - k, " %llx", (unsigned long long)(twice.from[i] - A->base));
+    lua_pushstring(L, s);
+    return 2;
 }
 /* of each eye: width and height in pixels, only half of its columns, how many frames. Then the programs that make it big again:
  * whether there is a sharp one and a plain one, nil until it is known */
@@ -373,7 +428,7 @@ static int l_frames(lua_State *L) { /* being built, finished */
 }
 void eyes_open(Arena *a, lua_State *L) {
     static const luaL_Reg f[] = {{"attach", l_attach}, {"asks", l_asks}, {"lens", l_lens}, {"pose", l_pose}, {"shot", l_shot}, {"eyes", l_eyes}, {"panel", l_panel},
-                                 {"new_gui", l_new_gui}, {"gui", l_gui}, {"far", l_far}, {"forget", l_forget}, {"frames", l_frames}, {"drawn", l_drawn}, {NULL, NULL}};
+                                 {"new_gui", l_new_gui}, {"gui", l_gui}, {"far", l_far}, {"forget", l_forget}, {"frames", l_frames}, {"drawn", l_drawn}, {"slow", l_slow}, {"twice", l_twice}, {NULL, NULL}};
     static const struct { const char *name; int v; } names[] = {{"SCREEN", SHOW_SCREEN}, {"INSIDE", SHOW_INSIDE}, {"NOTHING", SHOW_NOTHING}, {"LEAVE", GUI_LEAVE}, {"HIDE", GUI_HIDE}, {"PANEL", GUI_PANEL}};
     A = a;
     V = (Block *)(void *)((uint8_t *)A + A_VR);

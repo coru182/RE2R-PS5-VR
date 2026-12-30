@@ -77,7 +77,10 @@ typedef struct {
     volatile uint32_t centre; /* moves every time the player asks for the view to be centred */
     volatile uint32_t change; /* and for the next way of drawing */
     float fov[4], gap;
+    volatile uint32_t every;  /* microseconds between two of the pictures that it asks the game for */
+    volatile uint32_t gpu;    /* microseconds that the GPU needs for one */
     /* from the scripts */
+    volatile uint32_t slow;   /* the game cannot make one for each refresh: one for each two, at 120 Hz */
     Shot shot[N_SHOTS];
 } Link;
 
@@ -116,8 +119,7 @@ typedef struct { uint64_t size, align; } SizeAlign;
 #define EXTRA_FUNCS(X)                                                                                          \
     X(int, PAD, scePadGetHandle, (int user, int type, int index))                                               \
     X(int, PAD, scePadReadState, (int handle, void *data))                                                      \
-    X(int, KERNEL, sceKernelQueryMemoryProtection, (void *at, void **from, void **to, int *prot))               \
-    X(int, VIDEO, sceVideoOutGetFlipStatus, (int handle, void *status))
+    X(int, KERNEL, sceKernelQueryMemoryProtection, (void *at, void **from, void **to, int *prot))
 
 /* The same for the two headset libraries, which the module loads first. */
 #define VR_FUNCS(X)                                                                                             \

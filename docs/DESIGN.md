@@ -32,7 +32,7 @@ without the PS4 compatibility layer AstroBotVR2 needs.
 
 ## Decision: two cameras in one frame
 
-Each eye gets its own camera and half of the picture, at 60 frames per second, which the headset shows at 120 Hz. The
+Each eye gets its own camera and half of the picture, at 90 frames per second, one for each refresh of the headset. The
 split-screen co-op port of this same build already draws two cameras at 59.9 to 60 fps on a PS5 Pro. Half of a 4K
 picture is 1920 x 2160 per eye, about what the headset's panels have. Alternate eyes, or one view plus depth, are the
 fallbacks.
@@ -47,6 +47,9 @@ nothing on disk changes) and starts a module in the game that brings the headset
 - RE2 leaves **0 MB** of direct memory: its renderer asks how much is free when it starts (`exe+0x2b6d2d2`) and takes
   everything. The loader changes that call before the renderer starts, so that the game sees 256 MB less, and puts it
   back later. The game runs as usual. The headset needs 129 MB, 32 of them for the tracker.
+- The output is asked for once the headset says it is ready (status 0). With the headset off, the system would cover the game
+  with a screen of its own that asks for it.
+- Nothing waits for the main menu: when the game has drawn 60 frames, all that is needed from it is in place.
 - 1822 pictures in 30 seconds, all with the head tracked, none refused. The game stayed at 60 frames per second.
 - The field of view is 1.842 outer, 0.947 inner and 1.329 up and down, as tangents.
 - When the system finds the room again, the head's position jumps (more than a metre): anything placed in the room has
@@ -125,26 +128,57 @@ Both need the matrices of the scene, which one function makes for each camera an
   again. For the frame before, the view is made to lean before the game's own code runs, which gives the same as the
   centre. With the game's real function on a PC, all the matrices then agree, and without this they do not.
 - **Ways of drawing.** With all of its columns, a frame needs nothing from the one before. That is twice the pixels: 8.3
-  million for both eyes at full size against 4.15. At 80% across and down they are 5.3. The player goes through five
-  ways, and the scripts lower the size of one that does not hold 60 frames per second.
+  million for both eyes at full size against 4.15. At 70% across and down they are 4.1.
 - **Smaller pictures.** The game makes them big again at the end of the scene, with one of two programs of its shader
   file (`CASScaling`, `CopyImageWithDepth`). Without the program it would leave that step out and say nothing, so the scripts
   look for both and leave out the ways that need them if there is none. The game itself draws at 97% on a PS5 with
   its high frame rate option.
 - **Blending.** It is on with `AntiAliasing` TAA or FXAA+TAA; FXAA turns it off.
-- **The headset's part.** The system turns each picture again for every refresh of the headset. If that were late, the
-  picture would look double when the head turns, with any way of drawing. The report has a line of times (refreshes missed,
-  how long before being seen each picture is ready), and way 4 leaves everything to the system: if it looks double there,
-  the cause is not in what the game draws.
+
+This was version 5, with five ways of drawing to compare. On the console all of them looked double in the same way: also the
+ones that take nothing from the frame before, and one that was drawn for a head that does not move. So the cause that is
+left is not in what the game draws.
+
+## Seen twice
+
+With the headset at 120 Hz and the game at 60, each picture is seen in two refreshes. The system turns it to where the head
+is before each of them, but it does not know what is in it: whatever moves across the view, or comes closer, stays where
+it was for the second one, while the eye goes on following it. It looks double, at any quality.
+
+- **One picture for each refresh.** The headset goes at 90 Hz (`EnableVrMode` `0x2000C`), at full rate
+  (`sceHmd2ReprojectionSetRenderConfig(0, 0, 0)`), and the game makes 90. If the game cannot, it is 60 at 120 Hz, as before.
+- **The game's pace.** The game's loop (`exe+0x1e96d30`) ends each frame by waiting until its frame rate limit allows the next one
+  (`+0x264` of the application, `exe+0x8cf34a0`), and the picture for the TV waits for the TV's refresh if `+0x355` of the output
+  says so. Both are put out of the way while the headset shows the game, and come back afterwards. Instead, the
+  hook that runs once per frame waits until the frame's turn (`src/pace.c`). The TV can show a torn picture meanwhile.
+- **When a picture has to arrive.** From the console's reports: a picture is seen 3.2 ms after a refresh, and one that is handed
+  over later than 8.35 ms before a refresh is for the next one. With version 5 the pictures arrived right at that limit, so
+  they went now to one refresh and now to the other. Now they arrive 38% of a refresh after it, 7 ms after a
+  refresh at 90 Hz, which is also when VIVR measured the best results: the system's own work finds the graphics chip with less to do.
+  A slow control moves the start of the game's frames, by 0.3 ms at most each time.
+- **The game's clock.** It moves things by what its last frame took (`+0x24c` in sixtieths of a second, `+0x254` in seconds),
+  which is never quite the same. What is seen always lasts the same, so the game gets that; the differences are added up and given
+  back, so its clock does not drift.
+- **The head.** Its pose is asked for the refresh in which the picture is going to be seen, and not for a moment near it.
+- **Keeping the pace.** The time that the graphics chip needs for each picture is measured from the moment it gets it
+  (`+0x178` of the output is written right before). Above 90% of the time there is, or with frames missing, the
+  picture gets smaller. The report has all of it: `times:`, `pace:` and `way N`.
+
+## A block of video memory, given back twice
+
+Leaving the way of drawing with all the columns at full size crashed the game once, on the way to the big screen. The function that
+gives a block of video memory back (`exe+0x2b87140`) looks for its address in a table, and goes on with a block at
+address 0 when it is not there: something had already given it back. That way of drawing is no longer there, and the
+function is taken over: a block that is not in the table is left out, and the report says who asked.
 
 Exit codes: 10 it was shown; 8 the game crashed; 11 the libraries do not see a PS VR2 title; 12 output refused; 13 headset not opened;
 14 another step failed; 15 no memory; 16 the game's picture is not as analysed (nothing touched).
 
 ## Open questions, in order
 
-1. **Whether the trail is gone**, which of the five ways looks best, and what each one leaves of the 60 frames per second.
-2. **Whether the headset's own correction is in time.** See the end of the section before.
-3. **Whether each picture goes with the right head.** Static analysis says so; the player can try the two before.
+1. **Whether nothing looks double** with a picture for each refresh, and whether the game holds 90 with two cameras.
+2. **Whether each picture goes with the right head.** Static analysis says so; the player can try the two before.
+3. **Who gives a block back twice**, if it happens again.
 4. **Memory** over a whole session with 256 MB less. Some minutes are no trouble.
 
 ## Safety rules

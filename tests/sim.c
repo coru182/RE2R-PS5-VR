@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* A pretend game and a pretend headset, to run the real loader and module on a PC.
- * MODE: ok | stop | wedge | refused | notvr | nohmd | nomem | missing | stuck | closes | late | only90 | dirty | build |
- *       open | picture | inside
+ * MODE: ok | stop | wedge | refused | notvr | nohmd | nomem | missing | stuck | frozen | closes | late | only120 | slow | off |
+ *       remade | dirty | build | open | picture | inside
  * The headset side only accepts the order and the parameters described by the reference projects;
  * anything else is counted as a mistake. It says nothing about what a real console answers.
  * It also plays the viewer: the screen has to be where it was when the head moves, seen by both eyes at
- * the same place, and every picture has to be finished when it is shown and until the next one.
+ * the same place, and every picture has to be finished when it is shown and until the next one. There has to be
+ * a new one for each refresh, or for each two at 120 Hz, handed over when it suits the headset best, and the
+ * game's clock has to keep the time.
  * inside: the game also says how it draws each picture, as the scripts do, and each eye has to get its
  * half with the head that it was drawn for. */
 #define _GNU_SOURCE
@@ -28,6 +30,7 @@
 static uint8_t *g;
 static const char *mode = "ok";
 static volatile int mistakes, opened, closed_game;
+static uint64_t first_frame, first_seen; /* when the game drew the first one, and when there was one in the headset */
 static volatile unsigned long calls;
 #define CHECK(c) do { if (!(c)) { if (mistakes++ < 20) printf("MISTAKE sim.c:%d: %s\n", __LINE__, #c); } } while (0)
 
@@ -59,6 +62,21 @@ static int f_attr_stack(void **a, uint64_t n) { return pthread_attr_setstacksize
 static int f_attr_end(void **a) { pthread_attr_destroy(*a); free(*a); *a = NULL; return 0; }
 static int f_thread(void **t, void **a, void *(*run)(void *), void *arg, const char *name) { CHECK(name[0]); return pthread_create((pthread_t *)t, *a, run, arg); }
 
+/* ---- the game's clock, and its own limits: 60 frames per second and the TV's refresh */
+static uint8_t *app;
+static float number(unsigned at) { float v; memcpy(&v, app + at, 4); return v; }
+static void put_number(unsigned at, float v) { memcpy(app + at, &v, 4); }
+static float own_fps = 60;
+static double game_time, real_time;
+static int same_steps, other_steps; /* whether the game moved by the time that a picture lasts */
+static void clock_starts(uint64_t t) {
+    static uint64_t last;
+    const double took = last ? (double)(t - last) / 1e6 : 1.0 / 60;
+    last = t;
+    put_number(APP_DELTA, (float)(took * 60)); put_number(APP_SECONDS, (float)took);
+    real_time += took;
+}
+
 /* ---- the game's pictures: three, each with its frame's number in the corners, or 0 while it is drawn */
 #define PW 3840u
 #define PH 2160u
@@ -71,21 +89,24 @@ static uint8_t *aligned(uint64_t n, uint64_t al) {
     return (uint8_t *)(((uintptr_t)r + al - 1) & ~(al - 1));
 }
 static void put32(unsigned at, uint32_t v) { memcpy(output + at, &v, 4); }
+static void make_pictures(void) {
+    for (int i = 0; i < 3; i++) {
+        pictures[i] = aligned(PICTURE_BYTES, 0x10000); meta[i] = aligned(META_BYTES + 0x4300, 0x10000) + 0x4300;
+        memset(meta[i], 0x15, META_BYTES);
+        memcpy(output + O_COLOR + i * 8, &pictures[i], 8); memcpy(output + O_META + i * 8, &meta[i], 8);
+    }
+}
 static void make_output(void) {
     uint8_t *renderer = calloc(1, 0x2800), *views = calloc(1, 64), *config = calloc(1, 0x100);
     memcpy(renderer + 0x2448, &config, 8);
     output = calloc(1, O_BYTES);
     label = calloc(1, 8);
     memcpy(g + RENDERER_AT, &renderer, 8); memcpy(renderer + 8, &views, 8); memcpy(views + 0x28, &output, 8);
-    put32(O_WIDTH, PW); put32(O_HEIGHT, PH); put32(O_VIDEO, 0x4e710200); memcpy(output + O_DONE, &label, 8);
+    put32(O_WIDTH, PW); put32(O_HEIGHT, PH); put32(O_VIDEO, 0x4e710200); memcpy(output + O_DONE, &label, 8); output[O_SYNC] = 1;
     /* what the game's own code writes for its picture */
     static const uint32_t value[16] = {0, 0, 0x10008824, 0, 0x00080208, [14] = 0x03bfc86f, [15] = 0x4506c000};
     for (unsigned i = 0; i < 16; i++) { put32(O_TARGET + i * 8, 0x318 + i); put32(O_TARGET + i * 8 + 4, value[i] ^ (IS("picture") && i == 14 ? 0x80 : 0)); }
-    for (int i = 0; i < 3; i++) {
-        pictures[i] = aligned(PICTURE_BYTES, 0x10000); meta[i] = aligned(META_BYTES + 0x4300, 0x10000) + 0x4300;
-        memset(meta[i], 0x15, META_BYTES);
-        memcpy(output + O_COLOR + i * 8, &pictures[i], 8); memcpy(output + O_META + i * 8, &meta[i], 8);
-    }
+    make_pictures();
 }
 /* ---- the scripts' side of the link (core/eyes.c): the cameras go to the head, one half of the picture for each eye */
 static Shot drawn[N_SHOTS]; /* what was said of each picture */
@@ -122,9 +143,9 @@ static void draw_frame(void) {
     if (IS("inside")) say_shot(n);
     const int i = (int)(n % 3);
     const bool plain = plain_now();
+    put32(O_SENT, n);
     *corner(i, 0) = 0; *corner(i, 1) = 0;
     usleep(5000);
-    put32(O_SENT, n);
     written_plain[i] = plain;
     *corner(i, 1) = n; *corner(i, 0) = n;
     __atomic_store_n(label, n, __ATOMIC_SEQ_CST);
@@ -148,16 +169,24 @@ static void head_at(uint64_t us, V3 *p, Q4 *q) {
     *p = (V3){0.1 + 0.2 * sin(t * 0.8), 1.05 - room, 0.02 + 0.2 * cos(t * 0.6)};
 }
 
-/* ---- headset */
-static struct { int hmd2, hmd, tracker, device, reproj, vr, port, buffers, libs, half; uint64_t began, last_ended; int submitted, starts; } H;
+/* ---- headset. A picture that is handed over DEADLINE before a refresh is seen SEEN after it; a later one, after the next. */
+#define DEADLINE 8350
+#define SEEN 3200
+#define HZ90 0x2000cu
+#define HZ120 0x2000fu
+static struct { int hmd2, hmd, tracker, device, reproj, vr, port, buffers, libs; uint32_t mode; uint64_t began, opened, last_ended; int submitted, since, starts; } H;
+static double refresh(void) { return H.mode == HZ90 ? 11111.1 : 8333.3; }
+static uint64_t refresh_at(uint64_t k) { return H.began + (uint64_t)((double)k * refresh()); }
+static uint64_t refreshes(uint64_t t) { return (uint64_t)((double)(t - H.began) / refresh()); }
 static struct { void *layers; uint32_t count, pad; } *shown[6];
 static int h_sysmodule(unsigned id) { CHECK(id == 0x12a || id == 0x12b); H.libs++; return 0; }
 static int h_user(int *u) { *u = 0x1234; return 0; }
 static int h_init(const void *p) { CHECK(p && !H.hmd2 && H.libs == 2); if (IS("notvr")) return (int)0x8a72001f; H.hmd2 = 1; return 0; }
 static int h_term(void) { CHECK(H.hmd2 && !H.hmd && !H.reproj); H.hmd2 = 0; return 0; }
-static int h_open(int u, int t, int i, const void *p) { CHECK(H.hmd2 && u == 0x1234 && !t && !i && !p); if (IS("nohmd")) return (int)0x809b0001; H.hmd = 1; return 0x77; }
+static int h_open(int u, int t, int i, const void *p) { CHECK(H.hmd2 && u == 0x1234 && !t && !i && !p); if (IS("nohmd")) return (int)0x809b0001; H.hmd = 1; H.opened = f_time(); return 0x77; }
 static int h_close(int h) { CHECK(h == 0x77 && H.hmd && !H.device); H.hmd = 0; return 0; }
-static int h_info(void *p) { uint8_t *b = p; memset(b, 0, 48); b[0] = 1; b[20] = (uint8_t)worn; b[21] = 59; return 0; }
+static uint8_t h_state(void) { return IS("off") && f_time() - H.opened < 3000000 ? 2 : IS("only120"); } /* off, or something that is not known */
+static int h_info(void *p) { uint8_t *b = p; memset(b, 0, 48); b[0] = h_state(); b[20] = (uint8_t)worn; b[21] = 59; return 0; }
 static int h_fov(void *p) { float f[4] = {1.842f, 0.947f, 1.329f, 1.329f}; memcpy(p, f, 16); return 0; }
 static SizeAlign h_work(void) { return (SizeAlign){0x100828, 0x10000}; }
 static SizeAlign h_display(void) { return (SizeAlign){96u << 20, 0x10000}; }
@@ -168,24 +197,26 @@ static int h_rinit(const void *p, const void *r) {
 }
 static int h_rterm(void) { CHECK(H.reproj && !H.vr && !H.port); H.reproj = 0; return 0; }
 static int h_enable(uint64_t m) {
-    CHECK(H.reproj && !H.vr && (m == 0x2000f || m == 0x2000c) && !H.port);
-    if (IS("only90") && m == 0x2000f) return (int)0x80290019;
+    CHECK(H.reproj && !H.vr && (m == HZ120 || m == HZ90) && !H.port && h_state() != 2);
+    if (IS("only120") && m == HZ90) return (int)0x80290019;
     if (IS("stuck")) for (;;) sleep(100);
     if (IS("refused")) return (int)0x80290019;
     if (IS("wedge") && H.starts == 1) { H.starts++; return (int)0x80290019; } /* once more after the restart */
-    H.vr = 1; H.began = f_time(); H.starts++; return 0;
+    if (IS("slow")) CHECK(m == (H.starts ? HZ120 : HZ90));
+    H.vr = 1; H.mode = (uint32_t)m; H.since = 0; H.began = f_time(); H.starts++; return 0;
 }
 static int h_disable(void) { CHECK(H.vr); H.vr = 0; return 0; }
-static int h_config(uint64_t a, uint64_t b, uint64_t c) { CHECK(a == !IS("only90") && !b && !c && H.vr); return 0; }
+static int h_config(uint64_t a, uint64_t b, uint64_t c) { CHECK(a == (H.mode == HZ120) && !b && !c && H.vr); return 0; }
 static uint64_t open_frame;
 static int h_begin(uint64_t f) {
     CHECK(H.vr && H.buffers && f_time() - H.began > 1900000);
     static int full; if (f == 40 && full++ < 3) return (int)0x8A72001A; /* a full queue now and then */
     if (IS("wedge") && f == 200 && H.starts == 1) return (int)0x8A72001A; /* and one that stays full */
+    if (IS("frozen") && f == 200) for (;;) sleep(100);
     CHECK(f == H.last_ended + 1); open_frame = f; return 0;
 }
 static uint64_t predicted;
-static int h_predict(uint64_t f, uint64_t *t) { CHECK(f == open_frame); *t = predicted = f_time() + 25000; return 0; }
+static int h_predict(uint64_t f, uint64_t *t) { CHECK(f == open_frame); *t = predicted = refresh_at(refreshes(f_time() + DEADLINE) + 1) + SEEN; return 0; }
 
 /* Where both eyes see a corner of the picture: the closest point of the two rays, and how far apart they pass. */
 static V3 seen_at(const float *e, V3 pos, Q4 turn, V3 head, Q4 look, int right, int top, double *miss) {
@@ -263,6 +294,8 @@ static int h_param(uint32_t b, uint64_t f, const void *p, const void *t) {
     look_at_screen(q->layer); return 0;
 }
 static int v_open(int u, int bus, int i, const void *p) { CHECK(u == 0xff && bus == 32 && !i && !p && H.vr); H.port = 1; return 0x99; }
+static uint8_t *held[3]; /* the pictures that the headset knows */
+static int stale;        /* times that one of them was shown after the game had made others */
 static int on_show = -1;
 static int v_close(int h) { CHECK(h == 0x99 && H.port); H.port = 0; H.buffers = 0; on_show = -1; return 0; }
 static void v_attr(void *a, uint64_t f, uint32_t t, uint32_t w, uint32_t h, uint64_t o, uint32_t d, uint64_t c) { CHECK(a && f == 0x8000000000000000ull && !t && w == PW && h == PH && !o && !d && !c); }
@@ -276,25 +309,45 @@ static int v_register(int h, int s, int from, void *b, int n, void *a, int cat, 
         const uint32_t want[8] = {(uint32_t)(c >> 8), 0xc3200000u | (uint32_t)(c >> 40), 0x021bc3bf, 0x91b00f2e, 0, 0x00700000, i < 3 ? 0x00690000u | (uint32_t)(m >> 8 & 0xff) << 24 : 0, i < 3 ? (uint32_t)(m >> 16) : 0};
         CHECK(shown[i]->count == 1 && l[0] == 0x10 && !memcmp(l + 4, l + 0x24, 32) && !memcmp(d, want, 32));
     }
+    memcpy(held, pictures, sizeof held);
     H.buffers = 1; return 0;
 }
 static int v_unregister(int h, int s) { static int busy; CHECK(h == 0x99 && !s && H.buffers); if (IS("wedge") || busy++ < 2) return (int)0x80290009; H.buffers = 0; return 0; }
 static uint32_t its_number; static int switched, repeats;
-static uint64_t flip_arg, flip_time;
-static int v_status(int h, uint64_t *s) { CHECK(h == 0x99); s[1] = flip_time; s[3] = flip_arg; return 0; }
+/* How a new picture comes: when it is seen after the one before, and how far it is from the best moment to hand it over. */
+static int on_time, not_on_time; static double off_sum, off_most;
+static void time_new(void) {
+    static uint64_t before; static int its_start;
+    const double r = refresh(), gap = (double)predicted - (double)before, want = H.mode == HZ90 ? r : 2 * r, best = r * 1.38 - DEADLINE;
+    double off = fmod((double)(f_time() - H.began), r) - best;
+    if (off > r / 2) off -= r;
+    if (off < -r / 2) off += r;
+    if (H.since > 250 && its_start == H.starts) { /* the control takes a moment */
+        if (fabs(gap - want) < 500) on_time++; else not_on_time++;
+        off_sum += off;
+        if (fabs(off) > off_most) off_most = fabs(off);
+    }
+    before = predicted; its_start = H.starts;
+}
 static int v_flip(int h, int i, int m, int64_t a) {
     CHECK(h == 0x99 && i >= 0 && i < 6 && m == 2 && (uint64_t)a == open_frame);
+    if (held[i % 3] != pictures[i % 3]) { /* the mod finds out at its next turn */
+        CHECK(++stale < 3);
+        on_show = -1; H.last_ended = open_frame; return 0;
+    }
     if (on_show >= 0) CHECK(*corner(on_show % 3, 0) == its_number && *corner(on_show % 3, 1) == its_number); /* untouched while it was on show */
     if (on_show >= 0 && on_show / 3 != i / 3) { switched++; if (i >= 3) for (int k = 0; k < 3; k++) CHECK(meta[k][0] == 0xff && meta[k][META_BYTES - 1] == 0xff && meta[k][META_BYTES] == 0); }
     const uint32_t n = *corner(i % 3, 0);
     CHECK(n && n == *corner(i % 3, 1) && n + 2 > *label && n >= its_number);
     if (i >= 3) CHECK(written_plain[i % 3]);
     repeats += n == its_number;
-    on_show = i; its_number = n; flip_arg = (uint64_t)a; flip_time = f_time();
-    H.last_ended = open_frame; H.submitted++; return 0;
+    if (n != its_number) time_new();
+    if (!first_seen) first_seen = f_time();
+    on_show = i; its_number = n;
+    H.last_ended = open_frame; H.submitted++; H.since++; return 0;
 }
-static int v_output(int h, uint64_t m, const void *o, const void *r, uint64_t z) { CHECK(h == 0x99 && m == (IS("only90") ? 0x2000cu : 0x2000fu) && !o && !r && !z); return 0; }
-static int v_blank(int h, uint64_t *s) { CHECK(h == 0x99); s[0] = f_time() / 8333; s[1] = s[0] * 8333; return 0; }
+static int v_output(int h, uint64_t m, const void *o, const void *r, uint64_t z) { CHECK(h == 0x99 && m == H.mode && !o && !r && !z); return 0; }
+static int v_blank(int h, uint64_t *s) { CHECK(h == 0x99); s[0] = refreshes(f_time()); s[1] = refresh_at(s[0]); return 0; }
 static int t_query(const void *p, void *o) { uint32_t *r = o; CHECK(*(const uint32_t *)p == 0x20); r[1] = 32u << 20; r[2] = 0x10000; return 0; }
 static int t_init(const void *p) { const uint32_t *u = p; uint64_t m; memcpy(&m, u + 8, 8); CHECK(u[0] == 0x48 && u[2] == 700 && u[3] == 700 && u[4] == 0x1f00 && u[6] == 0x1f00 && m && u[10] == 32u << 20 && u[11] == 0x10000); H.tracker = 1; return 0; }
 static int t_end(void) { CHECK(H.tracker && !H.device); H.tracker = 0; return 0; }
@@ -341,7 +394,7 @@ static const struct { const char *name; void *f; } table[] = {
     {"sceKernelMapDirectMemory", f_map}, {"sceKernelReleaseDirectMemory", f_release}, {"sceKernelMunmap", f_munmap}, {"scePthreadAttrInit", f_attr_init}, {"scePthreadAttrSetstacksize", f_attr_stack},
     {"scePthreadAttrDestroy", f_attr_end}, {"scePthreadCreate", f_thread}, {"sceSysmoduleLoadModule", h_sysmodule}, {"sceUserServiceGetInitialUser", h_user}, {"sceVideoOutOpen", v_open},
     {"sceVideoOutClose", v_close}, {"sceVideoOutSetBufferAttribute2", v_attr}, {"sceVideoOutRegisterBuffers2", v_register}, {"sceVideoOutUnregisterBuffers", v_unregister}, {"sceVideoOutSubmitFlip", v_flip},
-    {"sceVideoOutConfigureOutput", v_output}, {"sceVideoOutGetVblankStatus", v_blank}, {"sceVideoOutGetFlipStatus", v_status}, {"sceHmd2Initialize", h_init}, {"sceHmd2Terminate", h_term}, {"sceHmd2Open", h_open}, {"sceHmd2Close", h_close},
+    {"sceVideoOutConfigureOutput", v_output}, {"sceVideoOutGetVblankStatus", v_blank}, {"sceHmd2Initialize", h_init}, {"sceHmd2Terminate", h_term}, {"sceHmd2Open", h_open}, {"sceHmd2Close", h_close},
     {"sceHmd2GetDeviceInformation", h_info}, {"sceHmd2GetFieldOfViewWithoutHandle", h_fov}, {"sceHmd2ReprojectionQueryBufferSizeAlign", h_work}, {"sceHmd2ReprojectionQueryDisplayBufferSizeAlign", h_display},
     {"sceHmd2ReprojectionInitialize", h_rinit}, {"sceHmd2ReprojectionEnableVrMode", h_enable}, {"sceHmd2ReprojectionDisableVrMode", h_disable}, {"sceHmd2ReprojectionBeginFrame", h_begin},
     {"sceHmd2ReprojectionGetPredictedDisplayTime", h_predict}, {"sceHmd2ReprojectionSetParam", h_param}, {"sceHmd2ReprojectionSetRenderConfig", h_config}, {"sceHmd2ReprojectionTerminate", h_rterm},
@@ -350,6 +403,11 @@ static const struct { const char *name; void *f; } table[] = {
 };
 /* ---- game */
 static double body(long a, long b, long c, long d, long e, long f, double x, double y) { return (double)(a + b + c + d + e + f) + x + y; }
+/* The end of a frame: the TV's refresh, and then its own limit. */
+static void limits(uint64_t start) {
+    if (output[O_SYNC]) usleep((unsigned)(16667 - f_time() % 16667));
+    while ((double)(f_time() - start) < 1e6 / (double)number(APP_MAX_FPS)) usleep(50);
+}
 static void *loop(void *x) {
     (void)x;
     /* the renderer's start: asks how much is free, through the real call, and takes it */
@@ -357,20 +415,34 @@ static void *loop(void *x) {
     if (!IS("late")) usleep(300000);
     ((int (*)(int64_t, int64_t, uint64_t, int64_t *, uint64_t *))(void *)(g + 0x2b6d2d1))(0, 1ll << 40, 0, &at, &n);
     taken = n;
+    usleep(IS("late") ? 0 : 500000);
+    make_output(); /* some time later */
+    first_frame = f_time();
     double (*f)(long, long, long, long, long, long, double, double) = (void *)(g + UPDATE_AT);
     const long c = G ? (long)(uintptr_t)real_ctx : 1;
     for (long i = 1;; i++) {
+        const uint64_t start = f_time();
+        clock_starts(start);
         CHECK(f(c, 2, 3, 4, 5, 6, 1.5, (double)i) == (double)(c + 20) + 1.5 + (double)i);
+        game_time += (double)number(APP_SECONDS);
+        CHECK(fabs(game_time - real_time) < 0.012 && fabs((double)(number(APP_DELTA) / number(APP_SECONDS)) - 60) < 0.01);
+        if (H.since > 250) { if (fabs((double)number(APP_SECONDS) * 1e6 - (H.mode == HZ90 ? 1 : 2) * refresh()) < 1) same_steps++; else other_steps++; }
         if (G) real_stages_run();
         CHECK(!real_bad);
         calls++;
-        if (output) draw_frame();
         if (H.submitted > 250 && !room) room = 1; /* the system finds itself elsewhere */
         if (IS("closes") && H.vr) closed_game = 1;
-        if (IS("ok") && H.submitted > 420) closed_game = 1;
-        if ((IS("wedge") || IS("only90")) && H.submitted > 320) closed_game = 1;
-        if (IS("stop") && H.submitted > 300) { uint64_t m; memcpy(&m, g + SLOT_AT, 8); ((Block *)(uintptr_t)((m & ~0x3fffull) + A_VR))->stop = 1; }
-        usleep(H.submitted > 60 && H.submitted < 64 ? 90000 : 11000); /* a slow moment */
+        if (IS("ok") && H.submitted > 900) closed_game = 1;
+        if ((IS("wedge") || IS("only120") || IS("off")) && H.submitted > 700) closed_game = 1;
+        if (IS("stop") && H.submitted > 200 && own_fps > 50) put_number(APP_MAX_FPS, own_fps = 30); /* the game changes its own limit */
+        if (IS("stop") && H.submitted > 700) { uint64_t m; memcpy(&m, g + SLOT_AT, 8); ((Block *)(uintptr_t)((m & ~0x3fffull) + A_VR))->stop = 1; }
+        if (IS("remade") && H.submitted > 200 && H.starts == 1 && pictures[0] == held[0]) make_pictures();
+        if (IS("remade") && H.since > 600 && H.starts == 2) closed_game = 1;
+        if (IS("slow") && H.submitted > 200) link_now()->slow = 1; /* the scripts have seen that it is not enough */
+        if (IS("slow") && H.since > 600 && H.starts == 2) closed_game = 1;
+        usleep(H.submitted > 60 && H.submitted < 64 ? 90000 : IS("slow") ? 9000 : 3000); /* a slow moment */
+        draw_frame();
+        limits(start);
     }
     return NULL;
 }
@@ -387,7 +459,9 @@ static void start_game(void) {
     uint8_t import[12] = {0x48, 0xB8, [10] = 0xFF, [11] = 0xE0}; void *to = f_avail;
     memcpy(import + 2, &to, 8); memcpy(g + 0x5a15c00, import, 12);
     if (IS("dirty")) g[SLOT_AT] = 9;
-    make_output();
+    if (G) memcpy(&app, g + G_APP_AT, 8);
+    else { app = calloc(1, 0x1000); memcpy(g + G_APP_AT, &app, 8); }
+    put_number(APP_SPEED, 1); put_number(APP_BASE_FPS, 60); put_number(APP_MAX_FPS, own_fps);
     pthread_t p; pthread_create(&p, NULL, loop, NULL);
 }
 int plat_find(const char *t) {
@@ -418,10 +492,16 @@ uint32_t plat_firmware(void) { return 0x14230000; }
 const char *plat_dir(void) { return getenv("OUT") ? getenv("OUT") : "build/out"; }
 __attribute__((destructor)) static void summary(void) {
     static const uint8_t head[8] = {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56};
+    for (int i = 0; i < 40 && !calls; i++) usleep(50000);
     usleep(400000); const unsigned long c = calls; usleep(50000);
     printf("SIM shown %d, screen placed %d, read the other way %d, same picture again %d, output started %d\n", H.submitted, placed, switched, repeats, H.starts);
+    if (first_seen) printf("SIM the first picture after %.1f seconds of the game's own\n", (double)(first_seen - first_frame) / 1e6);
+    const int all = on_time + not_on_time, steps = same_steps + other_steps;
+    if (all > 100) printf("SIM pictures seen one after another: %d of %d, %s; handed over %.0f us from the best moment on average, %.0f at most; steps of the same length: %d of %d\n", on_time, all,
+                          on_time > all * 0.9 && fabs(off_sum / all) < 1500 && same_steps > steps * 0.9 ? "good" : "BAD", off_sum / all, off_most, same_steps, steps);
+    if (app) printf("SIM the game's limits: %s\n", number(APP_MAX_FPS) == own_fps && output && output[O_SYNC] ? "its own" : "the mod's");
     if (insides) { const Link *k = link_now(); printf("SIM inside %d, hidden %d, centred %u times, head foreseen within %.2f degrees, %.2f at most\n", insides, hiddens, k ? k->centre : 0, error_sum / (insides > 60 ? insides - 60 : 1), error_max); }
-    if (real_calls) printf("SIM functions called %ld times, interfaces drawn %ld %ld %ld\n", real_calls, real_drawn[0], real_drawn[1], real_drawn[2]);
+    if (real_calls) printf("SIM functions called %ld times, interfaces drawn %ld %ld %ld, blocks given back twice %ld\n", real_calls, real_drawn[0], real_drawn[1], real_drawn[2], real_again);
     printf("SIM mistakes %d, game alive %d, code restored %d, direct memory left %lld, headset off %d\n", mistakes, calls > c, g && !memcmp(g + UPDATE_AT, head, 8) && real_restored() && g[0x2b6d2d3] == 0x29 && g[0x2b6d2d5] == 0xEA, (long long)given,
            !(H.hmd2 | H.hmd | H.tracker | H.device | H.reproj | H.vr | H.port | H.buffers));
 }

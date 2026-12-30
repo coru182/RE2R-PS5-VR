@@ -1,33 +1,45 @@
 #!/bin/sh
-# Every way it can end, with the exit code and the state the game has to be left in.
+# Every way it can end, with the exit code and the state the game has to be left in. With names: only those.
 rm -rf build/out; mkdir -p build/out
-clean="mistakes 0, game alive 1, code restored 1, direct memory left 0, headset off 1"
+back="mistakes 0, game alive 1, code restored 1"
+clean="$back, direct memory left 0, headset off 1"
+own="the game's limits: its own"
+only=" $* "
 run() { # mode, exit code, what has to be in the output
+    case "$only" in "  " | *" $1 "*) ;; *) return ;; esac
     out=build/out/$1; mkdir -p "$out"; mode=$1; want=$2; shift 2
+    echo "the report of another run" > "$out/re2vr.txt"
     MODE=$mode OUT=$out timeout 90 build/sim > "$out/log.txt" 2>&1
     code=$?; ok=1
     [ $code -eq "$want" ] || ok=0
-    for text; do grep -q "$text" "$out/log.txt" || ok=0; done
-    if [ $ok = 1 ]; then echo "ok    $mode"; else echo "WRONG $mode (exit $code)"; tail -6 "$out/log.txt"; touch build/out/failed; fi
+    for text; do grep -q "$text" "$out/log.txt" || { ok=0; echo "$mode: not there: $text"; }; done
+    if grep -q "another run" "$out/re2vr.txt"; then [ "$mode" = open ] || ok=0; else [ "$mode" != open ] || ok=0; fi
+    if [ $ok = 1 ]; then echo "ok    $mode"; else echo "WRONG $mode (exit $code)"; tail -7 "$out/log.txt"; touch build/out/failed; fi
 }
 # closed by the player: at the start, with the sticks and when the room changes, the screen is placed
-run ok 10 "mistakes 0" "screen placed 3, read the other way 1," "output started 1" "the player asks for the big screen" "RESULT 10: the game closed" &
+run ok 10 "mistakes 0" "EnableVrMode(90 Hz) -> 0x0" "one picture every refresh" "screen placed 3, read the other way 1," "output started 1" "the first picture after [3-6]\." "at most; steps.*" "average.*steps" ", good;" "the player asks for the big screen" "RESULT 10: the game closed" &
 # from inside the game: at the start, with the sticks, when the room changes and when it is put on again, the view is centred
-run inside 10 "mistakes 0" "centred 4 times, head foreseen within 0" "no head from the tracker, 4.... us ahead: 0x8a740001" ": inside the game" ": hidden" ": on the big screen" "the player asks for the inside of the game" "the head of 1 frames before" "the next way of drawing" "times: 0 refreshes missed" "headset taken off" "RESULT 10: the game closed" &
-run stop 10 "mistakes 0, game alive 1, code restored 1" "headset off 1" "RESULT 10: the headset showed the game" &
-run wedge 10 "mistakes 0" "output started 3" "RESULT 10: the game closed" &
-run only90 10 "mistakes 0" "output started 1" &
+run inside 10 "mistakes 0" "centred 4 times, head foreseen within 0" "no head from the tracker, [34].... us ahead: 0x8a740001" ": inside the game" ": hidden" ": on the big screen" "the player asks for the inside of the game" "the head of 1 frames before" "the next way of drawing" ", good;" "headset taken off" "RESULT 10: the game closed" &
+run stop 10 "$back" "headset off 1" ", good;" "$own" "RESULT 10: the headset showed the game" &
+run wedge 10 "mistakes 0" "output started 3" ", good;" "RESULT 10: the game closed" &
+# the headset does not take 90 Hz, and it says something of itself that is not known
+run only120 10 "mistakes 0" "output started 1" "still not ready -> 0x0, status 1" "one picture every two refreshes" ", good;" &
+# the game is too slow for 90 Hz: the scripts ask for the other pace
+run slow 10 "mistakes 0" "output started 2" "EnableVrMode(90 Hz) -> 0x0" "EnableVrMode(120 Hz) -> 0x0" "one picture every two refreshes" ", good;" &
+run off 10 "mistakes 0" "Turn the headset on" "the headset is ready, [23] seconds later" "output started 1" ", good;" &
+run remade 10 "mistakes 0" "the game has made other pictures" "output started 2" ", good;" &
 run closes 4 "mistakes 0" &
-run refused 12 "$clean" &
-run notvr 11 "$clean" &
-run nohmd 13 "$clean" &
-run nomem 15 "$clean" &
-run missing 14 "$clean" &
-run late 15 "$clean" &
-run stuck 5 "mistakes 0, game alive 1, code restored 1" &
-run picture 16 "mistakes 0, game alive 1, code restored 1" &
-run dirty 2 "mistakes 0, game alive 1, code restored 1" &
-run build 1 "mistakes 0, game alive 1, code restored 1" &
-run open 1 "mistakes 0, game alive 1, code restored 1" &
+run refused 12 "$clean" "$own" &
+run notvr 11 "$clean" "$own" &
+run nohmd 13 "$clean" "$own" &
+run nomem 15 "$clean" "$own" &
+run missing 14 "$clean" "$own" &
+run late 15 "$clean" "$own" &
+run stuck 5 "$back" "$own" &
+run frozen 5 "$back" "$own" &
+run picture 16 "$back" "$own" &
+run dirty 2 "$back" "$own" &
+run build 1 "$back" &
+run open 1 "$back" &
 wait
 [ ! -e build/out/failed ]

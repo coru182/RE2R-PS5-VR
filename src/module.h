@@ -2,6 +2,7 @@
 /* The module that runs inside the game, by files:
  *   vr.c       its thread, the buttons and the loop that sends the game's picture to the headset
  *   headset.c  the PS VR2: libraries, tracking, output
+ *   pace.c     when the game starts each frame
  *   picture.c  the game's finished pictures
  *   screen.c   the virtual screen they are shown on
  *   base.c     log, memory. There is no C library here. */
@@ -73,18 +74,25 @@ typedef struct { /* what each eye gets to see. Left eye first */
 } View;
 extern float fov[4];     /* tangents of the left eye: outer, inner, top, bottom */
 extern float eye_gap;    /* metres */
-extern float refresh_us; /* time between two pictures from us */
+extern float refresh_us; /* between two refreshes */
+extern float picture_us; /* between two pictures from us: the same, or two of them */
 bool headset_open(void);
-/* textures: two descriptors, left and right eye, for each of the n pictures */
-bool headset_start(const uint32_t (*textures)[2][8], int n, uint32_t w, uint32_t h);
-void headset_stop(void); /* the output only: headset_start brings it back */
+/* textures: two descriptors, left and right eye, for each of the n pictures. slow: one picture for each two refreshes */
+bool headset_start(const uint32_t (*textures)[2][8], int n, uint32_t w, uint32_t h, bool slow);
+void headset_stop(bool all); /* the output only: headset_start brings it back. all: also what does not depend on its refresh */
 void headset_close(void);
 bool headset_worn(void);
 int headset_begin(uint64_t frame, uint64_t *display); /* 0, or what the system answered */
 bool headset_pose(uint64_t time, Pose *p);
 int headset_show(int picture, uint64_t frame, uint64_t display, const View *v);
 bool headset_refreshed(uint64_t *at);                 /* when its last refresh was */
-bool headset_took(uint64_t *frame, uint64_t *at);     /* the last picture it took, and when */
+
+/* ---- pace.c */
+void pace_set(float picture, float refresh); /* microseconds between pictures and between refreshes. 0: the game's own pace */
+void pace_go(bool on);         /* to be called all the time: whether the headset shows the game */
+void pace_seen(uint64_t t);    /* a new picture was handed over at this moment */
+void pace_wait(void);          /* the game's thread, once per frame */
+void pace_say(void);
 
 /* ---- picture.c */
 extern uint32_t picture_w, picture_h;
@@ -96,6 +104,7 @@ uint32_t picture_sent(void); /* the last one it gave to the GPU */
 int picture_of(uint32_t frame);
 void picture_ask(bool plain); /* the game writes its pictures without compression from now on, or as always */
 bool picture_plain(void);     /* whether all of them are plain by now. To be asked once per picture */
+bool picture_moved(void);     /* the game has made others: picture_open again */
 
 /* ---- screen.c */
 void screen_place(const Pose *head, bool with_pitch); /* in front of the head */

@@ -10,7 +10,7 @@ local AWAY = 1.2                         -- metres: the player has gone somewher
 local HUD_FAR, HUD_SIZE = 2.0, 0.8       -- metres, and how much of what the game's camera sees
 local ICON_FAR = 2.5
 local n = 0                              -- frames
-local S = { calm = 0, hide = 0, blink = 0, way = 1, split = false, off = false, fails = 0, wait = 0 }
+local S = { calm = 0, hide = 0, blink = 0, way = 1, split = false, off = false, fails = 0, wait = 0, every = 11111, gpu = 0, short = 0, far = 0, twice = 0 }
 local main, second                       -- the game's camera and ours: go, cam, out, joint
 __vr = S
 
@@ -108,6 +108,8 @@ local CONFIG = {
     { "get_ChromaticAberration", "set_ChromaticAberration", false },
     { "get_FilmGrainEnable", "set_FilmGrainEnable", false },
     { "get_LensFlareEnable", "set_LensFlareEnable", false },
+    { "get_ShadowQuality", "set_ShadowQuality", const(RENDER .. "RenderConfig.Quality", "STANDARD") }, -- this, and no shade in the corners: what the game itself does for 120 frames per second
+    { "get_AOSetting", "set_AOSetting", const(RENDER .. "RenderConfig.Quality", "LOWEST") },
 }
 local function config() return sdk.call_native_func(sdk.get_native_singleton(RENDER .. "Renderer"), def(RENDER .. "Renderer"), "get_RenderConfig") end
 local function config_on()
@@ -134,7 +136,7 @@ local function config_back()
     log.info("settings as they were")
 end
 -- Of the game's camera: only while inside. What is off stays off, although the game turns it on again.
-local BAD = { MotionBlur = true, DepthOfField = true, PolynomialLens = true }
+local BAD = { MotionBlur = true, DepthOfField = true, PolynomialLens = true, SSAOControl = true }
 local BAD_LDR = { "RadialBlur", "LensDistortion", "FilmGrain" }
 local function bad_off(m)
     for _, b in ipairs(m.bad) do
@@ -165,19 +167,23 @@ local function rays_off() -- two cameras and ray tracing: the game crashes. True
 end
 
 ---------------------------------------------------------------- ways of drawing
--- The game draws one column of every two in each frame and fills in the others with the frame before; then it blends all of it with the
--- ones before, to smooth the edges. When the head turns, both can leave a trail. The player goes from one of these to the next with the
--- headset on, to see which one looks best.
+-- The headset wants 90 pictures per second: one that it shows twice looks double as soon as anything moves. The game draws one column of
+-- every two in each frame and fills in the others with the frame before; then it blends all of it with the ones before, to smooth the
+-- edges. When the head turns, both can leave a trail. So each eye gets all of its columns, at less than the full size. The player goes
+-- from one of these ways to the next with the headset on, to see which one looks best.
 local WAYS = {
-    { quality = 0.8 },               -- all the columns. The quality is the part of the full size that is drawn, across and down
+    { quality = 0.7 },               -- all the columns. The quality is the part of the full size that is drawn, across and down
+    { quality = 0.7, alone = true }, -- the same, each frame by itself
     { quality = 1.0, half = true },  -- the game's own
-    { quality = 0.8, alone = true }, -- each frame by itself
-    { quality = 0.8, still = true }, -- a test: drawn for a head that does not move, so that only the headset turns the picture
-    { quality = 1.0 },               -- the last one, as no other needs so much memory
+    { quality = 0.8, slow = true },  -- 60 pictures per second and each one twice: for when the game cannot make more
 }
-local LEAST, STEP, ENOUGH = 0.6, 0.1, 57 -- the quality goes down to this, by this, when there are fewer frames per second than this
+local OWN_WAY, SLOW_WAY = 3, 4
+-- Never all the columns at the full size: then each eye's pictures are as big as the game's own ones, and leaving crashed the game.
+local LEAST, MOST, STEP = 0.6, 0.9, 0.1
+local FULL, ROOM = 0.9, 0.8              -- of the time there is for each picture, what the GPU can take: beyond the first the quality goes down; a better one has to fit in the second
+local FIXED = 0.4                        -- of what the GPU does, how much does not depend on the size
 local OWN, WHOLE, MB = 4.15, 8.3, 60     -- millions of pixels for both eyes: the game's own way, and all the columns at full size. Video memory for each million
-local BLINK, DARK = 36, 12               -- frames: under two times per second, which does not bother
+local BLINK, DARK = 0.6, 0.2             -- seconds: under two times per second, which does not bother
 local NORMAL, FXAA = const(RENDER .. "RenderConfig.RenderingMethod", "Normal"), const(RENDER .. "RenderConfig.AntiAliasingType", "FXAA")
 local OUTPUT = both(RENDER .. "RenderOutput", { quality = "_ImageQuality", half = "_Interleave" })
 local WHOLE_GAME = both(RENDER .. "RenderConfig", { method = "RenderingMethod", smooth = "_AntiAliasing", sharp = "_SharpnessSetting" })
@@ -202,30 +208,48 @@ end
 local function told_way() -- how the way in use has gone
     local w = WAYS[S.way]
     if (w.us or 0) == 0 then return end
-    note("way %d: %.1f frames per second, %.1f in its worst second", S.way, w.frames * 1e6 / w.us, w.worst)
+    note("way %d, quality %.1f: %.1f frames per second, %.1f in its worst second; the GPU busy %d%% of the time, %d%% at most", S.way, w.now or w.quality, w.frames * 1e6 / w.us, w.worst,
+        math.floor(100 * w.busy / w.seconds), math.floor(100 * w.load))
 end
+local function size_of(w, quality) w.now, w.frames, w.us, w.worst, w.busy, w.seconds, w.load = quality, nil, nil, nil, nil, nil, nil end
 local function change(m, s, hide)
     choose(m)
     hold(m, s)
     m.out:call("Cut")
     s.out:call("Cut")
-    S.hide, S.since, S.numbers, S.slow = hide, n, nil, 0
+    S.hide, S.since, S.numbers, S.short, S.far = hide, n, nil, 0, 0
+end
+local function fits(size)
+    local used, all = memory()
+    return all == 0 or all - used >= (WHOLE * size ^ 2 - OWN) * MB, used, all
 end
 local function possible(k) -- the game's own way always is
-    local w, used, all = WAYS[k], memory()
-    local size = w.now or w.quality
+    local w = WAYS[k]
     if w.half then return true end
-    if size < 1 and S.small == false then return false end
-    if all - used >= (WHOLE * size ^ 2 - OWN) * MB or all == 0 and size < 1 then return true end
-    note("way %d does not fit: %d of %d MB of video memory in use", k, used, all)
+    if S.small == false then return false end
+    local ok, used, all = fits(w.now or w.quality)
+    if not ok then note("way %d does not fit: %d of %d MB of video memory in use", k, used, all) end
+    return ok
+end
+local function headset_for(w) -- 90 pictures per second or 60: it turns off for a moment
+    local slow = w.slow == true
+    if slow == (S.slowed == true) or slow and S.every > 14000 then return end
+    S.slowed = slow
+    vr.slow(slow)
+end
+local function use_way(m, s, k)
+    told_way()
+    S.way = k
+    change(m, s, HIDE_WAY)
+    headset_for(WAYS[k])
 end
 local function next_way(m, s)
-    told_way()
     local k = S.way
     repeat k = k % #WAYS + 1 until possible(k)
-    S.way, S.still = k, nil
-    change(m, s, HIDE_WAY)
-    S.blink = 30 + BLINK * k
+    use_way(m, s, k)
+    local second = 1e6 / S.every
+    S.period, S.dark = math.floor(BLINK * second), math.floor(DARK * second)
+    S.blink = S.period * k + S.period - S.dark
     log.info("@way " .. k)
 end
 local function programs(m, s) -- what is drawn at less than the full size needs one of two to be made big again
@@ -234,26 +258,42 @@ local function programs(m, s) -- what is drawn at less than the full size needs 
     S.small = sharp or plain
     note("to make the picture big again: a sharp way %s, a plain one %s", tostring(sharp), tostring(plain))
     if sharp ~= plain then S.sharp = sharp and SHARP or PLAIN_SIZE end
-    local w = WAYS[S.way]
-    if S.small or w.half or (w.now or w.quality) >= 1 then choose(m) else next_way(m, s) end
+    if S.small or WAYS[S.way].half then choose(m) else next_way(m, s) end
 end
 local function hidden() -- after each change, and once for each number of the way
-    return S.hide > 0 or (S.blink > 0 and S.blink <= BLINK * S.way and (S.blink - 1) % BLINK >= BLINK - DARK)
+    return S.hide > 0 or (S.blink > 0 and S.blink <= S.period * S.way and (S.blink - 1) % S.period >= S.period - S.dark)
 end
-local function pace(m, s, t) -- t: microseconds. If the game does not hold its pace, it draws less
+local function pace(m, s, t) -- t: microseconds. If the game does not hold the pace of the headset, it draws less
     if S.hide > 0 or n - S.since < 120 or not S.from then S.from, S.first = t, n return end
-    if n - S.first < 60 then return end
-    local w, us = WAYS[S.way], t - S.from
-    local rate = (n - S.first) * 1e6 / us
+    if t - S.from < 1e6 then return end
+    local w, us, want = WAYS[S.way], t - S.from, 1e6 / S.every
+    local rate, load = (n - S.first) * 1e6 / us, S.gpu / S.every
     w.frames, w.us, w.worst = (w.frames or 0) + n - S.first, (w.us or 0) + us, min(w.worst or rate, rate)
+    w.busy, w.seconds, w.load = (w.busy or 0) + load, (w.seconds or 0) + 1, max(w.load or 0, load)
     S.from, S.first = t, n
-    S.slow = rate < ENOUGH and S.slow + 1 or 0
+    S.short = (rate < want * 0.97 or load > FULL) and S.short + 1 or 0
+    S.far = rate < want * 0.83 and S.far + 1 or 0
     local is = w.now or w.quality
-    if S.slow < 2 or is < LEAST + 0.001 or not w.half and S.small == false then return end
-    local less = max(LEAST, min(is - STEP, math.floor(is * (rate / 60) ^ 0.5 * 10) / 10))
-    note("way %d: %.1f frames per second, down to a quality of %.1f", S.way, rate, less)
-    w.now, w.frames, w.us, w.worst = less, nil, nil, nil
-    change(m, s, 8)
+    if S.short >= 2 and load > ROOM and is > LEAST + 0.001 and (w.half or S.small ~= false) then
+        local less = max(LEAST, min(is - STEP, math.floor(is * (ROOM / load) ^ 0.5 * 10) / 10))
+        note("way %d: %.1f frames per second with the GPU busy %d%% of the time, down to a quality of %.1f", S.way, rate, math.floor(100 * load), less)
+        size_of(w, less)
+        w.low = true
+        change(m, s, 8)
+    elseif S.far >= 10 and S.every < 14000 and not w.slow then -- something else is what takes so long
+        note("way %d: only %.1f frames per second for ten seconds, with the GPU busy %d%% of the time", S.way, rate, math.floor(100 * load))
+        use_way(m, s, SLOW_WAY)
+        log.info("@slow")
+    end
+end
+local function improve(w) -- while nobody sees it: what the GPU has left over goes to a better picture
+    local is, load = w.now or w.quality, w.load
+    if w.half or w.low or not load or w.seconds < 10 or is > MOST - 0.001 then return end
+    local more = is + STEP
+    local then_ = load * (FIXED + (1 - FIXED) * (more / is) ^ 2)
+    if then_ > ROOM or not fits(more) then return end
+    note("way %d: the GPU is busy %d%% of the time at most, up to a quality of %.1f", S.way, math.floor(100 * load), more)
+    size_of(w, more)
 end
 
 ---------------------------------------------------------------- the second camera
@@ -312,7 +352,7 @@ end
 -- Effects that a second camera can have; none of the ones that do not go with two eyes. Ray tracing least of all: each
 -- one updates the skin of the same characters on its own thread.
 local EFFECTS = {}
-for _, k in ipairs({ "ToneMapping", "LDRPostProcess", "SSAOControl", "SSSSSControl", "SubsurfaceSettings", "FXAA", "Fog", "SSRControl", "LightShaftFilterControl", "SoftBloom", "FFTBloom" }) do EFFECTS[RENDER .. k] = k end
+for _, k in ipairs({ "ToneMapping", "LDRPostProcess", "SSSSSControl", "SubsurfaceSettings", "FXAA", "Fog", "SSRControl", "LightShaftFilterControl", "SoftBloom", "FFTBloom" }) do EFFECTS[RENDER .. k] = k end
 local SHARED = { "ColorCorrect", "ImagePlane", "HazeFilter", "ColorDeficiencySimulation" }
 local function share(from, to) -- the colour tables and the like: the same objects for both, so both eyes have the same colours
     for _, k in ipairs(SHARED) do
@@ -500,12 +540,13 @@ local function enter()
     local m = find_main()
     if not m then return end
     if not all and not S.told then
-        S.told, S.way = true, 2 -- only the game's own way of drawing goes without that function
+        S.told, S.way = true, OWN_WAY -- the only one that goes without that function
         log.info("the function of the scenes was not taken over: things near the edges can leave a trail")
     end
+    improve(WAYS[S.way])
     if not possible(S.way) then
-        S.way = 2
-        log.info("@way 2")
+        S.way = OWN_WAY
+        log.info("@way " .. OWN_WAY)
     end
     if m ~= main then
         if main then log.info("the game has another camera") end
@@ -539,7 +580,7 @@ local function enter()
     s.go:call("set_DrawSelf", true)
     m.out:call("Cut")
     s.out:call("Cut")
-    S.hide, S.since, S.slow, S.still = HIDE_IN, n, 0, nil
+    S.hide, S.since, S.short, S.far = HIDE_IN, n, 0, 0
     note("inside the game (output %s), way %d; the game's: quality %s, half %s, method %s, anti-aliasing %s, sharpness %s", tostring(m.id), S.way, tostring(m.had.quality), tostring(m.had.half), tostring(m.had.method),
         tostring(m.had.smooth), tostring(m.had.sharp))
 end
@@ -557,10 +598,6 @@ local function look(count) -- both cameras go to the player's eyes, just before 
     reticle(pos, turn)
 
     local head, facing = vr.pose()
-    if WAYS[S.way].still then
-        if not S.still or S.still.count ~= count then S.still = { count = count, head = head, facing = facing } end
-        head, facing = S.still.head, S.still.facing
-    end
     centre(head, facing, count)
     world.yaw = yaw_of(turn, world.yaw)
     local face, back = around_y(world.yaw), around_y(-here.yaw)
@@ -618,9 +655,14 @@ end)
 re.on_application_entry("EndRendering", put_back)
 re.on_frame(function()
     n = n + 1
-    local asked, count, on, way, t = vr.asks()
+    local asked, count, on, way, t, every, gpu = vr.asks()
     local another = S.asked ~= nil and way ~= S.asked
-    S.count, S.asked = count, way
+    S.count, S.asked, S.every, S.gpu = count, way, every, gpu
+    local twice, who = vr.twice()
+    if twice ~= S.twice then
+        S.twice = twice
+        if twice <= 20 then note("the game gave a block of video memory back twice, %d so far: %s", twice, who) end
+    end
     local yes, why = false, "the player wants the big screen"
     if asked and on and not S.off then yes, why = moment() elseif asked then why = S.off and "it does not work" or "the headset is off" end
     if why ~= S.why then
@@ -651,7 +693,7 @@ re.on_frame(function()
         S.numbers = true
         try("numbers", function() numbers("left", main) numbers("right", second) what_is_drawn(main) end)
     end
-    if n % 600 == 0 and S.split then
+    if n % 900 == 0 and S.split then
         local ms, most, kb = __cost()
         note("scripts: %.2f ms per frame, %.2f at most, %d KB, %d interfaces, %d errors", ms, most, kb, guis.known, errors)
         told_way()

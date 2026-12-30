@@ -12,6 +12,6 @@ run() { # name, program, what has to be in the output
     if [ $ok = 1 ]; then echo "ok    $name"; else echo "WRONG $name (exit $code)"; tail -6 "$out/log.txt"; touch build/out-real/failed; fi
 }
 run scene build/sim "ready to go inside the game" "scene script loaded" "now: the game is starting" &
-run hooks build/sim-hooks "function 3 at 0x28f15a0, used by 1: taken over" "function 4 at 0x29516e0, used by 1: taken over" "functions called" "interface 2" &
+run hooks build/sim-hooks "function 3 at 0x28f15a0, used by 1: taken over" "function 4 at 0x29516e0, used by 1: taken over" "function 5 at 0x2b87140, used by .: taken over" "given back twice 1..: 0x.*, from" "functions called" "interface 2" &
 wait
 [ ! -e build/out-real/failed ]

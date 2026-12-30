@@ -80,7 +80,7 @@ static void on_fault(int sig, void *info, void *uc) {
     if (!__atomic_exchange_n(&once, 1, __ATOMIC_SEQ_CST)) {
         memcpy(A->fault_ctx, uc, sizeof A->fault_ctx);
         memcpy(&A->fault_addr, (uint8_t *)info + 24, 8);
-        for (int k = 2; k + 27 < 48; k++) { /* saved registers: rip, cs = 0x43, rflags, rsp, ss = 0x3b */
+        for (int k = 2; k + 4 < 48; k++) { /* saved registers: rip, cs = 0x43, rflags, rsp, ss = 0x3b */
             const uint64_t *c = A->fault_ctx + k;
             if (c[1] != 0x43 || c[4] != 0x3b)
                 continue;

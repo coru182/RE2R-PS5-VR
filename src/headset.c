@@ -12,11 +12,12 @@
 #define SETTLE_US 2000000u /* the headset's link retrains after VR mode starts; earlier flips wedge its queue */
 #define LEAD_US 7000u      /* how early the system starts its last correction before each refresh: its maximum */
 #define MOST 8             /* pictures */
+#define TURNED_OFF 2u      /* what the headset says of itself; 0 is ready */
 
 typedef struct { void *data, *metadata, *r0, *r1; } VideoBuffer;
 typedef struct { void *layers; uint32_t count, pad; } LayerSet;
 
-float fov[4], eye_gap = 0.063f, refresh_us = 16667;
+float fov[4], eye_gap = 0.063f, refresh_us = 11111, picture_us = 11111;
 static Mem m_tracker, m_work, m_display;
 static int hmd = -1, port = -1;
 static bool up_hmd2, up_tracker, up_device, up_reproj, up_vr, up_buffers, in_use;
@@ -26,6 +27,35 @@ static LayerSet sets[MOST];
 static bool fail(int result, int rc) {
     B->code = (uint32_t)rc;
     B->result = (uint32_t)result;
+    return false;
+}
+
+/* Its output is asked for once it is on: before, the system would cover the game with a screen of its own. The game goes on. */
+static bool wait_ready(void) {
+    static bool all_the_same; /* it says something else, and it was not worth waiting */
+    for (int i = 0; !B->stop; i++) {
+        uint8_t info[64] = {0};
+        uint32_t status;
+        const int rc = F->sceHmd2GetDeviceInformation(info);
+        memcpy(&status, info, 4);
+        if (!rc && !status) {
+            if (i)
+                say("the headset is ready, %d seconds later", i / 2);
+            return true;
+        }
+        if (status != TURNED_OFF && all_the_same)
+            return true;
+        if (i == 2) {
+            say("the headset is not ready -> 0x%x, status %d: waiting for it", (unsigned)rc, (int)status);
+            say("@headset");
+        }
+        if (status != TURNED_OFF && i >= 40) {
+            say("still not ready -> 0x%x, status %d: asking for its output all the same", (unsigned)rc, (int)status);
+            return all_the_same = true;
+        }
+        B->alive++;
+        F->sceKernelUsleep(500000);
+    }
     return false;
 }
 
@@ -46,12 +76,14 @@ bool headset_open(void) {
     if (F->sceUserServiceGetInitialUser(&user) || user < 0)
         user = 0xff;
     hmd = F->sceHmd2Open(user, 0, 0, NULL);
+    if (hmd < 0)
+        say("sceHmd2Open -> 0x%x", (unsigned)hmd);
+    if (hmd < 0 || !wait_ready())
+        return fail(R_NO_HEADSET, hmd);
     rc = F->sceHmd2GetDeviceInformation(info);
     uint32_t status;
     memcpy(&status, info, 4);
     say("sceHmd2Open -> 0x%x, information -> 0x%x: status %d, worn %d, lenses %d mm", (unsigned)hmd, (unsigned)rc, (int)status, info[20], info[21]);
-    if (hmd < 0)
-        return fail(R_NO_HEADSET, hmd);
     if (!rc && info[21] >= 50 && info[21] <= 80)
         eye_gap = (float)info[21] / 1000.f;
 
@@ -78,7 +110,7 @@ bool headset_open(void) {
     return true;
 }
 
-bool headset_start(const uint32_t (*textures)[2][8], int n, uint32_t w, uint32_t h) {
+bool headset_start(const uint32_t (*textures)[2][8], int n, uint32_t w, uint32_t h, bool slow) {
     const SizeAlign work = F->sceHmd2ReprojectionQueryBufferSizeAlign(), display = F->sceHmd2ReprojectionQueryDisplayBufferSizeAlign();
     if (!work.size || !display.size || work.size > 1ull << 30 || display.size > 1ull << 30 || n > MOST)
         return fail(R_REPROJECTION, 0);
@@ -88,8 +120,11 @@ bool headset_start(const uint32_t (*textures)[2][8], int n, uint32_t w, uint32_t
     struct { void *work, *display; uint32_t prio; int32_t cpu; uint32_t pipe, queue; uint8_t r0[16]; uint32_t lead, r1[5]; } rp = {
         .work = m_work.va, .display = m_display.va, .prio = 256, .cpu = 0x1f00, .pipe = 1, .lead = LEAD_US};
     _Static_assert(sizeof rp == 72 && offsetof(__typeof__(rp), lead) == 0x30, "reprojection parameters");
-    int rc = F->sceHmd2ReprojectionInitialize(&rp, NULL);
-    say("sceHmd2ReprojectionInitialize -> 0x%x", (unsigned)rc);
+    int rc = 0;
+    if (!up_reproj) {
+        rc = F->sceHmd2ReprojectionInitialize(&rp, NULL);
+        say("sceHmd2ReprojectionInitialize -> 0x%x", (unsigned)rc);
+    }
     if (rc) { /* the lead is the only thing in there that not every firmware may take */
         rp.lead = 0;
         rc = F->sceHmd2ReprojectionInitialize(&rp, NULL);
@@ -100,19 +135,20 @@ bool headset_start(const uint32_t (*textures)[2][8], int n, uint32_t w, uint32_t
     up_reproj = true;
 
     bool at_90hz = false;
-    for (int i = 0; i < 6 && !B->stop; i++) { /* the system can still be moving the headset out of its own screen */
-        at_90hz = i % 3 == 2;
+    rc = -1;
+    for (int i = 0; i < 9 && rc && wait_ready() && !B->stop; i++) { /* the system can still be moving the headset out of its own screen */
+        if (i) {
+            B->alive++;
+            F->sceKernelUsleep(2000000);
+        }
+        at_90hz = slow == (i % 3 == 2);
         rc = F->sceHmd2ReprojectionEnableVrMode(at_90hz ? MODE_90HZ : MODE_120HZ);
         say("EnableVrMode(%d Hz) -> 0x%x", at_90hz ? 90 : 120, (unsigned)rc);
-        if (!rc)
-            break;
-        B->alive++;
-        F->sceKernelUsleep(2000000);
     }
     if (rc)
         return fail(R_OUTPUT_REFUSED, rc);
     up_vr = in_use = true;
-    refresh_us = at_90hz ? 11111 : 16667;
+    refresh_us = at_90hz ? 11111 : 8333;
     const uint64_t began = now();
     port = F->sceVideoOutOpen(0xff, 32, 0, NULL);
     say("headset port -> 0x%x", (unsigned)port);
@@ -140,7 +176,7 @@ bool headset_start(const uint32_t (*textures)[2][8], int n, uint32_t w, uint32_t
     const int half = F->sceHmd2ReprojectionSetRenderConfig(!at_90hz, 0, 0);
     say("output -> 0x%x, %s -> 0x%x", (unsigned)rc, at_90hz ? "one picture every refresh" : "one picture every two refreshes", (unsigned)half);
 
-    uint64_t v[32], first = 0, seen = 0;
+    uint64_t v[32], first = 0, seen = 0, half_way[2] = {0};
     bool any = false;
     while (now() - began < 6000000) {
         memset(v, 0, sizeof v);
@@ -149,17 +185,24 @@ bool headset_start(const uint32_t (*textures)[2][8], int n, uint32_t w, uint32_t
             if (!any)
                 first = seen;
             any = true;
+            if (now() - began < SETTLE_US / 2 || !half_way[1])
+                memcpy(half_way, v, sizeof half_way);
             if (seen >= first + 3 && now() - began >= SETTLE_US)
                 break;
         }
         B->alive++;
         F->sceKernelUsleep(5000);
     }
-    say("headset refreshes seen: %d", (int)(seen - first));
+    /* the real time between refreshes, by its own count */
+    const float real = seen > half_way[0] ? (float)(v[1] - half_way[1]) / (float)(seen - half_way[0]) : 0;
+    if (absf(real / refresh_us - 1) < 0.03f)
+        refresh_us = real;
+    picture_us = at_90hz ? refresh_us : 2 * refresh_us;
+    say("headset refreshes seen: %d, one every %f us; a picture every %f us", (int)(seen - first), (double)real, (double)picture_us);
     return true;
 }
 
-void headset_stop(void) {
+void headset_stop(bool all) {
     if (up_vr) {
         const int rc = F->sceHmd2ReprojectionDisableVrMode();
         say("DisableVrMode -> 0x%x", (unsigned)rc);
@@ -179,13 +222,13 @@ void headset_stop(void) {
     if (port >= 0)
         say("close the headset port -> 0x%x", (unsigned)F->sceVideoOutClose(port));
     port = -1;
-    if (up_reproj)
+    if (up_reproj && all)
         say("reprojection terminated -> 0x%x", (unsigned)F->sceHmd2ReprojectionTerminate());
-    up_reproj = false;
+    up_reproj = up_reproj && !all;
 }
 
 void headset_close(void) {
-    headset_stop();
+    headset_stop(true);
     if (up_device)
         F->sceVrTracker2UnregisterDevice(hmd);
     if (up_tracker) {
@@ -275,13 +318,5 @@ bool headset_refreshed(uint64_t *at) {
     if (F->sceVideoOutGetVblankStatus(port, v))
         return false;
     *at = v[1];
-    return true;
-}
-bool headset_took(uint64_t *frame, uint64_t *at) {
-    uint64_t v[32] = {0};
-    if (!F->sceVideoOutGetFlipStatus || F->sceVideoOutGetFlipStatus(port, v))
-        return false;
-    *at = v[1];
-    *frame = v[3];
     return true;
 }
