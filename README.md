@@ -49,7 +49,7 @@ blinks as many times as the number of the way:
 | 4 | 60 frames per second at 80%, each one seen twice; the headset turns off for a moment on the way in and out |
 
 The ones that do not fit in the video memory are left out. If the graphics chip cannot keep the pace, the picture gets
-smaller, down to 60%; if it has time left, it gets bigger the next time that the game comes back from a menu, up to 90%. If
+smaller, down to 50%; if it has time left, it gets bigger the next time that the game comes back from a menu, up to 90%. If
 something else keeps the game under 75 frames per second, it goes to way 4 by itself.
 
 It turns ray tracing off, because the game does not stand it with two cameras, and some effects that do not go with two

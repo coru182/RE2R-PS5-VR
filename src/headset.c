@@ -6,7 +6,10 @@
 #include "module.h"
 
 #define NOT_VR_APP 0x8A72001Fu
+#define NOT_CONNECTED 0x8A720007u
 #define VIDEO_BUSY 0x80290009u
+#define LIB_HEADSET 0x12au
+#define LIB_HEAD 0x12bu
 #define MODE_120HZ 0x2000Full
 #define MODE_90HZ 0x2000Cull
 #define SETTLE_US 2000000u /* the headset's link retrains after VR mode starts; earlier flips wedge its queue */
@@ -59,27 +62,69 @@ static bool wait_ready(void) {
     return false;
 }
 
-bool headset_open(void) {
-    uint8_t init[16] = {0}, info[64] = {0};
+/* Loads both libraries. The loader finds their functions. */
+static bool load(void) {
+    const int a = F->sceSysmoduleLoadModule(LIB_HEADSET), b = F->sceSysmoduleLoadModule(LIB_HEAD);
+    if (a || b) {
+        say("load libSceHmd2 -> 0x%x, libSceVrTracker2 -> 0x%x", (unsigned)a, (unsigned)b);
+        return fail(R_LIBRARIES, a ? a : b);
+    }
+    B->result = R_LIBRARIES;
+    __atomic_store_n(&B->state, S_WANT_VR_SYMBOLS, __ATOMIC_RELEASE);
+    while (__atomic_load_n(&B->state, __ATOMIC_ACQUIRE) == S_WANT_VR_SYMBOLS && !B->stop)
+        F->sceKernelUsleep(10000);
+    return B->state == S_VR_SYMBOLS_READY;
+}
+static bool start_library(void) {
+    uint8_t init[16] = {0};
     float f[16] = {0};
     int user = -1, rc = F->sceHmd2Initialize(init);
-    say("sceHmd2Initialize -> 0x%x", (unsigned)rc);
-    if (rc)
+    if (rc) {
+        say("sceHmd2Initialize -> 0x%x", (unsigned)rc);
         return fail((uint32_t)rc == NOT_VR_APP ? R_NOT_VR_APP : R_LIBRARIES, rc);
+    }
     up_hmd2 = true;
     rc = F->sceHmd2GetFieldOfViewWithoutHandle(f);
     memcpy(fov, f, sizeof fov);
-    say("field of view -> 0x%x: outer %f inner %f top %f bottom %f", (unsigned)rc, (double)f[0], (double)f[1], (double)f[2], (double)f[3]);
     for (int i = 0; i < 4; i++)
-        if (rc || !(fov[i] > 0.5f && fov[i] < 3.f))
+        if (rc || !(fov[i] > 0.5f && fov[i] < 3.f)) {
+            say("field of view -> 0x%x: outer %f inner %f top %f bottom %f", (unsigned)rc, (double)f[0], (double)f[1], (double)f[2], (double)f[3]);
             return fail(R_LIBRARIES, rc);
+        }
     if (F->sceUserServiceGetInitialUser(&user) || user < 0)
         user = 0xff;
     hmd = F->sceHmd2Open(user, 0, 0, NULL);
+    return true;
+}
+
+bool headset_open(void) {
+    uint8_t info[64] = {0};
+    int rc = 0;
+    if (!load() || !start_library())
+        return false;
+    for (int i = 0; (uint32_t)hmd == NOT_CONNECTED && F->sceSysmoduleUnloadModule && !B->stop; i++) {
+        if (!i) {
+            say("sceHmd2Open -> 0x%x: waiting for the headset", (unsigned)hmd);
+            say("@headset");
+        }
+        /* its library looks for it only once, when it is loaded (VIVR) */
+        F->sceHmd2Terminate();
+        up_hmd2 = false;
+        for (int k = 0; k < (i < 10 ? 20 : 50) && !B->stop; k++) {
+            B->alive++;
+            F->sceKernelUsleep(100000);
+        }
+        const int a = F->sceSysmoduleUnloadModule(LIB_HEAD), b = F->sceSysmoduleUnloadModule(LIB_HEADSET);
+        if (!i || a || b)
+            say("unload libSceVrTracker2 -> 0x%x, libSceHmd2 -> 0x%x", (unsigned)a, (unsigned)b);
+        if (a || b || !load() || !start_library())
+            break;
+    }
     if (hmd < 0)
         say("sceHmd2Open -> 0x%x", (unsigned)hmd);
     if (hmd < 0 || !wait_ready())
-        return fail(R_NO_HEADSET, hmd);
+        return up_hmd2 ? fail(R_NO_HEADSET, hmd) : false;
+    say("field of view: outer %f inner %f top %f bottom %f", (double)fov[0], (double)fov[1], (double)fov[2], (double)fov[3]);
     rc = F->sceHmd2GetDeviceInformation(info);
     uint32_t status;
     memcpy(&status, info, 4);

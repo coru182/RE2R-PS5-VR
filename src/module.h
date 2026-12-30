@@ -76,7 +76,7 @@ extern float fov[4];     /* tangents of the left eye: outer, inner, top, bottom 
 extern float eye_gap;    /* metres */
 extern float refresh_us; /* between two refreshes */
 extern float picture_us; /* between two pictures from us: the same, or two of them */
-bool headset_open(void);
+bool headset_open(void); /* waits for it, if it is off */
 /* textures: two descriptors, left and right eye, for each of the n pictures. slow: one picture for each two refreshes */
 bool headset_start(const uint32_t (*textures)[2][8], int n, uint32_t w, uint32_t h, bool slow);
 void headset_stop(bool all); /* the output only: headset_start brings it back. all: also what does not depend on its refresh */

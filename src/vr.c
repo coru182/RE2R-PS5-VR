@@ -413,20 +413,8 @@ static void *run(void *arg) {
         F->sceKernelUsleep(1000);
     int rc = F->sceKernelAvailableDirectMemorySize(0, 16ll << 30, 0x10000, &at, &size);
     say("largest free block of direct memory -> 0x%x: %d MB", (unsigned)rc, (int)(size >> 20));
-    const int a = F->sceSysmoduleLoadModule(0x12a), b = F->sceSysmoduleLoadModule(0x12b);
-    say("load libSceHmd2 -> 0x%x, libSceVrTracker2 -> 0x%x", (unsigned)a, (unsigned)b);
-    B->result = R_LIBRARIES;
-    if (a || b)
-        B->code = (uint32_t)(a ? a : b);
-    else {
-        __atomic_store_n(&B->state, S_WANT_VR_SYMBOLS, __ATOMIC_RELEASE);
-        while (__atomic_load_n(&B->state, __ATOMIC_ACQUIRE) == S_WANT_VR_SYMBOLS && !B->stop)
-            F->sceKernelUsleep(10000);
-        if (B->state == S_VR_SYMBOLS_READY) {
-            play();
-            headset_close();
-        }
-    }
+    play();
+    headset_close();
     say("end");
     __atomic_store_n(&B->state, S_DONE, __ATOMIC_RELEASE);
     return NULL;

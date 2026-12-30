@@ -49,6 +49,8 @@ nothing on disk changes) and starts a module in the game that brings the headset
   back later. The game runs as usual. The headset needs 129 MB, 32 of them for the tracker.
 - The output is asked for once the headset says it is ready (status 0). With the headset off, the system would cover the game
   with a screen of its own that asks for it.
+- `libSceHmd2` looks for the headset only when it is loaded (seen by VIVR). While `sceHmd2Open` answers `0x8a720007`, both
+  libraries are unloaded and loaded again.
 - Nothing waits for the main menu: when the game has drawn 60 frames, all that is needed from it is in place.
 - 1822 pictures in 30 seconds, all with the head tracked, none refused. The game stayed at 60 frames per second.
 - The field of view is 1.842 outer, 0.947 inner and 1.329 up and down, as tangents.

@@ -477,17 +477,18 @@ frames(1000) menu("the GPU has no more room") drawn_as(0.8, false, 0, 1, "the GP
 GPU = 5000 used_memory = 4050 frames(1000) from = #lines menu("little memory") check(said("way 1 does not fit", from) and said("@way 3", from), "the player does not know that there is no memory") drawn_as(1, true, 2, 1, "way 3, with little memory")
 used_memory = 1000 other_pace(4, "way 4, with memory again") other_pace(1, "way 1, with memory again") drawn_as(0.8, false, 0, 1, "way 1, with memory again") used_memory = 3990
 frames(1000) menu("no memory for a better one") drawn_as(0.8, false, 0, 1, "no memory for a better one") used_memory = 1000
--- The scene is too much for the GPU: it draws less, until it can, and does not try the larger one again.
+-- The scene is too much for the GPU: it draws less, until it can, and does not try the larger one again for a while.
 GPU = 9500 frames(400) drawn_as(0.7, false, 0, 1, "too much for the GPU") check(said("down to a quality of 0.7"), "it does not say that it draws less")
-GPU = 5000 frames(1500) menu("after it was too much") drawn_as(0.7, false, 0, 1, "it tries the larger one again")
-GPU = 13000 frames(400) drawn_as(0.6, false, 0, 1, "the least") frames(3000) drawn_as(0.6, false, 0, 1, "it goes on at the least") check(not slowed, "it gives up although it almost holds the pace")
+GPU = 5000 frames(1500) menu("after it was too much") drawn_as(0.7, false, 0, 1, "it tries the larger one again too soon")
+frames(5000) menu("long after it was too much") drawn_as(0.8, false, 0, 1, "it never tries the larger one again")
+GPU = 11500 frames(400) drawn_as(0.6, false, 0, 1, "a little less") GPU = 15500 frames(600) drawn_as(0.5, false, 0, 1, "the least") frames(3000) drawn_as(0.5, false, 0, 1, "it goes on at the least") check(not slowed, "it gives up although it almost holds the pace")
 GPU = 7000 frames(200)
 -- For a moment, or by little, nothing happens.
-CPU = 40000 frames(20) CPU = 5000 frames(400) CPU = 12500 frames(3000) check(not slowed and R.main.quality == 0.6, "80 pictures per second are better than 60") CPU = 5000
+CPU = 40000 frames(20) CPU = 5000 frames(400) CPU = 12500 frames(3000) check(not slowed and R.main.quality == 0.5, "80 pictures per second are better than 60") CPU = 5000
 -- It is not the GPU, and it is a lot: 60 pictures per second.
 from = #lines CPU = 14500 frames(1200) check(slowed and said("@slow", from) and not said("@way", from), "it does not go to 60 pictures per second") frames(100) drawn_as(0.8, false, 0, 1, "60 pictures per second")
 frames(3000) check(slowed and R.show == vr.INSIDE and R.main.quality == 0.8, "it does not stay at 60") CPU = 5000
-other_pace(1, "from 60 to way 1") next_way(2, "way 2 again") next_way(3, "way 3 again") check(said("way 2, quality 0.7: 89.9 frames per second", #lines - 20), "it does not say how it went")
+other_pace(1, "from 60 to way 1") next_way(2, "way 2 again") next_way(3, "way 3 again") check(said("way 2, quality 0.70: 89.9 frames per second", #lines - 20), "it does not say how it went")
 head.inside = false wear() frames(20) on_the_screen("out, from way 3") head.inside = true wear() frames(30)
 -- One of the two programs that make the picture big again is not in the game: the other one. None of them: only what is drawn at its full size.
 local function again(what) -- the script gives up, and is loaded again

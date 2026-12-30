@@ -27,6 +27,8 @@ run only120 10 "mistakes 0" "output started 1" "still not ready -> 0x0, status 1
 # the game is too slow for 90 Hz: the scripts ask for the other pace
 run slow 10 "mistakes 0" "output started 2" "EnableVrMode(90 Hz) -> 0x0" "EnableVrMode(120 Hz) -> 0x0" "one picture every two refreshes" ", good;" &
 run off 10 "mistakes 0" "Turn the headset on" "the headset is ready, [23] seconds later" "output started 1" ", good;" &
+# the library of the headset was loaded before it was connected
+run unplugged 10 "mistakes 0" "sceHmd2Open -> 0x8a720007: waiting" "Turn the headset on" "unload libSceVrTracker2 -> 0x0, libSceHmd2 -> 0x0" "output started 1" ", good;" &
 run remade 10 "mistakes 0" "the game has made other pictures" "output started 2" ", good;" &
 run closes 4 "mistakes 0" &
 run refused 12 "$clean" "$own" &

@@ -179,7 +179,7 @@ local WAYS = {
 }
 local OWN_WAY, SLOW_WAY = 3, 4
 -- Never all the columns at the full size: then each eye's pictures are as big as the game's own ones, and leaving crashed the game.
-local LEAST, MOST, STEP = 0.6, 0.9, 0.1
+local LEAST, MOST, STEP = 0.5, 0.9, 0.1
 local FULL, ROOM = 0.9, 0.8              -- of the time there is for each picture, what the GPU can take: beyond the first the quality goes down; a better one has to fit in the second
 local FIXED = 0.4                        -- of what the GPU does, how much does not depend on the size
 local OWN, WHOLE, MB = 4.15, 8.3, 60     -- millions of pixels for both eyes: the game's own way, and all the columns at full size. Video memory for each million
@@ -208,7 +208,7 @@ end
 local function told_way() -- how the way in use has gone
     local w = WAYS[S.way]
     if (w.us or 0) == 0 then return end
-    note("way %d, quality %.1f: %.1f frames per second, %.1f in its worst second; the GPU busy %d%% of the time, %d%% at most", S.way, w.now or w.quality, w.frames * 1e6 / w.us, w.worst,
+    note("way %d, quality %.2f: %.1f frames per second, %.1f in its worst second; the GPU busy %d%% of the time, %d%% at most", S.way, w.now or w.quality, w.frames * 1e6 / w.us, w.worst,
         math.floor(100 * w.busy / w.seconds), math.floor(100 * w.load))
 end
 local function size_of(w, quality) w.now, w.frames, w.us, w.worst, w.busy, w.seconds, w.load = quality, nil, nil, nil, nil, nil, nil end
@@ -275,8 +275,8 @@ local function pace(m, s, t) -- t: microseconds. If the game does not hold the p
     S.far = rate < want * 0.83 and S.far + 1 or 0
     local is = w.now or w.quality
     if S.short >= 2 and load > ROOM and is > LEAST + 0.001 and (w.half or S.small ~= false) then
-        local less = max(LEAST, min(is - STEP, math.floor(is * (ROOM / load) ^ 0.5 * 10) / 10))
-        note("way %d: %.1f frames per second with the GPU busy %d%% of the time, down to a quality of %.1f", S.way, rate, math.floor(100 * load), less)
+        local less = max(LEAST, min(is - STEP / 2, math.floor(is * (ROOM / load) ^ 0.5 * 20) / 20))
+        note("way %d: %.1f frames per second with the GPU busy %d%% of the time, down to a quality of %.2f", S.way, rate, math.floor(100 * load), less)
         size_of(w, less)
         w.low = true
         change(m, s, 8)
@@ -288,11 +288,11 @@ local function pace(m, s, t) -- t: microseconds. If the game does not hold the p
 end
 local function improve(w) -- while nobody sees it: what the GPU has left over goes to a better picture
     local is, load = w.now or w.quality, w.load
-    if w.half or w.low or not load or w.seconds < 10 or is > MOST - 0.001 then return end
+    if w.half or not load or w.seconds < (w.low and 60 or 10) or is > MOST - 0.001 then return end
     local more = is + STEP
     local then_ = load * (FIXED + (1 - FIXED) * (more / is) ^ 2)
     if then_ > ROOM or not fits(more) then return end
-    note("way %d: the GPU is busy %d%% of the time at most, up to a quality of %.1f", S.way, math.floor(100 * load), more)
+    note("way %d: the GPU is busy %d%% of the time at most, up to a quality of %.2f", S.way, math.floor(100 * load), more)
     size_of(w, more)
 end
 

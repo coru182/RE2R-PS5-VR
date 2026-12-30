@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* A pretend game and a pretend headset, to run the real loader and module on a PC.
  * MODE: ok | stop | wedge | refused | notvr | nohmd | nomem | missing | stuck | frozen | closes | late | only120 | slow | off |
- *       remade | dirty | build | open | picture | inside
+ *       unplugged | remade | dirty | build | open | picture | inside
  * The headset side only accepts the order and the parameters described by the reference projects;
  * anything else is counted as a mistake. It says nothing about what a real console answers.
  * It also plays the viewer: the screen has to be where it was when the head moves, seen by both eyes at
@@ -179,11 +179,13 @@ static double refresh(void) { return H.mode == HZ90 ? 11111.1 : 8333.3; }
 static uint64_t refresh_at(uint64_t k) { return H.began + (uint64_t)((double)k * refresh()); }
 static uint64_t refreshes(uint64_t t) { return (uint64_t)((double)(t - H.began) / refresh()); }
 static struct { void *layers; uint32_t count, pad; } *shown[6];
-static int h_sysmodule(unsigned id) { CHECK(id == 0x12a || id == 0x12b); H.libs++; return 0; }
+static uint64_t loaded_at; /* the library of the headset looks for it only then */
+static int h_sysmodule(unsigned id) { CHECK(id == (H.libs ? 0x12b : 0x12a)); if (!H.libs++) loaded_at = f_time(); return 0; }
+static int h_unload(unsigned id) { CHECK(id == (H.libs == 2 ? 0x12b : 0x12a) && !H.hmd2 && !H.tracker); H.libs--; return 0; }
 static int h_user(int *u) { *u = 0x1234; return 0; }
 static int h_init(const void *p) { CHECK(p && !H.hmd2 && H.libs == 2); if (IS("notvr")) return (int)0x8a72001f; H.hmd2 = 1; return 0; }
 static int h_term(void) { CHECK(H.hmd2 && !H.hmd && !H.reproj); H.hmd2 = 0; return 0; }
-static int h_open(int u, int t, int i, const void *p) { CHECK(H.hmd2 && u == 0x1234 && !t && !i && !p); if (IS("nohmd")) return (int)0x809b0001; H.hmd = 1; H.opened = f_time(); return 0x77; }
+static int h_open(int u, int t, int i, const void *p) { CHECK(H.hmd2 && u == 0x1234 && !t && !i && !p); if (IS("nohmd")) return (int)0x809b0001; if (IS("unplugged") && loaded_at < first_frame + 5000000) return (int)0x8a720007; H.hmd = 1; H.opened = f_time(); return 0x77; }
 static int h_close(int h) { CHECK(h == 0x77 && H.hmd && !H.device); H.hmd = 0; return 0; }
 static uint8_t h_state(void) { return IS("off") && f_time() - H.opened < 3000000 ? 2 : IS("only120"); } /* off, or something that is not known */
 static int h_info(void *p) { uint8_t *b = p; memset(b, 0, 48); b[0] = h_state(); b[20] = (uint8_t)worn; b[21] = 59; return 0; }
@@ -392,7 +394,7 @@ static int f_protection(void *at, void **from, void **to, int *prot) { *from = (
 static const struct { const char *name; void *f; } table[] = {
     {"mmap", f_mmap}, {"sceKernelUsleep", f_sleep}, {"sceKernelGetProcessTime", f_time}, {"sceKernelAvailableDirectMemorySize", f_avail}, {"sceKernelAllocateDirectMemory", f_alloc},
     {"sceKernelMapDirectMemory", f_map}, {"sceKernelReleaseDirectMemory", f_release}, {"sceKernelMunmap", f_munmap}, {"scePthreadAttrInit", f_attr_init}, {"scePthreadAttrSetstacksize", f_attr_stack},
-    {"scePthreadAttrDestroy", f_attr_end}, {"scePthreadCreate", f_thread}, {"sceSysmoduleLoadModule", h_sysmodule}, {"sceUserServiceGetInitialUser", h_user}, {"sceVideoOutOpen", v_open},
+    {"scePthreadAttrDestroy", f_attr_end}, {"scePthreadCreate", f_thread}, {"sceSysmoduleLoadModule", h_sysmodule}, {"sceSysmoduleUnloadModule", h_unload}, {"sceUserServiceGetInitialUser", h_user}, {"sceVideoOutOpen", v_open},
     {"sceVideoOutClose", v_close}, {"sceVideoOutSetBufferAttribute2", v_attr}, {"sceVideoOutRegisterBuffers2", v_register}, {"sceVideoOutUnregisterBuffers", v_unregister}, {"sceVideoOutSubmitFlip", v_flip},
     {"sceVideoOutConfigureOutput", v_output}, {"sceVideoOutGetVblankStatus", v_blank}, {"sceHmd2Initialize", h_init}, {"sceHmd2Terminate", h_term}, {"sceHmd2Open", h_open}, {"sceHmd2Close", h_close},
     {"sceHmd2GetDeviceInformation", h_info}, {"sceHmd2GetFieldOfViewWithoutHandle", h_fov}, {"sceHmd2ReprojectionQueryBufferSizeAlign", h_work}, {"sceHmd2ReprojectionQueryDisplayBufferSizeAlign", h_display},
@@ -433,7 +435,7 @@ static void *loop(void *x) {
         if (H.submitted > 250 && !room) room = 1; /* the system finds itself elsewhere */
         if (IS("closes") && H.vr) closed_game = 1;
         if (IS("ok") && H.submitted > 900) closed_game = 1;
-        if ((IS("wedge") || IS("only120") || IS("off")) && H.submitted > 700) closed_game = 1;
+        if ((IS("wedge") || IS("only120") || IS("off") || IS("unplugged")) && H.submitted > 700) closed_game = 1;
         if (IS("stop") && H.submitted > 200 && own_fps > 50) put_number(APP_MAX_FPS, own_fps = 30); /* the game changes its own limit */
         if (IS("stop") && H.submitted > 700) { uint64_t m; memcpy(&m, g + SLOT_AT, 8); ((Block *)(uintptr_t)((m & ~0x3fffull) + A_VR))->stop = 1; }
         if (IS("remade") && H.submitted > 200 && H.starts == 1 && pictures[0] == held[0]) make_pictures();
