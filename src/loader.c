@@ -1,30 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* re2vr: shows RE2 on the PS VR2, from inside the game.
+/* re2vr: RE2 on the PS VR2, from inside the game.
  *
  *  1. Waits for RE2 to be opened and marks it as a PS VR2 title in the kernel's record of the
  *     process. It lasts until the game closes; nothing on disk changes.
  *     At the same moment it makes the game leave memory for the headset: the renderer takes all the
  *     direct memory that is free when it starts, and it is told that there is a little less.
  *  2. Checks that it is the build that was analysed, by its data, and finds its picture for the TV.
- *  3. Hooks one per-frame function, which asks for memory and starts the module (vr.c).
- *  4. Finds the headset libraries' functions for the module and writes down what it reports, until
- *     the game closes. */
+ *  3. Hooks one per-frame function, which asks for memory and calls the two parts of the mod: the
+ *     headset's module (vr.c) and the script core (core/), which moves the game's cameras.
+ *  4. Stays with the game until it closes: finds the headset libraries' functions, writes the jumps
+ *     of the functions that the core takes over, and writes down what both say. */
 #include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 
 #include "bridge.h"
 #include "game.h"
 #include "image.h"
 #include "plat.h"
+#include "relocate.h"
 #include "shared.h"
 #include "text.h"
 
 #define NAME "re2vr"
-#define VERSION "3"
+#define VERSION "4"
 #ifndef MENU_WAIT_S
 #define MENU_WAIT_S 45
 #endif
@@ -36,8 +39,8 @@
 static const uint8_t ASK_CODE[5] = {0xE8, 0x29, 0x89, 0xEA, 0x02};
 static const uint8_t UPDATE_HEAD[8] = {0x55, 0x48, 0x89, 0xE5, 0x41, 0x57, 0x41, 0x56};
 
-_Static_assert(BRIDGE_SIZE == B_SIZE && BRIDGE_PAGES * 4096 == B_USED, "bridge.h");
-extern const uint8_t bridge[], bridge_end[], bridge_back[], vr_so[], vr_so_end[];
+_Static_assert(BRIDGE_PAGES * 4096 == A_HEAP, "bridge.h");
+extern const uint8_t bridge[], bridge_end[], bridge_size[], bridge_back[], vr_so[], vr_so_end[], core_so[], core_so_end[], scene[], scene_end[];
 
 static FILE *report;
 static char path[200];
@@ -134,9 +137,65 @@ static bool answer(uint64_t from, uint64_t *v) { /* the game can be loading: up 
     }
     return false;
 }
-/* Idle first, so nobody is inside the module when the function goes back. */
+
+/* ---- the functions the core takes over: it lists them, their code is changed from here.
+ * Each needs a far jump and the start of the original, moved. They go one after another: there is little room. */
+enum { FAR_JUMP = 13, HOOK_ROOM = FAR_JUMP + 32 };
+static struct { uint64_t fn; uint8_t old[8]; } taken[MAX_HOOKS];
+static uint32_t n_taken, n_seen, room_now, room_used;
+static bool take(uint64_t mem, uint32_t i, const HookSlot *h) {
+    static const uint32_t rooms[][2] = HOOK_ROOMS;
+    const uint32_t n_rooms = sizeof rooms / sizeof *rooms;
+    uint8_t code[32], in[8], c[HOOK_ROOM] = {0x49, 0xBB, 0, 0, 0, 0, 0, 0, 0, 0, 0x41, 0xFF, 0x23}; /* r11 = slot; jmp [r11] */
+    while (room_now < n_rooms && rooms[room_now][0] + room_used + HOOK_ROOM > rooms[room_now][1]) {
+        room_now++;
+        room_used = 0;
+    }
+    if (room_now == n_rooms || h->fn < base || h->fn >= base + CODE_END || h->fn & 7 || h->fn == base + UPDATE_AT)
+        return false;
+    const uint64_t cave = base + rooms[room_now][0] + room_used, original = cave + FAR_JUMP, at = mem + A_HOOKS + i * sizeof *h;
+    const int n = plat_peek(pid, h->fn, code, sizeof code) ? steal(code, h->fn, original, c + FAR_JUMP, 32) : 0;
+    if (!n)
+        return false;
+    memcpy(c + 2, &at, 8);
+    memcpy(in, code, 8);
+    in[0] = 0xE9;
+    if (!put32(in + 1, h->fn + 5, cave) || !plat_write(pid, cave, c, (size_t)(FAR_JUMP + n)) || !plat_write(pid, at + offsetof(HookSlot, tramp), &original, 8))
+        return false;
+    room_used += (uint32_t)(FAR_JUMP + n);
+    taken[n_taken].fn = h->fn;
+    memcpy(taken[n_taken].old, code, 8);
+    if (!plat_write(pid, h->fn, in, 8)) {
+        plat_write(pid, h->fn, code, 8);
+        return false;
+    }
+    n_taken++;
+    return true;
+}
+static void serve_hooks(uint64_t mem, uint32_t count) {
+    for (; n_seen < count && n_seen < MAX_HOOKS; n_seen++) {
+        HookSlot h;
+        const uint64_t at = mem + A_HOOKS + n_seen * sizeof h;
+        if (!plat_read(pid, at, &h, sizeof h) || h.state == H_NEW)
+            return; /* the core has not finished with it */
+        uint32_t state = h.state;
+        if (state == H_ASKED) {
+            state = take(mem, n_seen, &h) ? H_ACTIVE : H_REJECTED;
+            plat_write(pid, at + offsetof(HookSlot, state), &state, 4);
+        }
+        say("  function %u at 0x%llx, used by %u: %s", n_seen, (unsigned long long)(h.fn - base), h.shared, state == H_ACTIVE ? "taken over" : "NOT taken over");
+    }
+}
+
+/* Everything goes back: first the functions the core took over, then the bridge idles so that nobody is
+ * inside, and then its function. */
 static bool unhook(uint64_t mem) {
-    bool ok = !mem || set(mem | 8);
+    bool ok = true;
+    for (uint32_t i = 0; i < n_taken; i++)
+        ok = plat_write(pid, taken[i].fn, taken[i].old, 8) && ok;
+    if (n_taken)
+        plat_sleep(200);
+    ok = (!mem || set(mem | 8)) && ok;
     plat_sleep(200);
     ok = plat_write(pid, base + UPDATE_AT, UPDATE_HEAD, 8) && ok;
     plat_sleep(200);
@@ -161,6 +220,13 @@ static uint64_t find(int lib, const char *name) {
     }
     say("  missing: %s in %s", name, libs[lib][0]);
     return 0;
+}
+static uint64_t find_c(const char *name) { /* for the core */
+    static const char *const libs[] = {"libSceLibcInternal.sprx", "libc.prx", "libc.sprx", "libkernel.sprx", "libkernel_sys.sprx", "libkernel_web.sprx"};
+    uint64_t a = 0;
+    for (size_t i = 0; i < sizeof libs / sizeof *libs && !a; i++)
+        a = plat_sym(pid, libs[i], name);
+    return a;
 }
 static const struct { int lib; const char *name; } funcs[] = {
 #define X(ret, lib, name, args) {LIB_##lib, #name},
@@ -218,24 +284,91 @@ static uint64_t find_output(void) {
     return ok ? p : 0;
 }
 
-static uint32_t drain(uint64_t mem, uint32_t from, uint32_t to) {
-    static char b[B_LOG_SIZE], line[400];
-    static size_t len;
-    if (to == from || !plat_read(pid, mem + B_LOG, b, sizeof b))
-        return from;
-    if (to - from > B_LOG_SIZE)
-        from = to - B_LOG_SIZE;
-    for (; from != to; from++) {
-        const char c = b[from % B_LOG_SIZE];
-        if (c != '\n' && len < sizeof line - 1) {
-            line[len++] = c;
-            continue;
+/* ---- what the two parts say: rings that only grow */
+typedef struct {
+    uint64_t at;
+    uint32_t size, seen;
+    const char *who;
+    size_t len;
+    char line[500];
+} Log;
+static void drain(Log *l, uint32_t to) {
+    static char b[4096];
+    if (to - l->seen > l->size)
+        l->seen = to - l->size; /* too late: the oldest is lost */
+    while (l->seen != to) {
+        const uint32_t at = l->seen % l->size;
+        uint32_t n = to - l->seen;
+        if (n > sizeof b)
+            n = sizeof b;
+        if (n > l->size - at)
+            n = l->size - at;
+        if (!plat_read(pid, l->at + at, b, n))
+            return;
+        for (uint32_t i = 0; i < n; i++) {
+            if (b[i] != '\n' && l->len < sizeof l->line - 1) {
+                l->line[l->len++] = b[i];
+                continue;
+            }
+            l->line[l->len] = 0;
+            l->len = 0;
+            say("  %s| %s", l->who, l->line);
+            if (l->line[0] == '@') { /* for the player */
+                const char *const what = l->line + 1;
+                char s[600];
+                snprintf(s, sizeof s, NAME " v" VERSION ": %s", !strcmp(what, "rays") ? T_RAYS : !strcmp(what, "screen") ? T_ONLY_SCREEN : what);
+                plat_notify(s);
+            }
         }
-        line[len] = 0;
-        len = 0;
-        say("  | %s", line);
+        l->seen += n;
     }
-    return from;
+}
+
+/* ---- if the game crashes, the core stops there for a moment and this writes down where */
+static void where(uint64_t mem, uint64_t v, const char *name) {
+    if (v >= base && v < base + NAMES_AT)
+        say("  %s 0x%llx: executable + 0x%llx", name, (unsigned long long)v, (unsigned long long)(v - base));
+    else if (v >= mem + A_CORE && v < mem + A_HOOKS)
+        say("  %s 0x%llx: core + 0x%llx", name, (unsigned long long)v, (unsigned long long)(v - mem - A_CORE));
+    else if (v >= mem + A_VR && v < mem + A_HEAP)
+        say("  %s 0x%llx: headset's module + 0x%llx", name, (unsigned long long)v, (unsigned long long)(v - mem - A_VR - B_IMAGE));
+    else
+        say("  %s 0x%llx", name, (unsigned long long)v);
+}
+static void crash_report(uint64_t mem, const Arena *a) {
+    static const char *const names[] = {"rdi", "rsi", "rdx", "rcx", "r8", "r9", "rax", "rbx", "rbp", "r10", "r11", "r12", "r13", "r14", "r15"};
+    const uint32_t one = 1;
+    say("THE GAME CRASHED: signal %u, address 0x%llx", a->fault, (unsigned long long)a->fault_addr);
+    say("  last call %u, last function %u, last stage %u, frames %u, state %u", a->last_call, a->last_hook, a->last_event, a->frames, a->state);
+    int k = 2;
+    while (k + 4 < 48 && (a->fault_ctx[k + 1] != 0x43 || a->fault_ctx[k + 4] != 0x3b))
+        k++;
+    if (k + 4 < 48) {
+        where(mem, a->fault_ctx[k], "rip");
+        where(mem, a->fault_ctx[k + 3], "rsp");
+        for (int i = 0; i < 15 && k >= 19; i++)
+            where(mem, a->fault_ctx[k - 19 + i], names[i]);
+        for (int i = 0; i < 48; i++) {
+            const uint64_t v = a->fault_stack[i];
+            char name[16];
+            snprintf(name, sizeof name, "stack + %x", i * 8);
+            if ((v >= base && v < base + NAMES_AT) || (v >= mem && v < mem + A_HEAP))
+                where(mem, v, name);
+        }
+    } else
+        for (int i = 0; i < 48; i += 4)
+            say("  %016llx %016llx %016llx %016llx", (unsigned long long)a->fault_ctx[i], (unsigned long long)a->fault_ctx[i + 1], (unsigned long long)a->fault_ctx[i + 2], (unsigned long long)a->fault_ctx[i + 3]);
+    plat_write(pid, mem + offsetof(Arena, fault_ack), &one, 4);
+}
+
+static uint64_t clock_rate(void) {
+    struct timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    const uint64_t t = __builtin_ia32_rdtsc();
+    plat_sleep(400);
+    const uint64_t u = __builtin_ia32_rdtsc();
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    return (uint64_t)((double)(u - t) / ((double)(b.tv_sec - a.tv_sec) + (double)(b.tv_nsec - a.tv_nsec) / 1e9));
 }
 
 static int wait_for_game(void) {
@@ -266,15 +399,19 @@ static int wait_for_game(void) {
     return 0;
 }
 
-/* The module works until the game closes; what it says goes into the report. */
+/* Both parts work until the game closes; what they say goes into the report. */
 static int follow(uint64_t mem) {
-    Block h;
-    uint32_t seen = 0, last_log = 0, last_alive = 0, last_game = 0, shown = 0;
+    const uint64_t vr = mem + A_VR;
+    static Arena a;
+    static Block h;
+    Log vr_log = {.at = vr + B_LOG, .size = B_LOG_SIZE, .who = ""}, core_log = {.at = mem + A_LOG, .size = A_LOG_SIZE, .who = "game "};
+    uint32_t last_log = 0, last_alive = 0, last_game = 0, shown = 0;
     int quiet = 0;
+    bool told = false;
     for (int turn = 0;; turn++) {
         plat_sleep(100);
-        if (!plat_read(pid, mem, &h, sizeof h) || h.magic != B_MAGIC || (turn % 20 == 0 && plat_find(TITLE) != pid)) {
-            say("headset frames %u", shown);
+        if (!plat_read(pid, mem, &a, sizeof a) || a.magic != A_MAGIC || !plat_read(pid, vr, &h, sizeof h) || h.magic != B_MAGIC || (turn % 20 == 0 && plat_find(TITLE) != pid)) {
+            say("headset frames %u; core: state %u, frames %u, errors %u, calls %u, exceptions %u", shown, a.state, a.frames, a.errors, a.calls, a.exceptions);
             return shown > 60 ? end(10, T_OK, "the game closed") : end(4, T_GAME_CLOSED, "the game closed before its picture was in the headset");
         }
         if (h.log_len != last_log || h.alive != last_alive)
@@ -284,8 +421,19 @@ static int follow(uint64_t mem) {
         last_log = h.log_len;
         last_alive = h.alive;
         last_game = h.game_frames;
-        seen = drain(mem, seen, h.log_len);
+        serve_hooks(mem, a.hooks);
+        drain(&vr_log, h.log_len);
+        drain(&core_log, a.log_len);
         plat_system_log();
+        if (a.fault) {
+            crash_report(mem, &a);
+            return end(8, T_CRASHED, "the game crashed");
+        }
+        if (a.state == C_FAIL && !told) {
+            told = true;
+            say("the scripts stopped: only the big screen from now on");
+            plat_notify(NAME " v" VERSION ": " T_ONLY_SCREEN);
+        }
         if (shown < 60 && h.vr_frames >= 60)
             plat_notify(NAME " v" VERSION ": " T_SHOWING);
         shown = h.vr_frames;
@@ -296,21 +444,35 @@ static int follow(uint64_t mem) {
             uint32_t next = S_VR_SYMBOLS_READY;
             if (missing) { /* the module then stops by itself */
                 next = 1;
-                plat_write(pid, mem + offsetof(Block, stop), &next, 4);
-            } else if (!plat_write(pid, mem + offsetof(Block, f) + FIRST_VR * 8, f, sizeof f) ||
-                       !plat_write(pid, mem + offsetof(Block, state), &next, 4))
+                plat_write(pid, vr + offsetof(Block, stop), &next, 4);
+            } else if (!plat_write(pid, vr + offsetof(Block, f) + FIRST_VR * 8, f, sizeof f) ||
+                       !plat_write(pid, vr + offsetof(Block, state), &next, 4))
                 return end(4, T_FAILED, "could not hand over the headset functions");
         }
         if (h.state == S_DONE)
             break;
         if (quiet > QUIET_S * 10) { /* a call never came back */
             say("no news from the module for %d seconds, with the game running", QUIET_S);
-            unhook(mem);
-            return end(5, T_STUCK, "the last line above is the last step that finished");
+            break;
         }
     }
-    drain(mem, seen, h.log_len);
+    /* without a headset there is nothing to do: the scene as it was, and then the game's code */
+    if (a.state <= C_RUN) {
+        const uint32_t one = 1;
+        plat_write(pid, mem + offsetof(Arena, stop), &one, 4);
+        for (int i = 0; i < 300 && !a.stopped && a.state != C_FAIL; i++) {
+            plat_sleep(10);
+            serve_hooks(mem, a.hooks);
+            if (!plat_read(pid, mem, &a, sizeof a))
+                break;
+        }
+        say("the scripts %s", a.stopped ? "left the scene as it was" : "did NOT answer");
+    }
+    drain(&vr_log, h.log_len);
+    drain(&core_log, a.log_len);
     const bool back = unhook(mem);
+    if (h.state != S_DONE)
+        return end(5, T_STUCK, "the last line of the headset's module above is the last step that finished");
     say("result %u, code 0x%x, game frames %u, headset frames %u", h.result, h.code, h.game_frames, h.vr_frames);
     if (!back)
         return end(6, T_STUCK, "the hook could not be removed");
@@ -322,6 +484,59 @@ static int follow(uint64_t mem) {
     case R_NO_HEADSET: return end(13, T_HEADSET, "the headset could not be opened");
     default: return end(14, T_STOPPED, "a step failed, see above");
     }
+}
+
+/* The mod as it will be at `mem`. NULL, or what is wrong. Called first with 0, to know before touching the game. */
+static const char *build(uint8_t *m, uint64_t mem, uint32_t size, uint64_t output, uint64_t hz) {
+    static Funcs funcs_found;
+    static bool searched;
+    Arena *a = (Arena *)(void *)m;
+    Block *b = (Block *)(void *)(m + A_VR);
+    const size_t script = (size_t)(scene_end - scene);
+    memset(m, 0, A_HEAP);
+    if (!searched) {
+        if (resolve((uint64_t *)&funcs_found, 0, N_SYSTEM))
+            return "a system function is missing";
+        resolve((uint64_t *)&funcs_found + N_SYSTEM, N_SYSTEM, N_EXTRA);
+        searched = true;
+    }
+    if (script >= A_SCRIPT_SIZE)
+        return "the script does not fit";
+    const char *bad = image_place(vr_so, (size_t)(vr_so_end - vr_so), m + A_VR + B_IMAGE, B_LOG - B_IMAGE, mem + A_VR + B_IMAGE, NULL, &a->vr_entry);
+    if (!bad)
+        bad = image_place(core_so, (size_t)(core_so_end - core_so), m + A_CORE, A_HOOKS - A_CORE, mem + A_CORE, find_c, &a->entry);
+    if (bad)
+        return bad;
+    b->magic = B_MAGIC;
+    b->exe = base;
+    b->output = output;
+    b->f = funcs_found;
+    b->link.inside = 1;
+    a->magic = A_MAGIC;
+    a->stack_top = mem + A_STACK_END - 64;
+    a->size = size;
+    a->base = base;
+    a->tsc_hz = hz;
+    a->f_sigaction = find_c("sigaction");
+    a->f_usleep = find_c("usleep");
+    if (!a->f_usleep)
+        a->f_usleep = (uintptr_t)funcs_found.sceKernelUsleep;
+#ifdef NO_BLACK_BOX
+    a->f_sigaction = 0;
+#endif
+    a->script_len = (uint32_t)script;
+    memcpy(m + A_SCRIPT, scene, script);
+    return NULL;
+}
+static bool copy_in(uint64_t mem, const uint8_t *m, uint8_t *check) {
+    static const uint8_t blank[4096]; /* the pages are new: these are already so */
+    for (size_t o = 0; o < A_HEAP; o += 4096)
+        if (memcmp(m + o, blank, 4096) && !plat_write(pid, mem + o, m + o, 4096))
+            return false;
+    for (size_t o = 0; o < A_HEAP; o += 65536)
+        if (!plat_read(pid, mem + o, check + o, 65536))
+            return false;
+    return !memcmp(m, check, A_HEAP) && plat_exec(pid, mem, A_HEAP);
 }
 
 int main(void) {
@@ -349,17 +564,20 @@ int main(void) {
         return end(2, T_DIRTY, "the hook's place is already in use");
 
     /* prepare everything on this side */
+    static const uint32_t sizes[] = {32u << 20, 24u << 20};
     const size_t bl = (size_t)(bridge_end - bridge);
     uint8_t br[1024], in[8] = {0xE9, 0, 0, 0, 0, 0x90, 0x90, 0x90};
-    uint8_t *m = calloc(1, B_USED), *check = malloc(B_USED);
-    Block *b = (Block *)m;
-    const uint64_t f_mmap = find(LIB_KERNEL, "mmap");
-    if (!m || !check || bl > sizeof br || !f_mmap || resolve((uint64_t *)&b->f, 0, N_SYSTEM))
-        return end(2, T_FAILED, "a system function is missing. The game was not touched.");
-    resolve((uint64_t *)&b->f + N_SYSTEM, N_SYSTEM, N_EXTRA);
+    uint8_t *m = malloc(A_HEAP), *check = malloc(A_HEAP);
+    const uint64_t f_mmap = find(LIB_KERNEL, "mmap"), hz = clock_rate();
+    const char *bad = m && check && f_mmap && bl <= CAVE_ROOM ? build(m, 0, 0, output, hz) : "no memory, or mmap is missing";
+    if (bad) {
+        say("not possible: %s", bad);
+        return end(2, T_FAILED, "a part is missing. The game was not touched.");
+    }
     memcpy(br, bridge, bl);
     const int32_t back = (int32_t)(fn + 8 - (cave + bl)), jump = (int32_t)(cave - (fn + 5));
     memcpy(br + (bridge_back - bridge), &back, 4);
+    memcpy(br + (bridge_size - bridge), &sizes[0], 4);
     memcpy(in + 1, &jump, 4);
     int marks = 0;
     for (size_t i = 0; i + 8 <= bl; i++) {
@@ -370,40 +588,49 @@ int main(void) {
         else if (q == 0x2222222222222222ull)
             memcpy(br + i, &f_mmap, 8), marks += 10, i += 7;
     }
-    const char *bad = image_check(vr_so, (size_t)(vr_so_end - vr_so), B_LOG - B_IMAGE);
-    if (marks != 12 || bad)
-        return end(2, T_FAILED, bad ? bad : "the bridge is not as expected");
+    if (marks != 12)
+        return end(2, T_FAILED, "the bridge is not as expected");
 
-    say("hooking the game");
+    say("hooking the game; clock %.0f MHz", (double)hz / 1e6);
     if (!plat_write(pid, cave, br, bl))
         return end(3, T_FAILED, "the bridge could not be written");
     if (!plat_write(pid, fn, in, 8)) {
         unhook(0);
         return end(3, T_FAILED, "the hook could not be written");
     }
-    if (!answer(0, &v) || v == 2) {
-        unhook(0);
-        return end(3, T_FAILED, v == 2 ? "the game had no memory to give" : "the game did not answer");
+    uint64_t mem = 0;
+    uint32_t size = 0;
+    for (size_t i = 0; i < sizeof sizes / sizeof *sizes && !mem; i++) {
+        if (i && (!plat_write(pid, cave + (uint64_t)(bridge_size - bridge), &sizes[i], 4) || !set(0)))
+            break;
+        if (!answer(0, &v)) {
+            unhook(0);
+            return end(3, T_FAILED, "the game did not answer");
+        }
+        size = sizes[i];
+        mem = v == 2 ? 0 : v;
+        say("memory for the mod, %u MB: %s", size >> 20, mem ? "yes" : "no");
     }
-    const uint64_t mem = v;
+    if (!mem) {
+        unhook(0);
+        return end(3, T_FAILED, "the game had no memory to give");
+    }
     if (!set(mem | 4) || !answer(mem | 4, &v) || v != (mem | 8)) {
         unhook(mem);
         return end(3, T_FAILED, "the memory could not be prepared");
     }
-    b->magic = B_MAGIC;
-    b->entry = image_place(vr_so, m + B_IMAGE, mem + B_IMAGE);
-    b->stack_top = mem + B_STACK_END - 64;
-    b->exe = base;
-    b->output = output;
-    if (!plat_write(pid, mem, m, B_USED) || !plat_read(pid, mem, check, B_USED) || memcmp(m, check, B_USED) || !plat_exec(pid, mem, B_USED)) {
+    bad = build(m, mem, size, output, hz);
+    if (bad || !copy_in(mem, m, check)) {
         unhook(mem);
-        return end(3, T_FAILED, "the module could not be copied. It never ran.");
+        return end(3, T_FAILED, "the mod could not be copied. It never ran.");
     }
-    say("module at 0x%llx", (unsigned long long)mem);
+    free(m);
+    free(check);
+    say("mod at 0x%llx", (unsigned long long)mem);
     plat_notify(NAME " v" VERSION ": " T_STARTING);
     if (!set(mem | 1)) {
         unhook(mem);
-        return end(3, T_FAILED, "the module could not be started");
+        return end(3, T_FAILED, "the mod could not be started");
     }
     return follow(mem);
 }

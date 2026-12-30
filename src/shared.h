@@ -1,18 +1,84 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* Memory block shared by the loader and the module that runs inside the game. */
+/* Memory shared by the loader and the two parts that run inside the game: the headset's module (vr.c)
+ * and the script core (core/). The game gives it in one piece:
+ *   0         Arena: the script core's side
+ *   A_CORE    the core. A_HOOKS, A_LOG and A_SCRIPT are its tables
+ *   A_VR      Block: the headset's side, with its own code and log
+ *   A_HEAP    the scripts' memory, to the end */
 #ifndef SHARED_H
 #define SHARED_H
+#include <stddef.h>
 #include <stdint.h>
 
 enum {
-    B_STACK_END = 0x50000,
-    B_IMAGE = 0x60000,
-    B_LOG = 0xA0000,
+    A_STACK_END = 0x50000,
+    A_CORE = 0x60000,
+    A_HOOKS = 0x170000,
+    A_LOG = 0x180000,
+    A_LOG_SIZE = 0x40000,
+    A_SCRIPT = 0x1C0000,
+    A_SCRIPT_SIZE = 0x40000,
+    A_VR = 0x200000,
+    A_HEAP = 0x260000, /* touched and verified by the loader up to here */
+    B_IMAGE = 0x10000, /* from A_VR */
+    B_LOG = 0x50000,
     B_LOG_SIZE = 0x10000,
-    B_USED = 0xB0000, /* touched and verified by the loader */
-    B_SIZE = 0x200000,
+    B_SIZE = 0x60000,
 };
+_Static_assert(A_VR + B_SIZE == A_HEAP, "layout");
+#define A_MAGIC 0x3356523245520002ull
 #define B_MAGIC 0x3356523245520001ull
+#define TDB_HEAP (13u << 20) /* what the type database needs to be open: 10 MB, measured, and some more */
+
+/* A function of the game that has been taken over. The loader writes the jump: r11 = the slot. */
+enum { MAX_HOOKS = 512, HOOK_IDS = 8, H_FREE = 0, H_ASKED, H_ACTIVE, H_REJECTED, H_NEW };
+typedef struct {
+    uint64_t entry, tramp;                               /* used by the jump: keep in place */
+    uint64_t fn, calls;
+    volatile uint32_t state;
+    uint32_t shared, n, ids[HOOK_IDS], method[HOOK_IDS]; /* shared: how many methods use the same code. n = 0: not from a script */
+    uint8_t pad[20];
+} HookSlot;
+_Static_assert(sizeof(HookSlot) == 128, "HookSlot");
+
+enum { C_NEW, C_LUA, C_LOAD, C_RUN, C_FAIL, C_PAUSE };
+typedef struct {
+    uint64_t magic, entry, stack_top; /* read by the bridge: keep in place */
+    uint64_t vr_entry;                /* the headset's module, called first */
+    uint64_t size, base, tsc_hz, f_sigaction, f_usleep;
+    uint32_t script_len;
+    volatile uint32_t state, frames, errors, log_len, types, calls, exceptions, hooks, missed, stop, stopped, entries;
+    volatile uint32_t last_call, last_hook, last_event;    /* what was running, in case the game crashes */
+    volatile uint32_t fault, fault_ack;
+    uint64_t fault_ctx[48], fault_stack[48], fault_addr;
+    volatile uint64_t heap_used, heap_peak;
+    volatile uint64_t cyc_sum, cyc_max, cyc_n;             /* what the scripts take per frame */
+    volatile uint64_t frame_cyc;
+} Arena;
+
+/* ---- between the script core and the headset's module */
+enum { SHOW_SCREEN, SHOW_INSIDE, SHOW_NOTHING };
+/* How one of the game's pictures was drawn. */
+typedef struct {
+    volatile uint32_t frame; /* its number: cleared before the rest changes, written last */
+    uint32_t show;
+    float pos[3], turn[4];   /* the head in the room */
+    float edges[2][4];       /* the left half is the left eye's: tangents of its left, right, top and bottom edges */
+    uint64_t built;          /* when, in microseconds */
+} Shot;
+enum { N_SHOTS = 16 };
+typedef struct {
+    /* from the headset */
+    volatile uint32_t lock;   /* odd while the pose changes */
+    float pos[3], turn[4];    /* where the head is going to be when the next picture is seen */
+    volatile uint32_t poses;  /* how many there have been */
+    volatile uint32_t on;     /* its output works and fov and gap are valid */
+    volatile uint32_t inside; /* the player asks to be inside the game */
+    volatile uint32_t centre; /* moves every time the player asks for the view to be centred */
+    float fov[4], gap;
+    /* from the scripts */
+    Shot shot[N_SHOTS];
+} Link;
 
 /* Handshake, in order. */
 enum { S_NEW, S_WANT_VR_SYMBOLS, S_VR_SYMBOLS_READY, S_DONE };
@@ -90,11 +156,13 @@ enum { N_SYSTEM = 0 SYSTEM_FUNCS(X), N_EXTRA = 0 EXTRA_FUNCS(X), N_VR = 0 VR_FUN
 _Static_assert(sizeof(Funcs) == 8 * (FIRST_VR + N_VR), "Funcs");
 
 typedef struct {
-    uint64_t magic, entry, stack_top; /* read by the bridge: keep in place */
+    uint64_t magic;
     volatile uint32_t state, result, code, log_len, game_frames, vr_frames;
     volatile uint32_t alive; /* moves while the module's thread does */
     volatile uint32_t stop;
     uint64_t exe, output;    /* the executable's base and its TV output object, checked by the loader */
+    Link link;
     Funcs f;
 } Block;
+_Static_assert(sizeof(Block) <= B_IMAGE && sizeof(Arena) <= 0x10000, "headers");
 #endif

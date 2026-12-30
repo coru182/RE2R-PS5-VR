@@ -5,7 +5,7 @@
  *       address|8 = touched, idle | address|1 = run */
 #include "bridge.h"
     .section .rodata
-    .globl bridge, bridge_end, bridge_back
+    .globl bridge, bridge_size, bridge_end, bridge_back
 bridge:
     pushq %rax; pushq %rcx; pushq %rdx; pushq %rsi; pushq %rdi
     pushq %r8;  pushq %r9;  pushq %r10; pushq %r11; pushq %rbx; pushq %r12
@@ -25,7 +25,9 @@ bridge:
     jnz 2f
     jmp 9f
 1:  xorl %edi, %edi                          /* mmap(0, size, read and write, private anonymous, -1, 0) */
-    movl $BRIDGE_SIZE, %esi
+    .byte 0xBE                               /* movl $size, %esi: the loader asks for less each time */
+bridge_size:
+    .long 0
     movl $3, %edx
     movl $0x1002, %ecx
     movq $-1, %r8
@@ -52,6 +54,7 @@ bridge:
     jmp 9f
 3:  andq $-16384, %rdx
     movq %rdx, %rdi
+    movq 48(%rbx), %rsi                      /* the first argument of the game's function: its context */
     movq 16(%rdx), %rsp                      /* its own stack */
     callq *8(%rdx)
 9:  movq %r12, %rsp
@@ -68,8 +71,13 @@ bridge_back:
     .long 0
 bridge_end:
 
-    .globl vr_so, vr_so_end
+    .globl vr_so, vr_so_end, core_so, core_so_end, scene, scene_end
     .balign 16
 vr_so: .incbin VR_SO
 vr_so_end:
+    .balign 16
+core_so: .incbin CORE_SO
+core_so_end:
+scene: .incbin SCENE
+scene_end:
     .section .note.GNU-stack,"",@progbits

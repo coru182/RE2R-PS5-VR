@@ -10,8 +10,15 @@
 #define N_METHODS 536133u
 #define SLOT_AT (TDB_AT + 0xE8) /* eight unused bytes */
 #define CAVE_AT 0x5a18400ull    /* free space after the code */
+#define CAVE_ROOM 0x100
 #define UPDATE_AT 0x9cab80ull   /* InputSystem:update, once per frame */
 #define UPDATE_ID 140325u
+#define TDB_BYTES (0x8c557c8ull - TDB_AT) /* to the end of the data in the file */
+#define CODE_END 0x5a18000ull             /* no function starts after this */
+#define NAMES_AT 0x5a1c000ull             /* read-only data: names */
+#define NAMES_END 0x6698000ull
+/* More of that free space, for the functions the core takes over. ASK_STUB and CAVE_AT are in the middle. */
+#define HOOK_ROOMS {{0x5a18500, 0x5a1c000}, {0x5a18060, 0x5a18380}}
 
 /* The renderer's start asks how much direct memory is free and takes it all. */
 #define ASK_AT 0x2b6d2d2ull   /* its call to sceKernelAvailableDirectMemorySize */
@@ -34,6 +41,34 @@ enum {
     O_HDR = 0x5b4,
     O_BYTES = 0x5b8,
 };
+/* The engine's own functions and data, for its scripts (core/). */
+#define F_CONTEXT_AT 0x1ed6670ull    /* the calling thread's context */
+#define F_ADDREF_AT 0x1ed4040ull
+#define F_RELEASE_AT 0x1ed4490ull
+#define F_FRAME_AT 0x1eecc00ull      /* around every script step: begin, clean the locals, end */
+#define F_LOCALS_AT 0x1eed790ull
+#define F_FRAME_END_AT 0x1eecc60ull
+#define G_APP_AT 0x8cf34a0ull        /* the application: its table of frame stages */
+#define G_VM_AT 0x8cf34b0ull
+#define G_WRAPPERS_AT 0x67e0010ull   /* functions that know how to call each kind of method */
+#define N_WRAPPERS 5510u
+
+/* What the two eyes need (core/eyes.c). */
+#define F_PROJECTION_AT 0x1ea19f0ull /* (matrix, via.Camera): called for each camera while a frame is built */
+#define F_GUI_DRAW_AT 0x22d8800ull   /* (via.gui.GUI, list): draws one interface, from several threads */
+#define F_GUI_MATRIX_AT 0x22d90a0ull /* (matrix, via.gui.GUI): from its pixels to the world */
+enum {
+    GUI_OBJECT = 0x10,    /* via.gui.GUI: its GameObject */
+    GUI_TARGET = 0x40,    /* the texture it is drawn on, if any */
+    GUI_OUTPUTS = 0x50,   /* bits of the outputs that draw it */
+    GUI_VIEW = 0x78,
+    VIEW_OVERLAY = 0x1c9, /* via.gui.View */
+    VIEW_DEPTH_TEST = 0x1ca,
+    VIEW_DETONEMAP = 0x1cf,
+    VIEW_TYPE = 0x1d8,    /* 0 on the screen, 1 in the world */
+    VIEW_SIZE = 0x1e0,    /* width and height in pixels */
+};
+
 /* Pairs of the colour target that describe the picture. */
 enum { T_BASE = 0, T_INFO = 2, T_COMPRESSION = 4, T_META = 9, T_SIZE = 14, T_LAYOUT = 15 };
 #define INFO_COMPRESSED (1u << 28)

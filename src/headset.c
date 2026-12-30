@@ -208,7 +208,7 @@ void headset_close(void) {
 
 bool headset_worn(void) {
     uint8_t info[64] = {0};
-    return !F->sceHmd2GetDeviceInformation(info) && info[20];
+    return F->sceHmd2GetDeviceInformation(info) || info[20]; /* if it cannot be known, yes */
 }
 
 int headset_begin(uint64_t frame, uint64_t *display) {

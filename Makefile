@@ -1,28 +1,60 @@
 PS5_PAYLOAD_SDK ?= /opt/ps5-payload-sdk
 CC := $(PS5_PAYLOAD_SDK)/bin/prospero-clang
+LD := $(PS5_PAYLOAD_SDK)/bin/ld.lld
 CFLAGS := -std=gnu11 -O2 -Wall -Wextra $(if $(SPANISH),-DSPANISH)
 HOST_CC ?= cc
 HEADERS := $(wildcard src/*.h)
-MODULE := vr headset picture screen base
 
 all: re2vrprobe.elf re2vr.elf
 re2vrprobe.elf: probe/probe.c probe/text.h
 	$(CC) $(CFLAGS) -o $@ probe/probe.c
 
-# Runs inside the game: position independent, no imports. The simulator uses the same file.
+# Two parts run inside the game, and the simulator uses the same files.
+# The headset's: position independent, no imports.
+MODULE := vr headset picture screen base
 build/%.o: src/%.c $(HEADERS)
 	@mkdir -p build
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -fPIC -ffreestanding -fno-stack-protector -fno-math-errno -fvisibility=hidden -march=x86-64-v2 -c -o $@ $<
 build/vr.so: $(MODULE:%=build/%.o)
-	$(PS5_PAYLOAD_SDK)/bin/ld.lld -shared -Bsymbolic -z norelro -z now -e vr_frame -o $@ $^
-re2vr.elf: src/loader.c src/plat_ps5.c src/bridge.S build/vr.so $(HEADERS)
-	$(CC) $(CFLAGS) -DVR_SO='"build/vr.so"' -o $@ src/loader.c src/plat_ps5.c src/bridge.S
+	$(LD) -shared -Bsymbolic -z norelro -z now -e vr_frame -o $@ $^
 
-# The loader and the module on a PC, against a simulated game and headset.
-build/sim: src/loader.c src/bridge.S tests/sim.c build/vr.so $(HEADERS)
-	$(HOST_CC) -std=gnu11 -g -O1 -Wall -Wextra -Isrc -DVR_SO='"build/vr.so"' -DMENU_WAIT_S=1 -DQUIET_S=5 -o $@ src/loader.c src/bridge.S tests/sim.c -lpthread -lm
+# The script core: Lua and the game's types. A few functions come from the game's own C library.
+LUA := third_party/lua
+LUA_SRC := $(filter-out $(addprefix $(LUA)/,lua.c luac.c onelua.c ltests.c liolib.c loadlib.c linit.c),$(wildcard $(LUA)/*.c))
+CORE_SRC := $(wildcard core/*.c)
+CORE_HEADERS := $(wildcard core/*.h $(LUA)/*.h) $(HEADERS)
+CORE_CC = $(CC) -c -O2 -fPIC -march=x86-64-v2 -fvisibility=hidden -fno-stack-protector -Wall -Icore -I$(LUA) -Isrc -D_GNU_SOURCE -DNDEBUG
+build/core/%.o: core/%.c $(CORE_HEADERS)
+	@mkdir -p build/core
+	$(CORE_CC) $(if $(filter runtime,$*),-fno-builtin) -o $@ $<
+build/core/%.o: $(LUA)/%.c $(CORE_HEADERS)
+	@mkdir -p build/core
+	$(CORE_CC) -o $@ $<
+build/core/prelude.c: core/prelude.lua
+	@mkdir -p build/core
+	python3 -c "d=open('core/prelude.lua','rb').read();print('#include <stddef.h>\nconst char recore_prelude[]={'+','.join(map(str,d))+',0};\nconst size_t recore_prelude_len=%d;'%len(d))" > $@
+build/core/prelude.o: build/core/prelude.c
+	$(CORE_CC) -o $@ $<
+build/core.so: $(CORE_SRC:core/%.c=build/core/%.o) $(LUA_SRC:$(LUA)/%.c=build/core/%.o) build/core/prelude.o
+	$(LD) -shared -Bsymbolic -z norelro -z now -e core_frame -o $@ $^
+
+INSIDE := build/vr.so build/core.so core/scene.lua
+BLOBS := -DVR_SO='"build/vr.so"' -DCORE_SO='"build/core.so"' -DSCENE='"core/scene.lua"'
+re2vr.elf: src/loader.c src/plat_ps5.c src/bridge.S $(INSIDE) $(HEADERS)
+	$(CC) $(CFLAGS) $(BLOBS) -o $@ src/loader.c src/plat_ps5.c src/bridge.S
+
+# The loader and both parts on a PC, against a simulated game and headset.
+build/sim: src/loader.c src/bridge.S tests/sim.c $(INSIDE) $(HEADERS)
+	$(HOST_CC) -std=gnu11 -g -O1 -Wall -Wextra -Isrc $(BLOBS) -DMENU_WAIT_S=1 -DQUIET_S=5 -DNO_BLACK_BOX -o $@ src/loader.c src/bridge.S tests/sim.c -lpthread -lm -ldl
 test: build/sim
 	sh tests/run.sh
+
+# What happens inside the game, with a copy of its type database: TDB=file make scene-test
+SCENE_SRC := tests/scene.c core/recore.c core/tdb.c core/eyes.c build/core/prelude.c $(LUA_SRC)
+build/scene: $(SCENE_SRC) $(CORE_HEADERS)
+	$(HOST_CC) -std=gnu11 -g -O1 -Wall -Icore -I$(LUA) -Isrc -D_GNU_SOURCE -o $@ $(SCENE_SRC) -lm
+scene-test: build/scene
+	build/scene $(TDB) core/scene.lua tests/scene.lua
 clean:
 	rm -rf *.elf build
-.PHONY: all test clean
+.PHONY: all test scene-test clean
