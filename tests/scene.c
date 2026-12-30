@@ -221,7 +221,8 @@ static void release(void *c, uint64_t o) {
 static bool readable(void *c, uint64_t a, size_t n) { (void)c; (void)n; return a > 0x10000; }
 
 /* ---- the functions that core/eyes.c takes over: the game's own ones, and calls to them */
-static HookSlot slots[3];
+enum { N_TAKEN = 4 };
+static HookSlot slots[N_TAKEN];
 static int n_slots;
 static struct { uint32_t outputs, type; uint8_t overlay, depth, tone; int times; } drawn;
 static float *game_projection(float *m, const void *cam) {
@@ -246,11 +247,18 @@ static float *game_matrix(float *m, const uint8_t *g) {
         m[i] = (float)(200 + i);
     return m;
 }
+static uint64_t game_mirror(const void *self, const void *cam, float *out) {
+    (void)self;
+    (void)cam;
+    for (int i = 0; i < 36; i++)
+        out[i] = (float)(300 + i);
+    return 77;
+}
 HookSlot *hooks_own(uint64_t fn, void *entry) {
-    void *const real[3] = {(void *)game_projection, (void *)game_draw, (void *)game_matrix};
-    static const uint64_t at[3] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT};
+    void *const real[N_TAKEN] = {(void *)game_projection, (void *)game_draw, (void *)game_matrix, (void *)game_mirror};
+    static const uint64_t at[N_TAKEN] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT};
     HookSlot *s = &slots[n_slots];
-    if (n_slots == 3 || fn != at[n_slots])
+    if (n_slots == N_TAKEN || fn != at[n_slots])
         problems++;
     s->entry = (uintptr_t)entry;
     s->tramp = (uintptr_t)real[n_slots++];
@@ -275,6 +283,12 @@ static int l_projection(lua_State *L) {
     float m[16];
     ((float *(*)(float *, const void *))(uintptr_t)slots[0].entry)(m, (const void *)(uintptr_t)luaL_checkinteger(L, 1));
     return push_matrix(L, m);
+}
+static int l_mirror(lua_State *L) { /* mirror(camera) -> the projection of what it sees in a mirror */
+    float m[36];
+    if (((uint64_t(*)(const void *, const void *, float *))(uintptr_t)slots[3].entry)(NULL, (const void *)(uintptr_t)luaL_checkinteger(L, 1), m) != 77 || m[0] != 300 || m[15] != 315 || m[32] != 332)
+        problems++;
+    return push_matrix(L, m + 16);
 }
 static int l_draw(lua_State *L) { /* draw(gui) -> times, outputs, type, overlay, depth test, own colours; its matrix while it is drawn */
     static uint8_t *now_drawing;
@@ -405,7 +419,7 @@ int main(int c, char **v) {
     if (!core)
         return 2;
     L0 = recore_lua(core);
-    static const luaL_Reg f[] = {{"make", l_make}, {"refs", l_refs}, {"poke", l_poke}, {"poke4", l_poke4}, {"pokef", l_pokef}, {"peek4", l_peek4}, {"hooks", l_hooks}, {"projection", l_projection},
+    static const luaL_Reg f[] = {{"make", l_make}, {"refs", l_refs}, {"poke", l_poke}, {"poke4", l_poke4}, {"pokef", l_pokef}, {"peek4", l_peek4}, {"hooks", l_hooks}, {"projection", l_projection}, {"mirror", l_mirror},
                                  {"draw", l_draw}, {"headset", l_headset}, {"shot", l_shot_of}, {"next_frame", l_next}, {"fire", l_fire}, {"eyes_done", l_done}, {"loud", l_loud}, {"load_script", l_load},
                                  {"stats", l_stats}, {"now_ms", l_time}, {NULL, NULL}};
     luaL_newlib(L0, f);

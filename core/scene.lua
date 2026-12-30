@@ -72,7 +72,7 @@ local function open_lens()
     local function wider(v) return tan(atan(v) + rad(MARGIN)) end
     lens = { wider(o), wider(i), wider(t), wider(b), gap = gap }
     lens.fov = deg(2 * atan((lens[3] + lens[4]) / 2))
-    lens.aspect = (lens[1] + lens[2]) / (lens[3] + lens[4])
+    lens.aspect = 2 * lens[1] / (lens[3] + lens[4]) -- as wide to both sides as the outer one: it has to cover what the eye sees
 end
 
 ---------------------------------------------------------------- when

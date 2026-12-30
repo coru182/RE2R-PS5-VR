@@ -10,7 +10,8 @@
 #define TROUBLE_US 2000000u /* the headset refuses pictures for this long: turn its output off and on */
 #define HOLD_US 1500000u
 #define OFF_US 4000000u     /* taken off for this long, the TV gets its whole picture back */
-#define AHEAD_US 4000u      /* the scripts get the head's pose this often */
+#define TELL_US 4000u       /* the scripts get the head's pose this often */
+#define NEAR_US 20000u      /* how far ahead it is asked for, if the tracker does not go as far as it should */
 #define L3 0x2u
 #define R3 0x4u
 #define L1 0x400u
@@ -64,13 +65,15 @@ static bool jumped(const Pose *a, const Pose *b) { /* the system found itself in
 
 /* ---- between the scripts and this side */
 static float ahead_us = 45000; /* from the moment a picture starts to be built until it is seen: measured */
-static void tell_pose(uint64_t t) {
+static void tell_pose(uint64_t t, bool at_once) {
     static uint64_t last;
     Link *k = &B->link;
     Pose p;
-    if (t - last < AHEAD_US || !headset_pose(t + (uint64_t)ahead_us, &p))
+    if (t - last < TELL_US && !at_once)
         return;
     last = t;
+    if (!headset_pose(t + (uint64_t)ahead_us, &p) && !headset_pose(t + NEAR_US, &p))
+        return;
     __atomic_store_n(&k->lock, k->lock + 1, __ATOMIC_SEQ_CST);
     memcpy(k->pos, &p.pos, 12);
     memcpy(k->turn, &p.turn, 16);
@@ -84,6 +87,10 @@ static bool shot_of(uint32_t frame, Shot *to) {
     memcpy(to, (const void *)s, sizeof *to);
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     return s->frame == frame;
+}
+static float turned_from(const Quat *a, const float *b) { /* degrees between both, if there are few */
+    const float same = a->x * b[0] + a->y * b[1] + a->z * b[2] + a->w * b[3], rest = 1 - same * same;
+    return rest > 0 ? 114.6f * root(rest) : 0;
 }
 static void inside_view(View *v, const Shot *s) {
     v->tex_w = picture_w;
@@ -105,6 +112,7 @@ static bool show(void) {
     uint32_t last = picture_done(), begun_at = last, shown = 0, again = 0, full = 0, failed = 0, tracked = 0, places = 0, inside = 0, before = SHOW_SCREEN;
     Pose head = {{0, 0, 0}, {0, 0, 0, 1}};
     bool have_pose = false, worn = false;
+    float off_sum = 0, off_most = 0; /* between the head that a picture was drawn for and the one that sees it */
     int samples = 0;
     say("showing the game's picture, %s", plain ? "plain" : "as it is");
     while (!B->stop) {
@@ -114,7 +122,7 @@ static bool show(void) {
         const uint64_t from = t;
         uint32_t done;
         while ((done = picture_done()) == last && (t = now()) - from < AGAIN_US) {
-            tell_pose(t);
+            tell_pose(t, false);
             F->sceKernelUsleep(300);
         }
         if (done != last && t - start > 20000000 && samples < 8) { /* how long a frame takes from the CPU to here */
@@ -186,8 +194,10 @@ static bool show(void) {
                 screen_place(&p, false);
                 places++;
                 place_at = 0;
-                if (anew)
+                if (anew) {
+                    tell_pose(t, true); /* the scripts centre with the new one */
                     B->link.centre++;
+                }
             }
             head = p;
             have_pose = true;
@@ -199,6 +209,10 @@ static bool show(void) {
         if (how == SHOW_INSIDE) {
             inside_view(&v, &shot);
             inside++;
+            const float off = turned_from(&head.turn, shot.turn);
+            off_sum += off;
+            if (off > off_most)
+                off_most = off;
             if (display > shot.built && display - shot.built < 200000)
                 ahead_us += ((float)(display - shot.built) - ahead_us) * 0.05f;
         } else
@@ -222,12 +236,13 @@ static bool show(void) {
         B->vr_frames++;
         if (t - told > (t - start < 120000000 ? 10000000u : 60000000u)) {
             const float s = (float)(t - told) / 1e6f;
-            say("%d s: game %f and headset %f pictures per second, %d again, %d waits, %d failed, %d inside, seen %d us after they start, screen placed %d times; head %f %f %f, turn %f %f %f %f, tracked %d of %d",
-                (int)((t - start) / 1000000), (double)((float)(last - begun_at) / s), (double)((float)shown / s), (int)again, (int)full, (int)failed, (int)inside, (int)ahead_us, (int)places,
+            say("%d s: game %f and headset %f pictures per second, %d again, %d waits, %d failed, %d inside, seen %d us after they start, head foreseen within %f degrees, %f at most, screen placed %d times; head %f %f %f, turn %f %f %f %f, tracked %d of %d",
+                (int)((t - start) / 1000000), (double)((float)(last - begun_at) / s), (double)((float)shown / s), (int)again, (int)full, (int)failed, (int)inside, (int)ahead_us, (double)(off_sum / (float)(inside ? inside : 1)), (double)off_most, (int)places,
                 (double)head.pos.x, (double)head.pos.y, (double)head.pos.z, (double)head.turn.x, (double)head.turn.y, (double)head.turn.z, (double)head.turn.w, (int)tracked, (int)shown);
             told = t;
             begun_at = last;
             shown = again = full = failed = tracked = places = inside = 0;
+            off_sum = off_most = 0;
         }
     }
     return B->stop;

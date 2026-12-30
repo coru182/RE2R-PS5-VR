@@ -13,7 +13,7 @@ run() { # mode, exit code, what has to be in the output
 # closed by the player: at the start, with the sticks and when the room changes, the screen is placed
 run ok 10 "mistakes 0" "screen placed 3, read the other way 1," "output started 1" "the player asks for the big screen" "RESULT 10: the game closed" &
 # from inside the game: at the start, with the sticks, when the room changes and when it is put on again, the view is centred
-run inside 10 "mistakes 0" "centred 4 times, head foreseen within 0" ": inside the game" ": hidden" ": on the big screen" "the player asks for the inside of the game" "the head of 1 frames before" "headset taken off" "RESULT 10: the game closed" &
+run inside 10 "mistakes 0" "centred 4 times, head foreseen within 0" "no head from the tracker, 4.... us ahead: 0x8a740001" ": inside the game" ": hidden" ": on the big screen" "the player asks for the inside of the game" "the head of 1 frames before" "headset taken off" "RESULT 10: the game closed" &
 run stop 10 "mistakes 0, game alive 1, code restored 1" "headset off 1" "RESULT 10: the headset showed the game" &
 run wedge 10 "mistakes 0" "output started 3" "RESULT 10: the game closed" &
 run only90 10 "mistakes 0" "output started 1" &

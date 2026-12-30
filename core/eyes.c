@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* Three functions of the game are taken over, and do nothing new until a script asks for it:
+/* Four functions of the game are taken over, and do nothing new until a script asks for it:
  *   the projection of a camera      each eye sees more towards its own side, which a camera cannot do
+ *   the reflection in a mirror      the same, for what the camera sees in it
  *   the drawing of an interface     what goes on the screen (bullets, icons, texts) is placed in the world
  *   the place of an interface       where: on a panel that covers what the game's own camera sees
  * Between the start of BeginRendering and the end of EndRendering only: outside of that the game finds
- * everything as it left it. The last two are called from several threads. */
+ * everything as it left it. The ones of the interfaces are called from several threads. */
 #include "eyes.h"
 
 #include <string.h>
@@ -16,7 +17,8 @@
 typedef struct { float x, y, z; } Vec;
 static Arena *A;
 static Block *V;
-static HookSlot *taken[3];
+enum { PROJECTION, GUI_DRAW, GUI_MATRIX, MIRROR, N_TAKEN };
+static HookSlot *taken[N_TAKEN];
 static volatile bool on;
 
 static uint32_t u32(const void *p) { uint32_t v; memcpy(&v, p, 4); return v; }
@@ -26,17 +28,25 @@ static void set32(void *p, uint32_t v) { memcpy(p, &v, 4); }
 
 /* ---- cameras */
 static struct { uint64_t camera; float x, y, dx, dy; } eye[2];
-static float *projection(float *m, const void *camera) {
-    m = ((float *(*)(float *, const void *))(uintptr_t)taken[0]->tramp)(m, camera);
+static void see_as(float *m, const void *camera, float side) { /* row vectors, looking along -z */
     if (on)
         for (int i = 0; i < 2; i++)
-            if ((uintptr_t)camera == eye[i].camera) { /* row vectors, looking along -z */
+            if ((uintptr_t)camera == eye[i].camera) {
                 m[0] = eye[i].x;
                 m[5] = eye[i].y;
-                m[8] = eye[i].dx;
+                m[8] = eye[i].dx * side;
                 m[9] = eye[i].dy;
             }
+}
+static float *projection(float *m, const void *camera) {
+    m = ((float *(*)(float *, const void *))(uintptr_t)taken[PROJECTION]->tramp)(m, camera);
+    see_as(m, camera, 1);
     return m;
+}
+static uint64_t mirror(const void *self, const void *camera, float *out) { /* out: its view, turned left to right, and its projection */
+    const uint64_t r = ((uint64_t(*)(const void *, const void *, float *))(uintptr_t)taken[MIRROR]->tramp)(self, camera, out);
+    see_as(out + 16, camera, -1);
+    return r;
 }
 
 /* ---- interfaces */
@@ -59,7 +69,7 @@ static const struct Gui *known(const uint8_t *gui) {
     return g && g->object == u64(gui + GUI_OBJECT) && g->view == u64(gui + GUI_VIEW) ? g : NULL;
 }
 static void draw_gui(uint8_t *gui, void *list) {
-    void (*const real)(uint8_t *, void *) = (void (*)(uint8_t *, void *))(uintptr_t)taken[1]->tramp;
+    void (*const real)(uint8_t *, void *) = (void (*)(uint8_t *, void *))(uintptr_t)taken[GUI_DRAW]->tramp;
     uint8_t *view = on ? (uint8_t *)(uintptr_t)u64(gui + GUI_VIEW) : NULL;
     if (!view || u64(gui + GUI_TARGET)) { /* the ones drawn on a texture are part of the scene */
         real(gui, list);
@@ -98,7 +108,7 @@ static void draw_gui(uint8_t *gui, void *list) {
     set32(gui + GUI_OUTPUTS, outputs);
 }
 static float *gui_matrix(float *m, const uint8_t *gui) {
-    m = ((float *(*)(float *, const uint8_t *))(uintptr_t)taken[2]->tramp)(m, gui);
+    m = ((float *(*)(float *, const uint8_t *))(uintptr_t)taken[GUI_MATRIX]->tramp)(m, gui);
     const uint8_t *view = on ? (const uint8_t *)(uintptr_t)u64(gui + GUI_VIEW) : NULL;
     if (!view || u32(view + VIEW_TYPE) != 1)
         return m;
@@ -129,14 +139,17 @@ static const float *vec(lua_State *L, int i) {
     return v;
 }
 static int l_attach(lua_State *L) { /* takes the functions over; true once all of them are */
-    static const uint64_t at[3] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT};
-    void *const mine[3] = {(void *)projection, (void *)draw_gui, (void *)gui_matrix};
+    static const uint64_t at[N_TAKEN] = {[PROJECTION] = F_PROJECTION_AT, [GUI_DRAW] = F_GUI_DRAW_AT, [GUI_MATRIX] = F_GUI_MATRIX_AT, [MIRROR] = F_MIRROR_AT};
+    void *const mine[N_TAKEN] = {[PROJECTION] = (void *)projection, [GUI_DRAW] = (void *)draw_gui, [GUI_MATRIX] = (void *)gui_matrix, [MIRROR] = (void *)mirror};
     bool ok = true;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < N_TAKEN; i++) {
         if (!taken[i])
             taken[i] = hooks_own(at[i], mine[i]);
-        ok = ok && taken[i] && taken[i]->state == H_ACTIVE;
-        if (!taken[i] || taken[i]->state == H_REJECTED)
+        const uint32_t state = taken[i] ? taken[i]->state : H_REJECTED;
+        if (state == H_REJECTED && i == MIRROR) /* without it only the mirrors look wrong */
+            continue;
+        ok = ok && state == H_ACTIVE;
+        if (state == H_REJECTED)
             return luaL_error(L, "a function of the game could not be taken over");
     }
     lua_pushboolean(L, ok);

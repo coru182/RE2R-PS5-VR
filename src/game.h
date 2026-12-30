@@ -55,6 +55,7 @@ enum {
 
 /* What the two eyes need (core/eyes.c). */
 #define F_PROJECTION_AT 0x1ea19f0ull /* (matrix, via.Camera): called for each camera while a frame is built */
+#define F_MIRROR_AT 0x28f15a0ull     /* (via.render.Mirror, via.Camera, view and projection): the camera on the other side */
 #define F_GUI_DRAW_AT 0x22d8800ull   /* (via.gui.GUI, list): draws one interface, from several threads */
 #define F_GUI_MATRIX_AT 0x22d90a0ull /* (matrix, via.gui.GUI): from its pixels to the world */
 enum {

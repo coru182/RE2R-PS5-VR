@@ -21,6 +21,7 @@
 
 #include "game.h"
 #include "plat.h"
+#include "real.h"
 #include "shared.h"
 
 #define IS(m) (!strcmp(mode, m))
@@ -92,6 +93,7 @@ static Link *link_now(void) {
     uint64_t m; memcpy(&m, g + SLOT_AT, 8);
     return m > 16 && m & 1 ? &((Block *)(uintptr_t)((m & ~0x3fffull) + A_VR))->link : NULL;
 }
+static bool said_now(void) { const Link *k = link_now(); uint32_t n; memcpy(&n, output + O_NEXT, 4); return k && k->shot[n % N_SHOTS].frame == n; }
 static void say_shot(uint32_t n) {
     static bool in;
     Link *k = link_now();
@@ -204,7 +206,9 @@ static V3 seen_at(const float *e, V3 pos, Q4 turn, V3 head, Q4 look, int right, 
 static double apart(V3 a, V3 b) { return sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z)); }
 static int placed; /* how many times the screen moved */
 static void look_at_screen(const uint8_t *layer) {
-    static V3 before[2]; static int seen_room, first = 1;
+    static V3 before[2]; static int seen_room, first = 1, last_seen;
+    const bool returned = IS("inside") && H.submitted != last_seen + 1; /* back from inside: it can have been placed long ago */
+    last_seen = H.submitted;
     float e[8], pf[3], qf[4]; memcpy(e, layer + 0x48, 32); memcpy(pf, layer + 0x68, 12); memcpy(qf, layer + 0x74, 16);
     V3 head; Q4 look; head_at(predicted, &head, &look);
     const Q4 turn = {qf[0], qf[1], qf[2], qf[3]};
@@ -216,10 +220,10 @@ static void look_at_screen(const uint8_t *layer) {
     CHECK(fabs(apart(a, b) - 4.2 * sqrt(1 + 81.0 / 256)) < 0.06); /* its diagonal */
     if (first || apart(a, before[0]) > 0.06 || apart(b, before[1]) > 0.06) { /* it moved: then it is in front of the head */
         const V3 mid = {(a.x + b.x) / 2 - head.x, 0, (a.z + b.z) / 2 - head.z}, f = rot(look, (V3){0, 0, -1});
-        CHECK((first && IS("inside")) || (mid.x * f.x + mid.z * f.z) / (sqrt(DOT(mid, mid)) * sqrt(f.x * f.x + f.z * f.z)) > 0.999); /* inside: it was placed long before it is seen */
+        CHECK(returned || (mid.x * f.x + mid.z * f.z) / (sqrt(DOT(mid, mid)) * sqrt(f.x * f.x + f.z * f.z)) > 0.999);
         placed++; before[0] = a; before[1] = b;
     } else
-        CHECK(seen_room == room);
+        CHECK(returned || seen_room == room);
     seen_room = room; first = 0;
 }
 
@@ -296,6 +300,7 @@ static int t_unregister(int h) { CHECK(h == 0x77 && H.device); H.device = 0; ret
 static int t_result(const void *p, void *r) {
     const uint32_t *u = p; uint64_t t; memcpy(&t, u + 4, 8); const int64_t ahead = (int64_t)(t - f_time());
     CHECK(u[0] == 0x20 && u[1] == 0x77 && (t == predicted || (ahead > 15000 && ahead < 95000))); /* for this picture, or for the one to come */
+    if (IS("inside")) { static int refused; if (t != predicted && ahead > 40000 && refused++ < 100) return (int)0x8a740001; } /* a tracker that does not go that far */
     V3 v; Q4 q; head_at(t, &v, &q);
     const float f[7] = {(float)v.x, (float)v.y, (float)v.z, (float)q.x, (float)q.y, (float)q.z, (float)q.w};
     ((uint32_t *)r)[1] = 1; memcpy((uint8_t *)r + 0x60, f, 12); memcpy((uint8_t *)r + 0x70, f + 3, 16); return 0;
@@ -349,8 +354,11 @@ static void *loop(void *x) {
     ((int (*)(int64_t, int64_t, uint64_t, int64_t *, uint64_t *))(void *)(g + 0x2b6d2d1))(0, 1ll << 40, 0, &at, &n);
     taken = n;
     double (*f)(long, long, long, long, long, long, double, double) = (void *)(g + UPDATE_AT);
+    const long c = G ? (long)(uintptr_t)real_ctx : 1;
     for (long i = 1;; i++) {
-        CHECK(f(1, 2, 3, 4, 5, 6, 1.5, (double)i) == 22.5 + (double)i);
+        CHECK(f(c, 2, 3, 4, 5, 6, 1.5, (double)i) == (double)(c + 20) + 1.5 + (double)i);
+        if (G) real_stages_run();
+        CHECK(!real_bad);
         calls++;
         if (output) draw_frame();
         if (H.submitted > 250 && !room) room = 1; /* the system finds itself elsewhere */
@@ -364,9 +372,10 @@ static void *loop(void *x) {
 }
 static void start_game(void) {
     g = mmap(NULL, 0xC400000, 7, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (getenv("GAME")) real_game(g, 0xC400000, getenv("GAME"));
     uint32_t h[5] = {0x424454, 70, 0, 80165u + IS("build"), 536133};
     uint64_t tab = 0x100, f = (uint64_t)(uintptr_t)(g + UPDATE_AT), go = (uint64_t)(uintptr_t)body;
-    memcpy(g + TDB_AT, h, sizeof h); memcpy(g + TDB_AT + 0x70, &tab, 8); memcpy(g + TDB_AT + tab + 140325 * 16 + 8, &f, 8);
+    if (!G) { memcpy(g + TDB_AT, h, sizeof h); memcpy(g + TDB_AT + 0x70, &tab, 8); memcpy(g + TDB_AT + tab + 140325 * 16 + 8, &f, 8); }
     uint8_t code[] = {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56, 0x48,0xB8,0,0,0,0,0,0,0,0, 0xFF,0xD0, 0x41,0x5E,0x41,0x5F,0x5D,0xC3};
     memcpy(code + 10, &go, 8); memcpy(g + UPDATE_AT, code, sizeof code);
     static const uint8_t ask[] = {0x50, 0xE8, 0x29, 0x89, 0xEA, 0x02, 0x59, 0xC3};
@@ -408,6 +417,7 @@ __attribute__((destructor)) static void summary(void) {
     usleep(400000); const unsigned long c = calls; usleep(50000);
     printf("SIM shown %d, screen placed %d, read the other way %d, same picture again %d, output started %d\n", H.submitted, placed, switched, repeats, H.starts);
     if (insides) { const Link *k = link_now(); printf("SIM inside %d, hidden %d, centred %u times, head foreseen within %.2f degrees, %.2f at most\n", insides, hiddens, k ? k->centre : 0, error_sum / (insides > 60 ? insides - 60 : 1), error_max); }
-    printf("SIM mistakes %d, game alive %d, code restored %d, direct memory left %lld, headset off %d\n", mistakes, calls > c, g && !memcmp(g + UPDATE_AT, head, 8) && g[0x2b6d2d3] == 0x29 && g[0x2b6d2d5] == 0xEA, (long long)given,
+    if (real_calls) printf("SIM functions called %ld times, interfaces drawn %ld %ld %ld\n", real_calls, real_drawn[0], real_drawn[1], real_drawn[2]);
+    printf("SIM mistakes %d, game alive %d, code restored %d, direct memory left %lld, headset off %d\n", mistakes, calls > c, g && !memcmp(g + UPDATE_AT, head, 8) && real_restored() && g[0x2b6d2d3] == 0x29 && g[0x2b6d2d5] == 0xEA, (long long)given,
            !(H.hmd2 | H.hmd | H.tracker | H.device | H.reproj | H.vr | H.port | H.buffers));
 }

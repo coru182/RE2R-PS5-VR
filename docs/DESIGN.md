@@ -33,8 +33,9 @@ without the PS4 compatibility layer AstroBotVR2 needs.
 ## Decision: two cameras in one frame
 
 Each eye gets its own camera and half of the picture, at 60 frames per second, which the headset shows at 120 Hz. The
-split-screen co-op port of this same build already draws two cameras at 59.9 to 60 fps on a PS5 Pro. The resolution per
-eye that this leaves in VR still has to be measured. Alternate eyes, or one view plus depth, are the fallbacks.
+split-screen co-op port of this same build already draws two cameras at 59.9 to 60 fps on a PS5 Pro. Half of a 4K
+picture is 1920 x 2160 per eye, about what the headset's panels have. Alternate eyes, or one view plus depth, are the
+fallbacks.
 
 ## Stage 1: test picture (works)
 
@@ -74,14 +75,46 @@ compositor reads that same memory.
   would come into view, so the screen follows a head that turns more than 80.
 - **Trouble.** If the headset takes no picture for two seconds, its output is turned off and on again.
 
-Exit codes: 10 it was shown; 11 the libraries do not see a PS VR2 title; 12 output refused; 13 headset not opened;
+## Stage 3: inside the game
+
+Two parts run in the game and share a small table (`Link` in `src/shared.h`): the headset's module says where the head is
+going to be, and the scripts say how each picture was drawn.
+
+- **Scripts.** `core/` is Lua with access to the game's own types, called around the game's frame stages.
+  `core/scene.lua` decides when the player is playing, makes the second camera and moves both. `core/eyes.c` has the
+  functions that have to be native.
+- **When.** The renderer reads the cameras between `BeginRendering` and `EndRendering`. Just before the first, both
+  cameras go to the eyes and `+0x344` of the TV's output is the number of the picture that is going to be drawn; after
+  the second, the game's camera goes back where it was, so the game never sees it moved. The headset gets each picture
+  with the head it was drawn for, and the system corrects the rest of the turn.
+- **Where.** The game's camera gives the place and the direction; the horizon stays level, and looking up and down is for
+  the head. The head's movements since the view was centred are added on top.
+- **Two halves.** The game's camera draws on output 1 with the left half as its region, ours on output 2 with the right
+  one. Each eye sees more towards its own side, which a camera cannot describe: the function that builds the projection
+  (`exe+0x1ea19f0`) is taken over, and for those two cameras four numbers of the matrix change. The renderer adds its
+  anti-aliasing shift to them afterwards. The reflection in a mirror (`exe+0x28f15a0`) has its own projection, with left
+  and right the other way round. The numbers of the cameras themselves are set to cover all that an eye sees, for the
+  code that only looks at those, such as the sun's shadows.
+- **Interfaces.** What the game draws on the screen (reticle, icons, ammunition, texts) goes on a panel in the world that
+  covers what the game's own camera sees, so that each thing stays on what it points at. The function that draws an
+  interface (`exe+0x22d8800`) and the one that places it (`exe+0x22d90a0`) are taken over. The reticle goes as far as
+  what it points at. The ones that cover the whole screen are hidden.
+- **Out to the big screen** in menus, maps, films, fades and loading, and back in by itself. A few hidden pictures cover
+  each change.
+- **Turned off:** ray tracing (two cameras and the game crashes), volumetric light (wrong with these projections),
+  motion blur, depth of field, film grain, lens distortion, chromatic aberration, lens flares and dark corners.
+
+If the scripts fail, the big screen stays. If the game crashes, a handler gives the loader time to write down where.
+
+Exit codes: 10 it was shown; 8 the game crashed; 11 the libraries do not see a PS VR2 title; 12 output refused; 13 headset not opened;
 14 another step failed; 15 no memory; 16 the game's picture is not as analysed (nothing touched).
 
 ## Open questions, in order
 
 1. **Whether the compositor reads the compressed picture as it is.** Stage 2 answers it.
 2. **Memory** over a whole session with 256 MB less.
-3. **Resolution per eye** that keeps 60 fps with two cameras.
+3. **Frame rate** with two cameras that see much more to the sides than the game's own.
+4. **Whether each picture goes with the right head.** Static analysis says so; the player can try the two before.
 
 ## Safety rules
 

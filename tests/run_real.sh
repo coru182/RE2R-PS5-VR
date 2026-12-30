@@ -1,0 +1,17 @@
+#!/bin/sh
+# The script core with the game's own types and functions: GAME=directory (see tests/real.h).
+[ -n "$GAME" ] || { echo "GAME is not set"; exit 2; }
+rm -rf build/out-real; mkdir -p build/out-real
+run() { # name, program, what has to be in the output
+    out=build/out-real/$1; mkdir -p "$out"; name=$1; program=$2; shift 2
+    GAME=$GAME MODE=stop OUT=$out timeout 60 "$program" > "$out/log.txt" 2>&1
+    code=$?; ok=1
+    [ $code -eq 10 ] || ok=0
+    for text in "$@" "frame stages: attached" "the scripts left the scene as it was" "mistakes 0, game alive 1, code restored 1"; do grep -q "$text" "$out/log.txt" || ok=0; done
+    grep -q "ERROR" "$out/log.txt" && ok=0
+    if [ $ok = 1 ]; then echo "ok    $name"; else echo "WRONG $name (exit $code)"; tail -6 "$out/log.txt"; touch build/out-real/failed; fi
+}
+run scene build/sim "ready to go inside the game" "scene script loaded" "now: the game is starting" &
+run hooks build/sim-hooks "function 3 at 0x28f15a0, used by 1: taken over" "functions called" "interface 2" &
+wait
+[ ! -e build/out-real/failed ]

@@ -225,13 +225,16 @@ int headset_begin(uint64_t frame, uint64_t *display) {
 bool headset_pose(uint64_t time, Pose *p) {
     struct { uint32_t size; int32_t handle; uint64_t r0, time, r1; } q = {.size = 0x20, .handle = hmd, .time = time};
     static uint8_t r[0x400];
+    static int told;
     uint32_t valid;
     memset(r, 0, sizeof r);
-    if (F->sceVrTracker2GetResult(&q, r))
-        return false;
+    const int rc = F->sceVrTracker2GetResult(&q, r);
     memcpy(&valid, r + 4, 4);
-    if (!valid)
+    if (rc || !valid) {
+        if (told++ < 5)
+            say("no head from the tracker, %d us ahead: 0x%x, %d", (int)(time - now()), (unsigned)rc, (int)valid);
         return false;
+    }
     memcpy(&p->pos, r + 0x60, 12);
     memcpy(&p->turn, r + 0x70, 16);
     return true;

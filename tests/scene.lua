@@ -199,10 +199,11 @@ local function frame() -- one of the game's
     local s = second()
     if s and part(s, "via.render.RenderOutput") then
         R.second = camera_now(s)
-        if hooked then R.second.projection = sim.projection(part(s, "via.Camera").at) end
+        if hooked then R.second.projection, R.second.mirror = sim.projection(part(s, "via.Camera").at), sim.mirror(part(s, "via.Camera").at) end
     end
     if hooked then
         R.main.projection = sim.projection(part(main_go, "via.Camera").at)
+        R.main.mirror = sim.mirror(part(main_go, "via.Camera").at)
         R.other = sim.projection(rays.at)
         for _, g in ipairs(drawn_guis) do R.guis[g.name] = { sim.draw(g.at) } end
     end
@@ -217,9 +218,9 @@ local function frame() -- one of the game's
     sim.fire("frame")
     if hooked then
         local p = sim.projection(part(main_go, "via.Camera").at)
-        check(p[1] == 100 and p[6] == 105, "a projection changed outside of the drawing")
+        check(p[1] == 100 and p[6] == 105 and sim.mirror(part(main_go, "via.Camera").at)[9] == 324, "a projection changed outside of the drawing")
     end
-    if sim.hooks(true) == 3 then hooked = true end
+    if sim.hooks(true) == 4 then hooked = true end
 end
 local function frames(k) for _ = 1, k do frame() end end
 local function look_from(x, y, z, yaw, pitch)
@@ -269,11 +270,15 @@ local t = math.tan(math.atan(1.842) + math.rad(1.5))
 local i = math.tan(math.atan(0.947) + math.rad(1.5))
 local v = math.tan(math.atan(1.329) + math.rad(1.5))
 for k, e in ipairs({ t, i, v, v, i, t, v, v }) do same(R.edges[k], e, "edge " .. k) end
-same(R.main.fov, math.deg(2 * math.atan(v)), "field of view", 1e-3) same(R.main.aspect, (t + i) / (2 * v), "aspect") check(R.main.vertical == true, "not vertical")
+same(R.main.fov, math.deg(2 * math.atan(v)), "field of view", 1e-3) same(R.main.aspect, t / v, "aspect") check(R.main.vertical == true, "not vertical")
 same(R.second.near, 0.05, "near") same(R.second.far, 900, "far", 1e-3)
 local p, q = R.main.projection, R.second.projection
 same(p[1], 2 / (t + i), "left x") same(p[6], 1 / v, "left y") same(p[9], (i - t) / (t + i), "left centre") same(p[10], 0, "left height")
 same(q[1], 2 / (t + i), "right x") same(q[9], (t - i) / (t + i), "right centre") check(p[11] == 110 and p[15] == 114 and R.other[1] == 100, "the rest of the projection changed")
+for _, e in ipairs({ R.main, R.second }) do -- in a mirror, left and right are the other way round
+    local a, b = e.projection, e.mirror
+    check(b[1] == a[1] and b[6] == a[6] and b[9] == -a[9] and b[10] == a[10] and b[11] == 326 and b[2] == 317, "the projection in a mirror")
+end
 
 -- The head moves 10 cm to its right, 5 up and 20 forward, turns 30 to the left and looks 10 up. The player also turns with the stick.
 local side, front = Y(20) * V3(1, 0, 0), Y(20) * V3(0, 0, -1)
