@@ -23,8 +23,8 @@ The reasoning and the open questions are in [docs/DESIGN.md](docs/DESIGN.md).
 `PPSA04288` with 80165 types is accepted. Turn HDR off and set the console to 60 Hz first.
 
 1. With RE2 **closed**, send the payload.
-2. Turn the headset on without wearing it, open RE2 and stay in the main menu.
-3. After a minute a notification says that the headset is ready. Put it on.
+2. Open RE2 when the notification asks for it, turn the headset on and stay in the main menu.
+3. After a minute a notification says that the headset is starting. Put it on.
 
 L3 and R3 pressed together bring the screen in front of you. Held for a second and a half, they change how the
 headset reads the game's picture, in case it looks broken. It works until the game closes; nothing stays on the
