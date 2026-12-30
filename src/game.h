@@ -102,6 +102,17 @@ enum {
 };
 #define HASH_START 0x50c5d1fu
 #define HASH_TIMES 0x1000193u
+/* What the game takes from the controller, once per frame: app.ropeway.InputUnit.update (context, unit). */
+#define F_INPUT_AT 0xad7280ull
+enum {
+    UNIT_PAD = 0x88,      /* its via.hid.GamePadDevice. In it, bits of buttons: */
+    PAD_HELD = 0xd0,
+    PAD_PRESSED = 0xd8,
+    PAD_RELEASED = 0xdc,
+    PAD_REPEATED = 0xe0,
+    PAD_STICKS = 0x1a0,   /* both sticks, as they are and corrected, and both triggers: floats */
+    PAD_END = 0x1e8,
+};
 enum {
     GUI_OBJECT = 0x10,    /* via.gui.GUI: its GameObject */
     GUI_TARGET = 0x40,    /* the texture it is drawn on, if any */

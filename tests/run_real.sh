@@ -4,14 +4,16 @@
 rm -rf build/out-real; mkdir -p build/out-real
 run() { # name, program, what has to be in the output
     out=build/out-real/$1; mkdir -p "$out"; name=$1; program=$2; shift 2
+    echo 77 > "$out/menu.txt"
     GAME=$GAME MODE=stop OUT=$out timeout 60 "$program" > "$out/log.txt" 2>&1
     code=$?; ok=1
     [ $code -eq 10 ] || ok=0
     for text in "$@" "frame stages: attached" "the scripts left the scene as it was" "mistakes 0, game alive 1, code restored 1"; do grep -q "$text" "$out/log.txt" || ok=0; done
     grep -q "ERROR" "$out/log.txt" && ok=0
+    [ "$name" != hooks ] || [ "$(cat "$out/menu.txt")" = 5 ] || ok=0 # what the player chose
     if [ $ok = 1 ]; then echo "ok    $name"; else echo "WRONG $name (exit $code)"; tail -6 "$out/log.txt"; touch build/out-real/failed; fi
 }
 run scene build/sim "ready to go inside the game" "scene script loaded" "now: the game is starting" &
-run hooks build/sim-hooks "function 3 at 0x28f15a0, used by 1: taken over" "function 4 at 0x29516e0, used by 1: taken over" "function 5 at 0x2b87140, used by .: taken over" "given back twice 1..: 0x.*, from" "functions called" "interface 2" &
+run hooks build/sim-hooks "function 3 at 0x28f15a0, used by 1: taken over" "function 4 at 0x29516e0, used by 1: taken over" "function 5 at 0x2b87140, used by .: taken over" "function 6 at 0xad7280, used by .: taken over" "kept from before: 77" "both sticks: 1" "given back twice 1..: 0x.*, from" "functions called .*quiet [1-9][0-9]* times and not [1-9]" "interface 2" &
 wait
 [ ! -e build/out-real/failed ]

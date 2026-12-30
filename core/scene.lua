@@ -1,17 +1,21 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- The inside of the game. While the player plays, RE2 draws two cameras in each frame, one on each half of the
--- picture: the left one is its own, the right one is ours, and both go where the player's eyes are. In menus,
--- maps, films and fades there is one camera, as always, and the headset shows it on a big screen.
+-- picture: the left one is its own, the right one is ours, and both go where the player's eyes are: where the eyes of the
+-- character are, or behind, where the game has its camera. In menus, maps, films and fades there is one camera, as always,
+-- and the headset shows it on a big screen. The player chooses in a menu (core/menu.lua).
 -- A line of the log that starts with @ is for the player: the loader turns it into a notification.
 local APP, RENDER = "app.ropeway.", "via.render."
-local CALM, HIDE_IN, HIDE_OUT, HIDE_WAY = 6, 12, 5, 20 -- frames: with nothing going on before going in, and hidden after going in, out and to another way of drawing
+local CALM, HIDE_IN, HIDE_OUT, HIDE_WAY, HIDE_EYES = 6, 12, 5, 20, 7 -- frames: with nothing going on before going in, and hidden after going in, out, to another way of drawing and to other eyes
 local MARGIN = 1.5                       -- degrees drawn beyond what the headset shows: the head turns while the picture is on its way
 local AWAY = 1.2                         -- metres: the player has gone somewhere else in the room
 local HUD_FAR, HUD_SIZE = 2.0, 0.8       -- metres, and how much of what the game's camera sees
 local ICON_FAR = 2.5
+local MENU_FAR, MENU_SIZE = 1.5, 0.75
 local n = 0                              -- frames
 local S = { calm = 0, hide = 0, blink = 0, way = 1, split = false, off = false, fails = 0, wait = 0, every = 11111, gpu = 0, short = 0, far = 0, twice = 0 }
 local main, second                       -- the game's camera and ours: go, cam, out, joint
+-- What the player chooses. up and front: of the eyes, in centimetres. blend: one of BLENDS
+local CHOICE = { first = true, up = 0, front = 0, blend = 1 }
 __vr = S
 
 ---------------------------------------------------------------- tools
@@ -81,15 +85,21 @@ end
 
 ---------------------------------------------------------------- when
 local TYPES, WATCHED = {}, { PLAYER = true, PLAYER_SIGHT = true, ACTION = true }
+local OWN_EYES = { PLAYER = true, PLAYER_SIGHT = true } -- when something grabs the character, it is seen from behind
 for _, f in ipairs(def(APP .. "camera.CameraControlType"):get_fields()) do
     if f:is_static() then TYPES[f:get_data(nil)] = f:get_name() end
 end
 local kind = "?"
+local function camera() local cams = single("camera.CameraSystem") return cams and TYPES[cams:call("get_BusyCameraType")] or "?" end
 local function moment() -- whether the player is playing. If not, what is going on
     local flow, gui, fade, cams = single("gamemastering.MainFlowManager"), single("gui.GUIMaster"), single("FadeManager"), single("camera.CameraSystem")
     if not (flow and gui and fade and cams) then return false, "the game is starting" end
-    local t = TYPES[cams:call("get_BusyCameraType")] or "?"
-    if t ~= "INTERPOLATION" then kind = t end -- on its way from one to another
+    local t = camera()
+    if t ~= "INTERPOLATION" and t ~= kind then -- on its way from one to another
+        kind = t
+        S.kinds = (S.kinds or 0) + 1
+        if S.kinds <= 100 then note("camera %s", t) end
+    end
     if flow:call("get_IsInGameNotPause") ~= true then return false, "not playing" end
     if gui:call("get_IsGuiOpen") == true then return false, "a menu" end
     if gui:call("get_IsOpenMap") == true then return false, "the map" end
@@ -110,6 +120,7 @@ local CONFIG = {
     { "get_LensFlareEnable", "set_LensFlareEnable", false },
     { "get_ShadowQuality", "set_ShadowQuality", const(RENDER .. "RenderConfig.Quality", "STANDARD") }, -- this, and no shade in the corners: what the game itself does for 120 frames per second
     { "get_AOSetting", "set_AOSetting", const(RENDER .. "RenderConfig.Quality", "LOWEST") },
+    { "get_SSRSetting", "set_SSRSetting", const(RENDER .. "RenderConfig.OptionSetting", "OFF") }, -- what shines reflects what is on the screen: another thing for each eye, and it takes many frames to settle
 }
 local function config() return sdk.call_native_func(sdk.get_native_singleton(RENDER .. "Renderer"), def(RENDER .. "Renderer"), "get_RenderConfig") end
 local function config_on()
@@ -172,8 +183,8 @@ end
 -- edges. When the head turns, both can leave a trail. So each eye gets all of its columns, at less than the full size. The player goes
 -- from one of these ways to the next with the headset on, to see which one looks best.
 local WAYS = {
-    { quality = 0.7 },               -- all the columns. The quality is the part of the full size that is drawn, across and down
-    { quality = 0.7, alone = true }, -- the same, each frame by itself
+    { quality = 0.9 },               -- all the columns. The quality is the part of the full size that is drawn, across and down
+    { quality = 0.9, alone = true }, -- the same, each frame by itself
     { quality = 1.0, half = true },  -- the game's own
     { quality = 0.8, slow = true },  -- 60 pictures per second and each one twice: for when the game cannot make more
 }
@@ -188,6 +199,29 @@ local NORMAL, FXAA = const(RENDER .. "RenderConfig.RenderingMethod", "Normal"), 
 local OUTPUT = both(RENDER .. "RenderOutput", { quality = "_ImageQuality", half = "_Interleave" })
 local WHOLE_GAME = both(RENDER .. "RenderConfig", { method = "RenderingMethod", smooth = "_AntiAliasing", sharp = "_SharpnessSetting" })
 local SHARP, PLAIN_SIZE = const(RENDER .. "RenderConfig.SharpnessType", "FidelityFXCAS"), const(RENDER .. "RenderConfig.SharpnessType", "Default")
+-- How much of each picture is new. The game says three of every hundred parts: in a headset that is a trail behind each edge, and around
+-- shadows and lights. The first one is what the newer games of the same engine do in theirs.
+local BLENDS = { { rate = 10, sharp = 0.333 }, { rate = 4, sharp = 0.2 }, { alone = true } }
+local TONE = both(RENDER .. "ToneMapping", { mode = "TemporalAA", rate = "_AntiAliasingBlendRate", sharp = "_Sharpness" })
+for _, b in ipairs(BLENDS) do b.mode = const(RENDER .. "ToneMapping.TemporalAA", "Manual") end
+local function blend(m, as_it_was) -- what the game says is kept for when it goes back
+    local want, had, ours = BLENDS[CHOICE.blend], m.tones, m.our_tones
+    if not m.tone then return end
+    if as_it_was or WAYS[S.way].half or not want.rate then want = nil end
+    for k, c in pairs(TONE) do
+        if want then
+            local v = c[1]:call(m.tone)
+            if abs(v - want[k]) > 0.001 then
+                if not ours[k] or abs(v - ours[k]) > 0.001 then had[k] = v end
+                c[2]:call(m.tone, want[k])
+                ours[k] = want[k]
+            end
+        elseif had[k] ~= nil then
+            c[2]:call(m.tone, had[k])
+            had[k], ours[k] = nil, nil
+        end
+    end
+end
 local function read(list, o, to) for k, c in pairs(list) do to[k] = c[1]:call(o) end end
 local function put(list, o, want) -- only what is different
     for k, c in pairs(list) do
@@ -195,10 +229,10 @@ local function put(list, o, want) -- only what is different
         if v ~= w and not (type(w) == "number" and abs(v - w) < 0.001) then c[2]:call(o, w) end
     end
 end
-local function hold(m, s) put(OUTPUT, m.out, S.want) put(OUTPUT, s.out, S.want) put(WHOLE_GAME, m.config, S.want) end
+local function hold(m, s) put(OUTPUT, m.out, S.want) put(OUTPUT, s.out, S.want) put(WHOLE_GAME, m.config, S.want) blend(m) end
 local function choose(m) -- from what the game had
     local w, had = WAYS[S.way], m.had
-    S.want = { quality = w.now or w.quality, half = w.half and had.half or false, method = w.half and had.method or NORMAL, smooth = w.alone and FXAA or had.smooth,
+    S.want = { quality = w.now or w.quality, half = w.half and had.half or false, method = w.half and had.method or NORMAL, smooth = (w.alone or BLENDS[CHOICE.blend].alone) and FXAA or had.smooth,
         sharp = not w.half and S.sharp or had.sharp }
 end
 local function memory() -- MB: in use, and all there is
@@ -368,7 +402,7 @@ local function find_main()
     local cam, out, joints = comp(go, "via.Camera"), comp(go, RENDER .. "RenderOutput"), go:call("get_Transform"):call("get_Joints")
     local joint = joints and joints:get_element(0)
     if not (cam and out and joint) then return nil end
-    local m = { go = go:add_ref(), cam = cam:add_ref(), out = out:add_ref(), joint = joint:add_ref(), effects = {}, bad = {} }
+    local m = { go = go:add_ref(), cam = cam:add_ref(), out = out:add_ref(), joint = joint:add_ref(), effects = {}, bad = {}, tones = {}, our_tones = {} }
     local function bad(name, o)
         local td = o and o:get_type_definition()
         local get, set = td and td:get_method("get_Enabled"), td and td:get_method("set_Enabled")
@@ -446,8 +480,10 @@ end
 local HIDDEN = { PillarBoxBehavior = true, GameOverFadeBehavior = true, DangerScreenBehavior = true } -- they cover the screen
 local ON_THINGS = { ReticleBehavior = true, FloatIconBehavior = true, RogueFloatIconBehavior = true, CombatIconBehavior = true, DefenseItemIconBehavior = true, DefenseUpIconBehavior = true,
     ZombieFinishIconBehavior = true, RogueEnemyGaugeBehavior = true, RogueFlyTextBehavior = true } -- on something of the scene: exactly over it
-local guis = { known = 0, named = {}, names = 0, reticles = {} }
+local guis = { known = 0, named = {}, names = 0, reticles = {}, icons = {} }
 local aim = 5
+local PLACE = fn("via.Transform", "get_Position")
+local menu -- core/menu.lua, once it is needed
 local function classify(a)
     local g = sdk.to_managed_object(sdk.to_ptr(a))
     local go = g and g:call("get_GameObject")
@@ -460,7 +496,11 @@ local function classify(a)
         list[#list + 1] = name:gsub("^app%.ropeway%.", "")
     end
     local how, far, size = vr.PANEL, HUD_FAR, HUD_SIZE
-    if mesh then how = vr.LEAVE elseif HIDDEN[what] then how = vr.HIDE elseif what == "ReticleBehavior" then far, size = aim, 1 guis.reticles[a] = true elseif ON_THINGS[what] then far, size = ICON_FAR, 1 end
+    if mesh then how = vr.LEAVE
+    elseif menu and menu.address() == a then how, far, size = vr.MENU, MENU_FAR, MENU_SIZE
+    elseif HIDDEN[what] then how = vr.HIDE
+    elseif what == "ReticleBehavior" then how, far, size = vr.THING, aim, 1 guis.reticles[a] = true
+    elseif ON_THINGS[what] then how, far, size = vr.THING, ICON_FAR, 1 guis.icons[a] = { go = go:add_ref(), place = go:call("get_Transform"):add_ref() } end
     vr.gui(a, how, far, size)
     guis.known = guis.known + 1
     local name = tostring(go:call("get_Name"))
@@ -471,10 +511,30 @@ local function classify(a)
 end
 local function forget()
     vr.forget()
-    guis.known, guis.reticles = 0, {}
+    guis.known, guis.reticles, guis.icons = 0, {}, {}
 end
--- The reticle goes as far as what it points at, so both eyes see it there.
-local function reticle(pos, turn)
+-- What the game draws over something of the scene goes where that is, so both eyes see it there. Seen from the eyes of the character it
+-- is closer than for the game's camera: it is made smaller around that point, to look as big as the game wants.
+local function over(a, far, point, pos, eye)
+    if S.eyes then vr.far(a, far, max(0.2, min(1.5, (point - eye):length() / max(0.1, (point - pos):length()))), point) else vr.far(a, far) end
+end
+local function icons(pos, turn, eye)
+    local front = turn * FRONT
+    for a, icon in pairs(guis.icons) do -- the game leaves the object of each icon over what it is for
+        if valid(icon.go) then
+            local p = PLACE:call(icon.place)
+            local far = p:length() > 0.001 and (p - pos):dot(front) or 0
+            if far < 0.3 or far > 40 then
+                far = S.eyes and max(1, (eye - pos):dot(front) + 1) or ICON_FAR
+                p = pos + front * far
+            end
+            over(a, far, p, pos, eye)
+        else
+            guis.icons[a] = nil
+        end
+    end
+end
+local function reticle(pos, turn, eye)
     if not next(guis.reticles) then return end
     local cams, hit = single("camera.CameraSystem"), nil
     for _, k in ipairs({ "Aim", "Character", "Terrain" }) do
@@ -485,11 +545,104 @@ local function reticle(pos, turn)
     end
     local far = hit and (hit - pos):dot(turn * FRONT) or 10
     aim = aim + (max(0.7, min(20, far)) - aim) * 0.3
-    for a in pairs(guis.reticles) do vr.far(a, aim) end
+    for a in pairs(guis.reticles) do over(a, aim, pos + turn * FRONT * aim, pos, eye) end
+end
+
+---------------------------------------------------------------- the eyes of the character
+-- Its body stays. Its head and hair are not drawn, but their shadow is.
+local EYES_UP, EYES_FRONT = 0.07, 0.07   -- metres, from the joint of the head, which is where the neck ends, to between the eyes
+local SWAY = 0.4                         -- seconds. With each step the head goes up and down and to the sides: that makes people sick, so the view only follows what lasts longer
+local LOST = 1                           -- metres: it was taken somewhere else
+local DRAWN = { fn(RENDER .. "Mesh", "get_DrawDefault"), fn(RENDER .. "Mesh", "set_DrawDefault") }
+local body                               -- of whom the player plays: go, place, head, dress, gone
+local function show_head()
+    if not body then return end
+    for _, g in pairs(body.gone) do try("head", function() if valid(g.go) then DRAWN[2]:call(g.mesh, true) end end) end
+    body.gone = {}
+end
+local function hide_mesh(mesh)
+    if mesh and DRAWN[1]:call(mesh) == true then
+        local a = mesh:get_address()
+        if not body.gone[a] then body.gone[a] = { mesh = mesh:add_ref(), go = mesh:call("get_GameObject"):add_ref() } end
+        DRAWN[2]:call(mesh, false)
+    end
+end
+local function hide_head() -- in every frame: with other clothes the game makes them again
+    local d = body and body.dress
+    if not d then return end
+    hide_mesh(d:call("get_Face"))
+    hide_mesh(d:call("get_Hair"))
+    local hat = d:call("get_AccessoryObject")
+    if valid(hat) then hide_mesh(comp(hat, RENDER .. "Mesh")) end
+end
+local tried = { n = -100 }               -- one without a head, or not yet
+local function find_body()
+    local people = single("PlayerManager")
+    local go = people and people:call("get_CurrentPlayer")
+    if not valid(go) then return nil end
+    if body and body.go == go and J.get_Valid:call(body.head) == true then return body end
+    if tried.go == go:get_address() and n - tried.n < 30 then return nil end
+    tried.go, tried.n = go:get_address(), n
+    show_head() -- of the one before
+    body = nil
+    local place = go:call("get_Transform")
+    local head, dress = place:call("getJointByName(System.String)", "head"), comp(go, APP .. "survivor.SurvivorCostumeChanger")
+    if head then body = { go = go:add_ref(), place = place:add_ref(), head = head:add_ref(), dress = dress and dress:add_ref(), gone = {} } end
+    S.bodies = (S.bodies or 0) + 1
+    if S.bodies <= 60 then note("the character is %s: head %s, clothes %s", tostring(go:call("get_Name")), tostring(head ~= nil), tostring(dress ~= nil)) end
+    return body
+end
+local function eyes_at(yaw) -- without the sway
+    local place = PLACE:call(body.place)
+    local off = J.get_Position:call(body.head) - place
+    if not body.off or (off - body.off):length() > LOST then body.off = off end
+    body.off = body.off + (off - body.off) * min(1, S.every / 1e6 / SWAY)
+    return place + body.off + Vector3f.new(0, EYES_UP + CHOICE.up / 100, 0) + around_y(yaw) * Vector3f.new(0, 0, -EYES_FRONT - CHOICE.front / 100)
+end
+-- The game lights what its camera looks at. From inside, that is a lamp on the forehead.
+local lamps = {}
+local function lamps_back()
+    for _, go in pairs(lamps) do try("lamp", function() if valid(go) then go:call("set_DrawSelf", true) end end) end
+    lamps = {}
+end
+local function lamps_off()
+    local all = single("SweetLightManager")
+    all = all and all:get_field("ContextList")
+    for _, x in ipairs(all and all:get_elements() or {}) do
+        local lamp = x:get_field("RefController")
+        local go = lamp and lamp:call("get_GameObject")
+        if valid(go) and go:call("get_DrawSelf") == true then
+            go:call("set_DrawSelf", false)
+            local a = go:get_address()
+            lamps[a] = lamps[a] or go:add_ref()
+        end
+    end
+end
+local function from_behind()
+    if S.eyes then note("seen from behind") end
+    S.eyes = false
+    show_head()
+    lamps_back()
+end
+local function see(m, s) -- through those eyes, or from behind
+    local want = CHOICE.first and OWN_EYES[kind] == true and find_body() ~= nil
+    if want and n % 30 == 0 then try("lamps", lamps_off) end -- other places can have others
+    if want == (S.eyes == true) then return end
+    if want then
+        S.eyes, body.off = true, nil
+        note("seen with the eyes of the character")
+        try("lamps", lamps_off)
+    else
+        from_behind()
+    end
+    m.out:call("Cut")
+    s.out:call("Cut")
+    S.hide = max(S.hide, HIDE_EYES)
 end
 
 ---------------------------------------------------------------- in and out
 local function whole(m, had) -- the game's camera has all the picture again
+    blend(m, true)
     if m.vignette then m.tone:call("setVignetting", m.vignette) m.vignette = nil end
     bad_back(m)
     m.out:call("set_Region", rect(0, 0, 1, 1))
@@ -513,6 +666,7 @@ local function leave(why)
     if not S.split then return end
     S.split, S.calm, S.hide, S.blink, S.from = false, 0, HIDE_OUT, 0, nil
     put_back()
+    from_behind()
     local m, s = main, second
     if m then
         local had = m.had
@@ -580,6 +734,7 @@ local function enter()
     s.go:call("set_DrawSelf", true)
     m.out:call("Cut")
     s.out:call("Cut")
+    see(m, s)
     S.hide, S.since, S.short, S.far = HIDE_IN, n, 0, 0
     note("inside the game (output %s), way %d; the game's: quality %s, half %s, method %s, anti-aliasing %s, sharpness %s", tostring(m.id), S.way, tostring(m.had.quality), tostring(m.had.half), tostring(m.had.method),
         tostring(m.had.smooth), tostring(m.had.sharp))
@@ -589,20 +744,32 @@ end
 local function look(count) -- both cameras go to the player's eyes, just before the game draws
     local m, s = main, second
     hold(m, s)
+    if S.eyes and not (valid(body.go) and J.get_Valid:call(body.head) == true) then from_behind() end
+    if S.eyes then hide_head() end -- here, after whatever the game says in its frame
     local pos, turn = J.get_Position:call(m.joint), J.get_Rotation:call(m.joint)
     local w = { pos = J.get_LocalPosition:call(m.joint), turn = J.get_LocalRotation:call(m.joint) }
     for k, c in pairs(C) do w[k] = c[1]:call(m.cam) end
     m.was = w
-    local half = tan(rad(w.FOV) / 2)
-    if w.VerticalEnable then vr.panel(pos, turn, half * w.AspectRatio, half) else vr.panel(pos, turn, half, half / w.AspectRatio) end
-    reticle(pos, turn)
+    local half, wide, high = tan(rad(w.FOV) / 2), nil, nil
+    if w.VerticalEnable then wide, high = half * w.AspectRatio, half else wide, high = half, half / w.AspectRatio end
 
     local head, facing = vr.pose()
     centre(head, facing, count)
-    world.yaw = yaw_of(turn, world.yaw)
+    if S.stand then here.pos, S.stand, S.board = head, nil, nil end
+    if not S.eyes or OWN_EYES[camera()] then world.yaw = yaw_of(turn, world.yaw) end -- the way to another camera is not for the eyes of the character
     local face, back = around_y(world.yaw), around_y(-here.yaw)
-    local gaze = (face * (back * facing)):normalized()
-    local at, side = pos + face * (back * (head - here.pos)), gaze * Vector3f.new(lens.gap / 2, 0, 0)
+    local from, moved, faced = S.eyes and eyes_at(world.yaw) or pos, back * (head - here.pos), back * facing
+    local gaze = (face * faced):normalized()
+    local at, side = from + face * moved, gaze * Vector3f.new(lens.gap / 2, 0, 0)
+
+    vr.panel(vr.THING, pos, turn, wide, high)
+    if S.eyes then vr.panel(vr.PANEL, from, face, wide, high) else vr.panel(vr.PANEL, pos, turn, wide, high) end
+    reticle(pos, turn, at)
+    icons(pos, turn, at)
+    if menu and menu.open then -- where the player was looking when it opened
+        S.board = S.board or { at = moved, yaw = yaw_of(faced, 0) }
+        vr.panel(vr.MENU, from + face * S.board.at, around_y(world.yaw + S.board.yaw), 0.83, 0.467)
+    end
     J.set_Rotation:call(m.joint, gaze) J.set_Position:call(m.joint, at - side)
     J.set_Rotation:call(s.joint, gaze) J.set_Position:call(s.joint, at + side)
     -- The true projection of each eye is set aside; this is for whatever only looks at the camera's numbers.
@@ -617,6 +784,7 @@ local function keep(t) -- what the game changes in its camera
     local m, s = main, second
     bad_off(m)
     same_output(m, s)
+    see(m, s)
     if S.small == nil then programs(m, s) end
     pace(m, s, t)
     if #s.pairs == 0 then return end
@@ -635,6 +803,90 @@ local function trouble(name, e)
         log.info("@screen")
         config_back()
     end
+end
+
+---------------------------------------------------------------- the menu: both sticks pressed and let go
+local function remember() -- for when the game is opened another time: the loader writes it down
+    local c = CHOICE
+    log.info("@keep " .. (1 | (c.first and 0 or 2) | c.blend << 2 | (c.up + 64) << 4 | (c.front + 64) << 11))
+end
+local function remind(v)
+    local b, up, front = v >> 2 & 3, (v >> 4 & 127) - 64, (v >> 11 & 127) - 64
+    if v & 1 == 0 or not BLENDS[b] or abs(up) > 30 or abs(front) > 30 then return end
+    CHOICE.first, CHOICE.blend, CHOICE.up, CHOICE.front = v & 2 == 0, b, up, front
+    note("chosen another time: %s, eyes %+d and %+d cm, blend %d", CHOICE.first and "first person" or "third person", up, front, b)
+end
+local function options()
+    local function T(en, es) return vr.SPANISH and es or en end
+    local function choice(k, label, help, o, after)
+        o[1], o.help = label, help
+        o.get = function() return CHOICE[k] end
+        o.set = function(v)
+            CHOICE[k] = v
+            note("the player chooses: %s %s", k, tostring(v))
+            remember()
+            if after then after() end
+        end
+        return o
+    end
+    return {
+        choice("first", T("Camera", "Cámara"), T("First person: through the eyes of the character. When something grabs you, you see it from outside until you get free.",
+            "Primera persona: ves con los ojos del personaje. Cuando algo te agarra, lo ves desde afuera hasta que te soltás."),
+            { values = { { true, T("First person", "Primera persona") }, { false, T("Third person", "Tercera persona") } } }, function() S.stand = true end),
+        choice("up", T("Eye height", "Altura de los ojos"), T("First person only: higher or lower than the eyes of the character.", "Solo en primera persona: más arriba o más abajo que los ojos del personaje."), { low = -30, high = 30, by = 2, unit = " cm" }),
+        choice("front", T("Eyes forward", "Ojos hacia adelante"), T("First person only: raise it if you see the inside of the neck or of the clothes.", "Solo en primera persona: subilo si ves el cuello o la ropa por dentro."), { low = -30, high = 30, by = 2, unit = " cm" }),
+        choice("blend", T("Smoothing", "Suavizado"), T("How much of the pictures before stays in each one. Less of it leaves less of a trail, and rougher edges.", "Cuánto queda de los cuadros anteriores en cada uno. Con menos hay menos rastro, y bordes más serruchados."),
+            { values = { { 1, T("Normal", "Normal") }, { 2, T("Little", "Poco") }, { 3, T("None", "Nada") } } }, function() if S.split then change(main, second, HIDE_EYES) end end),
+        { T("Picture", "Imagen"), help = T("Inside the game, or on a big screen in front of you.", "Adentro del juego, o en una pantalla grande adelante tuyo."),
+            values = { { true, T("Inside the game", "Adentro del juego") }, { false, T("Big screen", "Pantalla grande") } }, get = function() return S.inside end, set = function(v) S.inside = v vr.inside(v) end },
+        { T("Centre the view", "Centrar la vista"), help = T("What you are looking at now becomes the front.", "Lo que estás mirando ahora pasa a ser el frente."), act = vr.recentre },
+    }, T("VR options", "Opciones de VR"), T("Left and right: change     X: choose     O: close", "Izquierda y derecha: cambiar     X: elegir     O: cerrar")
+end
+local MENU_FAILS, MENU_AGAIN, MENU_WAIT, MENU_HELD = 5, 45, 180, 180 -- times; frames: from one to the next try, to be ready in, once it is asked for, and at most, for the button that closes it
+local function with_menu(name, f, ...) -- it can fail without taking anything else with it
+    local ok, v = pcall(f, ...)
+    if ok then return v end
+    failed("menu, " .. name, v)
+    S.menu_fails, S.menu_wait = (S.menu_fails or 0) + 1, n + MENU_AGAIN
+    if menu then pcall(menu.shut) end
+    if S.menu_fails >= MENU_FAILS and menu then
+        pcall(menu.close)
+        menu = nil
+    end
+end
+local function tapped(playing)
+    if menu and menu.open then return menu.shut() end
+    if not playing then return vr.recentre() end
+    S.board = nil
+    S.wanted = n
+end
+local function open_menu()
+    if menu and n >= (S.menu_wait or 0) and with_menu("show", menu.show) then S.wanted = nil return log.info("the menu opens") end
+    if menu and n - S.wanted < MENU_WAIT then return end
+    CHOICE.first, S.stand, S.wanted = not CHOICE.first, true, nil -- without it, at least this
+    remember()
+    log.info(CHOICE.first and "@first" or "@third")
+end
+local function tend_menu(playing, t)
+    local taps, buttons, x, y, kept = vr.pad(S.quiet == true)
+    if not S.taps then S.taps = taps remind(kept) end
+    if taps ~= S.taps then S.taps = taps with_menu("tap", tapped, playing) end
+    S.played = playing and (S.played or 0) + 1 or 0
+    if not playing then S.wanted = nil end
+    if (S.wanted or S.making or S.played > 60 and S.played % 15 == 0) and playing and n >= (S.menu_wait or 0) and (S.menu_fails or 0) < MENU_FAILS then
+        S.making = with_menu("prepare", function()
+            if not menu then
+                local list, title, foot = options()
+                menu = new_menu({ title = title, foot = foot, options = list })
+            end
+            return menu.prepare() == false
+        end)
+    end
+    if S.wanted then open_menu() end
+    if menu and menu.open then
+        if playing then with_menu("step", menu.step, buttons, x, y, t / 1e6) else menu.shut() end
+    end
+    if menu and menu.open then S.quiet, S.heard = true, n + MENU_HELD else S.quiet = S.quiet and buttons ~= 0 and n < S.heard end -- the button that closes it is not for the game
 end
 local function same_camera() -- the scene can have gone away with both
     local cams = single("camera.CameraSystem")
@@ -663,8 +915,10 @@ re.on_frame(function()
         S.twice = twice
         if twice <= 20 then note("the game gave a block of video memory back twice, %d so far: %s", twice, who) end
     end
-    local yes, why = false, "the player wants the big screen"
-    if asked and on and not S.off then yes, why = moment() elseif asked then why = S.off and "it does not work" or "the headset is off" end
+    local yes, why = moment()
+    S.inside = asked
+    tend_menu(yes and on, t) -- with the headset off nobody sees it
+    if not asked then yes, why = false, "the player wants the big screen" elseif S.off or not on then yes, why = false, S.off and "it does not work" or "the headset is off" end
     if why ~= S.why then
         S.why, S.changes = why, (S.changes or 0) + 1
         if S.changes <= 200 then note("now: %s", why) end
@@ -701,6 +955,8 @@ re.on_frame(function()
 end)
 re.on_script_reset(function()
     leave("the mod is going away")
+    vr.pad(false)
+    if menu then with_menu("close", menu.close) end
     destroy()
     config_back()
 end)

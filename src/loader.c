@@ -28,7 +28,7 @@
 #include "text.h"
 
 #define NAME "re2vr"
-#define VERSION "6"
+#define VERSION "7"
 #define FIRST_FRAMES 60 /* once the game has drawn these, all that is needed from it is in place */
 #ifndef QUIET_S
 #define QUIET_S 60
@@ -285,6 +285,30 @@ static uint64_t find_output(void) {
     return ok ? p : 0;
 }
 
+/* ---- what the player chose in the menu, for the next time: a number that only the scripts understand */
+static FILE *kept_file(const char *how) {
+    char s[200];
+    snprintf(s, sizeof s, "%s/menu.txt", plat_dir());
+    return fopen(s, how);
+}
+static uint32_t kept_before(void) {
+    FILE *f = kept_file("r");
+    unsigned v = 0;
+    if (f) {
+        if (fscanf(f, "%u", &v) != 1)
+            v = 0;
+        fclose(f);
+    }
+    return v;
+}
+static void keep(const char *number) {
+    FILE *f = kept_file("w");
+    if (f) {
+        fprintf(f, "%u\n", (unsigned)strtoul(number, NULL, 10));
+        fclose(f);
+    }
+}
+
 /* ---- what the two parts say: rings that only grow */
 typedef struct {
     uint64_t at;
@@ -314,8 +338,10 @@ static void drain(Log *l, uint32_t to) {
             l->line[l->len] = 0;
             l->len = 0;
             say("  %s| %s", l->who, l->line);
-            if (l->line[0] == '@') { /* for the player */
-                static const struct { const char *what, *text; } known[] = {{"rays", T_RAYS}, {"screen", T_ONLY_SCREEN}, {"headset", T_TURN_ON}, {"slow", T_SLOW}};
+            if (!strncmp(l->line, "@keep ", 6))
+                keep(l->line + 6);
+            else if (l->line[0] == '@') { /* for the player */
+                static const struct { const char *what, *text; } known[] = {{"rays", T_RAYS}, {"screen", T_ONLY_SCREEN}, {"headset", T_TURN_ON}, {"slow", T_SLOW}, {"first", T_FIRST}, {"third", T_THIRD}};
                 static const char *const ways[] = {T_WAYS};
                 const char *text = l->line + 1;
                 const unsigned way = strncmp(text, "way ", 4) ? 0 : (unsigned)text[4] - '0';
@@ -515,6 +541,10 @@ static const char *build(uint8_t *m, uint64_t mem, uint32_t size, uint64_t outpu
     b->output = output;
     b->f = funcs_found;
     b->link.inside = 1;
+    b->link.kept = kept_before();
+#ifdef SPANISH
+    b->link.spanish = 1;
+#endif
     a->magic = A_MAGIC;
     a->stack_top = mem + A_STACK_END - 64;
     a->size = size;

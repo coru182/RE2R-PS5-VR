@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* core/scene.lua, core/eyes.c and the script core on a PC, against a game written in Lua (tests/scene.lua).
+/* core/scene.lua, core/menu.lua, core/eyes.c and the script core on a PC, against a game written in Lua (tests/scene.lua).
  * Every name comes from a copy of the game's own type database, so a method that does not exist, or that is
  * called with the wrong arguments, fails here and not on the console. That copy is not in this repository:
  *   TDB=file make scene-test */
@@ -154,7 +154,20 @@ static bool invoke(void *c, lua_State *L, uint32_t m, uint64_t obj, int first, i
 }
 static bool get_field(void *c, lua_State *L, uint32_t f, uint64_t obj) {
     (void)c;
-    (void)obj;
+    if (thing(obj)) { /* field(address, name) -> the address of another object */
+        lua_getglobal(L, "field");
+        lua_pushinteger(L, (lua_Integer)obj);
+        lua_pushstring(L, tdb_field_name(&T, f));
+        lua_call(L, 2, 1);
+        const bool has = lua_isinteger(L, -1);
+        const uint64_t a = (uint64_t)lua_tointeger(L, -1);
+        lua_pop(L, 1);
+        if (has && a)
+            recore_push_object(L, a, thing(a)->type);
+        else if (has)
+            lua_pushnil(L);
+        return has;
+    }
     const void *d = (tdb_field_flags(&T, f) & 0x50) == 0x50 ? tdb_field_literal(&T, f) : NULL;
     int32_t v;
     if (!d || !an_integer(tdb_field_type(&T, f)))
@@ -189,6 +202,8 @@ static uint64_t ask(const char *fn, const char *a, bool b) { /* fn(a, b) -> addr
 }
 static uint64_t singleton(void *c, const char *t, bool native) { (void)c; return ask("singleton", t, native); }
 static uint64_t runtime_type(void *c, uint32_t t) { (void)c; return ask("type_object", full(t), false); }
+static uint64_t new_instance(void *c, uint32_t t) { (void)c; return ask("new_piece", full(t), false); }
+static uint64_t new_string(void *c, const char *s, size_t n) { (void)c; (void)n; return ask("new_text", s, false); }
 static bool array(void *c, lua_State *L, uint64_t a, int64_t i) {
     (void)c;
     lua_getglobal(L, "array");
@@ -221,7 +236,7 @@ static void release(void *c, uint64_t o) {
 static bool readable(void *c, uint64_t a, size_t n) { (void)c; (void)n; return a > 0x10000; }
 
 /* ---- the functions that core/eyes.c takes over: the game's own ones, and calls to them */
-enum { N_TAKEN = 6 };
+enum { N_TAKEN = 7 };
 static HookSlot slots[N_TAKEN];
 static int n_slots;
 static struct { uint32_t outputs, type; uint8_t overlay, depth, tone; int times; } drawn;
@@ -274,9 +289,37 @@ static void game_give_back(uint8_t *h, uint64_t block) { /* as the real one, who
         }
     problems++; /* a crash */
 }
+static struct { int times; uint32_t held, pressed, released, repeated; float stick, trigger; } heard;
+static void game_input(void *context, const uint8_t *unit) { /* what the game hears of the controller */
+    const uint8_t *p;
+    memcpy(&p, unit + UNIT_PAD, 8);
+    heard.times += context == (void *)&heard;
+    if (!p)
+        return;
+    memcpy(&heard.held, p + PAD_HELD, 4);
+    memcpy(&heard.pressed, p + PAD_PRESSED, 4);
+    memcpy(&heard.released, p + PAD_RELEASED, 4);
+    memcpy(&heard.repeated, p + PAD_REPEATED, 4);
+    memcpy(&heard.stick, p + PAD_STICKS, 4);
+    memcpy(&heard.trigger, p + PAD_END - 4, 4);
+}
+static int l_input(lua_State *L) { /* input() -> whether the game hears everything, whether it hears nothing */
+    static uint8_t unit[0x100] __attribute__((aligned(8))), pad[0x200] __attribute__((aligned(8)));
+    uint8_t *p = pad;
+    memset(pad, 0x3f, sizeof pad);
+    memcpy(unit + UNIT_PAD, &p, 8);
+    memset(&heard, 0, sizeof heard);
+    ((void (*)(void *, const uint8_t *))(uintptr_t)slots[6].entry)(&heard, unit);
+    const uint32_t all = 0x3f3f3f3f;
+    lua_pushboolean(L, heard.times == 1 && heard.held == all && heard.pressed == all && heard.released == all && heard.repeated == all && heard.stick != 0 && heard.trigger != 0);
+    lua_pushboolean(L, heard.times == 1 && !heard.held && !heard.pressed && !heard.released && !heard.repeated && heard.stick == 0 && heard.trigger == 0 && pad[PAD_HELD - 1] == 0x3f && pad[PAD_STICKS - 1] == 0x3f && pad[PAD_END] == 0x3f);
+    memset(unit, 0, sizeof unit); /* a unit without a controller */
+    ((void (*)(void *, const uint8_t *))(uintptr_t)slots[6].entry)(&heard, unit);
+    return 2;
+}
 HookSlot *hooks_own(uint64_t fn, void *entry) {
-    void *const real[N_TAKEN] = {(void *)game_projection, (void *)game_draw, (void *)game_matrix, (void *)game_mirror, (void *)game_scene, (void *)game_give_back};
-    static const uint64_t at[N_TAKEN] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT, F_GIVE_BACK_AT};
+    void *const real[N_TAKEN] = {(void *)game_projection, (void *)game_draw, (void *)game_matrix, (void *)game_mirror, (void *)game_scene, (void *)game_give_back, (void *)game_input};
+    static const uint64_t at[N_TAKEN] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT, F_GIVE_BACK_AT, F_INPUT_AT};
     HookSlot *s = &slots[n_slots];
     if (n_slots == N_TAKEN || fn != at[n_slots])
         problems++;
@@ -409,6 +452,24 @@ static int l_headset(lua_State *L) { /* headset(position, turn, inside, centre, 
     k->poses++;
     return 0;
 }
+static int l_pad(lua_State *L) { /* pad(buttons, stick to the right, up, tapped) -> how many times it was asked to centre, inside, whether the scripts listen */
+    Link *k = &V->link;
+    k->pad[0] = (uint32_t)luaL_optinteger(L, 1, 0);
+    k->pad[1] = (uint32_t)(128 + (int)(luaL_optnumber(L, 2, 0) * 127)) | (uint32_t)(128 - (int)(luaL_optnumber(L, 3, 0) * 127)) << 8 | 0x80800000u;
+    if (lua_toboolean(L, 4))
+        k->taps++;
+    lua_pushinteger(L, k->recentre);
+    lua_pushboolean(L, k->inside != 0);
+    lua_pushboolean(L, k->listen != 0);
+    k->listen = 0;
+    return 3;
+}
+static int l_kept(lua_State *L) { /* kept(number, spanish): what the loader says before the scripts start */
+    V->link.kept = (uint32_t)luaL_checkinteger(L, 1);
+    V->link.spanish = (uint32_t)lua_toboolean(L, 2);
+    eyes_open(A, L);
+    return 0;
+}
 static int l_shot_of(lua_State *L) { /* shot(frame) -> how, position, turn, edges; nothing if nobody said */
     const uint32_t n = (uint32_t)luaL_checkinteger(L, 1);
     const Shot *s = &V->link.shot[n % N_SHOTS];
@@ -424,8 +485,12 @@ static int l_shot_of(lua_State *L) { /* shot(frame) -> how, position, turn, edge
     }
     return 4;
 }
+static bool stopped; /* the headset's thread */
+static int l_stopped(lua_State *L) { stopped = lua_toboolean(L, 1); return 0; }
 static int l_next(lua_State *L) { /* the next frame, and its number */
     uint32_t n;
+    if (!stopped)
+        V->alive++;
     memcpy(&n, output + O_NEXT, 4);
     done = n++;
     time_now += frame_us;
@@ -467,8 +532,8 @@ static char *whole_file(const char *name, size_t *n) {
 }
 int main(int c, char **v) {
     size_t n;
-    if (c != 4) {
-        fprintf(stderr, "scene TDB scene.lua test.lua\n");
+    if (c != 4 && c != 5) {
+        fprintf(stderr, "scene TDB scripts.lua test.lua [person]\n");
         return 2;
     }
     const uint8_t *d = (uint8_t *)whole_file(v[1], &n);
@@ -495,26 +560,28 @@ int main(int c, char **v) {
     memcpy(output + O_NEXT, &first, 4);
 
     ReBackend b = {.log = on_log, .invoke = invoke, .get_field = get_field, .get_raw = get_raw, .set_raw = set_raw, .singleton = singleton, .readable = readable, .object_type = object_type,
-                   .runtime_type = runtime_type, .array = array, .retain = retain, .release = release};
+                   .runtime_type = runtime_type, .array = array, .retain = retain, .release = release, .new_instance = new_instance, .new_string = new_string};
     core = recore_new(&T, &b, ".");
     if (!core)
         return 2;
     L0 = recore_lua(core);
     static const luaL_Reg f[] = {{"make", l_make}, {"refs", l_refs}, {"poke", l_poke}, {"poke4", l_poke4}, {"pokef", l_pokef}, {"peek4", l_peek4}, {"hooks", l_hooks}, {"projection", l_projection}, {"mirror", l_mirror},
                                  {"draw", l_draw}, {"headset", l_headset}, {"shot", l_shot_of}, {"next_frame", l_next}, {"fire", l_fire}, {"eyes_done", l_done}, {"loud", l_loud}, {"load_script", l_load},
-                                 {"stats", l_stats}, {"now_ms", l_time}, {"pace", l_pace}, {"slow", l_slow}, {"give_back", l_give_back}, {"scene", l_scene}, {"programs", l_programs}, {NULL, NULL}};
+                                 {"stats", l_stats}, {"now_ms", l_time}, {"pace", l_pace}, {"slow", l_slow}, {"give_back", l_give_back}, {"scene", l_scene}, {"programs", l_programs}, {"input", l_input}, {"pad", l_pad}, {"kept", l_kept}, {"stopped", l_stopped}, {NULL, NULL}};
     luaL_newlib(L0, f);
     lua_setglobal(L0, "sim");
     lua_register(L0, "__cost", l_cost);
     eyes_open(A, L0);
     lua_pushstring(L0, whole_file(v[2], &n));
     lua_setglobal(L0, "SCENE");
+    lua_pushstring(L0, v[4]);
+    lua_setglobal(L0, "PART");
     const char *test = whole_file(v[3], &n);
     if (luaL_loadbuffer(L0, test, n, "@test") || lua_pcall(L0, 0, 1, 0)) {
         printf("WRONG scene: %s\n", lua_tostring(L0, -1));
         return 1;
     }
     problems += (int)lua_tointeger(L0, -1);
-    printf(problems ? "WRONG scene (%d)\n" : "ok    scene\n", problems);
+    printf(problems ? "WRONG scene %s(%d)\n" : "ok    scene %s\n", v[4] ? v[4] : "", problems);
     return problems != 0;
 }

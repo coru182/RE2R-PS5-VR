@@ -43,6 +43,8 @@ static int sticks(void) {
     }
     if (!F->scePadReadState(handle, data))
         memcpy(&b, data, 4);
+    B->link.pad[1] = b & PAD_TAKEN ? 0x80808080u : (uint32_t)data[4] | (uint32_t)data[5] << 8 | (uint32_t)data[6] << 16 | (uint32_t)data[7] << 24;
+    B->link.pad[0] = b & PAD_TAKEN ? 0 : b;
     if ((b & (L3 | R3 | PAD_TAKEN)) != (L3 | R3)) {
         const bool tap = since && !used;
         since = 0;
@@ -181,6 +183,10 @@ static void times_say(void) {
 /* Shows pictures until it is time to stop, something is wrong with the output, the game has other pictures or it needs another pace. */
 enum { OVER, TROUBLE, OTHERS, OTHER_PACE };
 static uint64_t vr_frame_number;
+static void centre(const Pose *head) {
+    screen_place(head, true);
+    B->link.centre++;
+}
 static int behind; /* in case the game draws a picture with the cameras of an earlier frame: the player can try 1 and 2 */
 static bool plain; /* the pictures are read plain, and the game writes them so. If not, compressed, as always */
 static int show(bool slow) {
@@ -189,6 +195,7 @@ static int show(bool slow) {
     uint32_t last = picture_done(), handed = last, begun_at = last, shown = 0, again = 0, full = 0, failed = 0, tracked = 0, places = 0, inside = 0, before = SHOW_SCREEN;
     Pose head = {{0, 0, 0}, {0, 0, 0, 1}};
     bool have_pose = false, worn = false;
+    static uint32_t recentred;
     float off_sum = 0, off_most = 0; /* between the head that a picture was drawn for and the one that sees it */
     int samples = 0;
     int why = OVER;
@@ -218,9 +225,11 @@ static int show(bool slow) {
 
         switch (sticks()) {
         case TAPPED:
-            if (have_pose) {
-                screen_place(&head, true);
-                B->link.centre++;
+            if (B->link.listen) { /* they say it in every frame */
+                B->link.listen = 0;
+                B->link.taps++;
+            } else if (have_pose) {
+                centre(&head);
                 say("centred with the sticks");
             }
             break;
@@ -241,6 +250,12 @@ static int show(bool slow) {
             B->link.change++;
             say("the player asks for the next way of drawing");
             break;
+        }
+
+        if (B->link.recentre != recentred && have_pose) {
+            recentred = B->link.recentre;
+            centre(&head);
+            say("centred from the menu");
         }
 
         uint64_t display = 0;

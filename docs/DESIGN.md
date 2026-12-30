@@ -135,7 +135,7 @@ Both need the matrices of the scene, which one function makes for each camera an
   file (`CASScaling`, `CopyImageWithDepth`). Without the program it would leave that step out and say nothing, so the scripts
   look for both and leave out the ways that need them if there is none. The game itself draws at 97% on a PS5 with
   its high frame rate option.
-- **Blending.** It is on with `AntiAliasing` TAA or FXAA+TAA; FXAA turns it off.
+- **Blending.** It is on with `AntiAliasing` TAA or FXAA+TAA; FXAA turns it off. How much of it: see below.
 
 This was version 5, with five ways of drawing to compare. On the console all of them looked double in the same way: also the
 ones that take nothing from the frame before, and one that was drawn for a head that does not move. So the cause that is
@@ -166,6 +166,42 @@ it was for the second one, while the eye goes on following it. It looks double, 
   (`+0x178` of the output is written right before). Above 90% of the time there is, or with frames missing, the
   picture gets smaller. The report has all of it: `times:`, `pace:` and `way N`.
 
+Seen on a PS5 Pro with 14.23 (version 6): 90 pictures per second, 900 of every 900 at their refresh and none twice, with the
+graphics chip busy for 5.6 of the 11.1 ms at 70%. Things no longer look double. What was left was slight, on some edges, and
+looked like shadows or lights.
+
+## What was left of the trail
+
+- **The blending.** `TemporalAA` of the game's camera is 4 (`Strong`): each picture is 97 parts of the ones before and 3 of the
+  new one. Whatever the game cannot follow from one frame to the next, such as the edge of a shadow or a light that moves,
+  takes some thirty frames to go away. In the newer games of the engine that do have a VR mode it is 90 and 10. The scripts ask
+  for that (`Manual`, `AntiAliasingBlendRate` 10, `Sharpness` 0.333), and the menu has one with less, 75 and 25 (rate 4),
+  and one without any. What the game had comes back in menus and films.
+- **Reflections of what is on the screen** (`SSRSetting`) are off: each eye has another screen, and they need many frames to
+  settle.
+- **The first size** is 90% and not 70%, since there was time left. It goes down as before if the chip cannot keep the pace.
+
+## Stage 4: first person and a menu
+
+- **Where the eyes are.** 7 cm above and in front of the character's joint `head`, which is where the neck ends. The joint goes up
+  and down and to the sides with each step, and that makes people sick, so its place in the body is smoothed (0.4 s); the place
+  of the body is not. The direction is still the one of the game's camera, so the stick turns and aims as always. Only what is
+  drawn changes: the game goes on with its own camera behind the character.
+- **The head.** The meshes of the face, of the hair and of what is worn on the head are not drawn (`DrawDefault`), but their
+  shadow is. The lamp with which the game lights what its camera looks at is off, because from there it would be on the forehead.
+- **From outside.** While the camera is of the type `ACTION`, when something grabs the character, it is seen in third person, and it
+  comes back by itself. On the way from one camera to another (`INTERPOLATION`) the view does not turn. The change is covered by a
+  few hidden pictures. The game's own VR modes do the same.
+- **Interfaces.** The ammunition and the texts go in front of the eyes, level. What the game draws over something (the
+  reticle, the icon of a door) is where it was worked out for the game's camera, so it is made smaller or bigger around the point
+  of the world that it is over, and looks as big as the game wants from the eyes. The place of an icon is the one of its object.
+- **The menu** (`core/menu.lua`) is made with the game's own rectangles and texts in an interface of ours, which borrows the file
+  of one of the game's. It floats where the player was looking when it opened. While it is open, and until the button that
+  closes it is let go, the game's own reading of the controller (`exe+0xad7280`) finds nothing in it; if the scripts stop, the
+  game hears the controller again after 120 readings. If the menu cannot be made, L3 and R3 change the camera, and a
+  notification says so.
+- **What the player chooses** goes to the loader as a line of the log with a number, and the loader writes it down.
+
 ## A block of video memory, given back twice
 
 Leaving the way of drawing with all the columns at full size crashed the game once, on the way to the big screen. The function that
@@ -178,10 +214,12 @@ Exit codes: 10 it was shown; 8 the game crashed; 11 the libraries do not see a P
 
 ## Open questions, in order
 
-1. **Whether nothing looks double** with a picture for each refresh, and whether the game holds 90 with two cameras.
-2. **Whether each picture goes with the right head.** Static analysis says so; the player can try the two before.
-3. **Who gives a block back twice**, if it happens again.
-4. **Memory** over a whole session with 256 MB less. Some minutes are no trouble.
+1. **What is left of the trail** with less blending, and whether the edges are good enough with it.
+2. **Whether the eyes are at the right place** for every character and with every costume, and which other cameras need
+   the view from outside.
+3. **The body** does not turn with the view while the character stands still, so looking down shows it to one side.
+4. **Who gives a block back twice**, if it happens again.
+5. **Memory** over a whole session with 256 MB less. Some minutes are no trouble.
 
 ## Safety rules
 

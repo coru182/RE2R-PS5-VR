@@ -38,8 +38,12 @@ build/core/prelude.o: build/core/prelude.c
 build/core.so: $(CORE_SRC:core/%.c=build/core/%.o) $(LUA_SRC:$(LUA)/%.c=build/core/%.o) build/core/prelude.o
 	$(LD) -shared -Bsymbolic -z norelro -z now -e core_frame -o $@ $^
 
-INSIDE := build/vr.so build/core.so core/scene.lua
-BLOBS := -DVR_SO='"build/vr.so"' -DCORE_SO='"build/core.so"' -DSCENE='"core/scene.lua"'
+# The scripts go together: what is inside the game first, so that the lines of its messages are the ones of its file.
+build/scripts.lua: core/scene.lua core/menu.lua
+	@mkdir -p build
+	cat core/scene.lua core/menu.lua > $@
+INSIDE := build/vr.so build/core.so build/scripts.lua
+BLOBS := -DVR_SO='"build/vr.so"' -DCORE_SO='"build/core.so"' -DSCENE='"build/scripts.lua"'
 re2vr.elf: src/loader.c src/plat_ps5.c src/bridge.S $(INSIDE) $(HEADERS)
 	$(CC) $(CFLAGS) $(BLOBS) -o $@ src/loader.c src/plat_ps5.c src/bridge.S
 
@@ -50,7 +54,7 @@ test: build/sim
 	sh tests/run.sh
 # With the game's own functions and types, for whoever has them (see tests/real.h): GAME=directory make real-test
 build/sim-hooks: src/loader.c src/bridge.S tests/sim.c tests/real.h tests/hooks.lua $(INSIDE) $(HEADERS)
-	$(HOST_CC) -std=gnu11 -g -O1 -Wall -Wextra -Isrc $(subst core/scene.lua,tests/hooks.lua,$(BLOBS)) -DHOOKS -DQUIET_S=5 -DNO_BLACK_BOX -o $@ src/loader.c src/bridge.S tests/sim.c -lpthread -lm -ldl
+	$(HOST_CC) -std=gnu11 -g -O1 -Wall -Wextra -Isrc $(subst build/scripts.lua,tests/hooks.lua,$(BLOBS)) -DHOOKS -DQUIET_S=5 -DNO_BLACK_BOX -o $@ src/loader.c src/bridge.S tests/sim.c -lpthread -lm -ldl
 real-test: build/sim build/sim-hooks
 	sh tests/run_real.sh
 
@@ -58,8 +62,9 @@ real-test: build/sim build/sim-hooks
 SCENE_SRC := tests/scene.c core/recore.c core/tdb.c core/eyes.c build/core/prelude.c $(LUA_SRC)
 build/scene: $(SCENE_SRC) $(CORE_HEADERS)
 	$(HOST_CC) -std=gnu11 -g -O1 -Wall -Icore -I$(LUA) -Isrc -D_GNU_SOURCE -o $@ $(SCENE_SRC) -lm
-scene-test: build/scene
-	build/scene $(TDB) core/scene.lua tests/scene.lua
+scene-test: build/scene build/scripts.lua
+	build/scene $(TDB) build/scripts.lua tests/scene.lua
+	build/scene $(TDB) build/scripts.lua tests/scene.lua person
 clean:
 	rm -rf *.elf build
 .PHONY: all test real-test scene-test clean

@@ -76,11 +76,17 @@ typedef struct {
     volatile uint32_t inside; /* the player asks to be inside the game */
     volatile uint32_t centre; /* moves every time the player asks for the view to be centred */
     volatile uint32_t change; /* and for the next way of drawing */
+    volatile uint32_t taps;   /* both sticks pressed and let go: moves each time, once the scripts listen */
+    volatile uint32_t pad[2]; /* the controller as the system gives it: its buttons; its sticks, a byte for each way */
+    uint32_t spanish;         /* the language of the player: from the loader */
+    uint32_t kept;            /* what the player chose in the menu another time, 0 if nothing: from the loader */
     float fov[4], gap;
     volatile uint32_t every;  /* microseconds between two of the pictures that it asks the game for */
     volatile uint32_t gpu;    /* microseconds that the GPU needs for one */
     /* from the scripts */
     volatile uint32_t slow;   /* the game cannot make one for each refresh: one for each two, at 120 Hz */
+    volatile uint32_t listen; /* set in every frame: that tap is for them, to open their menu */
+    volatile uint32_t recentre; /* moves every time the view has to be centred */
     Shot shot[N_SHOTS];
 } Link;
 

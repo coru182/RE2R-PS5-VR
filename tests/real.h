@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* HOOKS (build/sim-hooks, with tests/hooks.lua as its scene): the six functions of core/eyes.c are taken over for real
+/* HOOKS (build/sim-hooks, with tests/hooks.lua as its scene): the seven functions of core/eyes.c are taken over for real
  * and called from several threads while the loader writes the jumps, while the scripts use them and while it all goes back.
  * GAME=directory: with the executable's segments (seg<address>.bin, from a copy that is already decrypted) and
  * tdb_viva.bin, a copy of its type database taken on a console, the script core starts in the simulator with the
@@ -38,8 +38,8 @@ static void e_locals(void *c) { (void)c; if (within != 1) real_bad++; }
 /* ---- HOOKS */
 #define CAMERA 0x123400000000ull
 #define WRONG(c) do { if (!(c)) { if (real_bad++ < 10) printf("WRONG real.h:%d: %s\n", __LINE__, #c); } } while (0)
-enum { N_REAL = 6 };
-static const uint64_t real_at[N_REAL] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT, F_GIVE_BACK_AT};
+enum { N_REAL = 7 };
+static const uint64_t real_at[N_REAL] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT, F_GIVE_BACK_AT, F_INPUT_AT};
 static uint8_t real_head[N_REAL][8];
 static uint64_t real_gui[3]; /* a panel, a hidden one and one on a texture */
 static volatile long real_drawn[3], real_calls;
@@ -140,6 +140,33 @@ static void real_memory(bool ours) {
     WRONG(used == 2000);
     real_again++;
 }
+/* The controller: while the scripts say so, the game reads nothing in it, and only for as long as they go on saying it. */
+static uint8_t real_unit[0x100], real_pad[0x200];
+static long real_quiet[2]; /* times that they said it and that they did not */
+static bool real_heard;
+static void e_input(void *context, const uint8_t *unit) {
+    static const uint16_t fields[][2] = {{0xd0, 4}, {0xd8, 4}, {0xdc, 4}, {0xe0, 4}, {0x1a0, 0x48}};
+    int ours = 0, others = 0;
+    WRONG(context == (void *)88 && unit == real_unit);
+    for (int i = 0; i < (int)sizeof real_pad; i++) {
+        bool field = false;
+        for (int k = 0; k < 5; k++) field = field || (i >= fields[k][0] && i < fields[k][0] + fields[k][1]);
+        if (field) ours += real_pad[i] == 0xAB; else others += real_pad[i] == 0xAB;
+    }
+    WRONG(others == (int)sizeof real_pad - 0x58 && (ours == 0 || ours == 0x58));
+    real_heard = ours != 0;
+}
+static void real_controller(void) {
+    int heard = 0;
+    for (int i = 0; i < 130; i++) {
+        memset(real_pad, 0xAB, sizeof real_pad);
+        ((void (*)(void *, const uint8_t *))(uintptr_t)(addr(G) + F_INPUT_AT))((void *)88, real_unit);
+        heard += real_heard;
+        WRONG(!heard || real_heard);
+    }
+    WRONG(heard == 130 || heard == 10);
+    real_quiet[heard == 130]++;
+}
 static void real_call(bool eyes) {
     for (int k = 0; k < 24; k++) real_scene(k % 3, k / 3 & 1, k / 6 & 1, k < 12, eyes);
     float m[16], out[36];
@@ -164,6 +191,7 @@ static void real_drawing_time(void) { /* between the scripts' BeginRendering and
     if (G[F_SCENE_AT] != 0xE9) { since = 0; return; }
     if (++since < 10 || !said_now()) return;
     real_memory(true);
+    real_controller();
     pthread_t t[3];
     for (int i = 0; i < 3; i++) pthread_create(&t[i], NULL, real_drawer, NULL);
     for (int i = 0; i < 3; i++) ((void (*)(uint64_t, void *))(uintptr_t)(addr(G) + F_GUI_DRAW_AT))(real_gui[i], (void *)77);
@@ -202,6 +230,9 @@ static void real_functions(void) {
     static const uint8_t undo[5] = {0x41, 0x5E, 0x41, 0x5F, 0x5D}; void *draw = (void *)e_draw;
     uint8_t rest[17]; memcpy(rest, undo, 5); rest[5] = 0x48; rest[6] = 0xB8; memcpy(rest + 7, &draw, 8); rest[15] = 0xFF; rest[16] = 0xE0;
     memcpy(G + F_GUI_DRAW_AT + 8, rest, sizeof rest);
+    draw = (void *)e_input; memcpy(rest + 7, &draw, 8); /* the same for the controller */
+    memcpy(G + F_INPUT_AT + 8, rest, sizeof rest);
+    const uint64_t pad = addr(real_pad); memcpy(real_unit + UNIT_PAD, &pad, 8);
     for (int i = 0; i < 3; i++) {
         uint8_t *gui = calloc(1, 0x400), *view = calloc(1, 0x400); const uint32_t outputs = 1; const float size[2] = {1920, 1080}; const uint64_t p = addr(view), texture = i == 2;
         memcpy(gui + GUI_OBJECT, &v, 8); memcpy(gui + GUI_VIEW, &p, 8); memcpy(gui + GUI_OUTPUTS, &outputs, 4); memcpy(gui + GUI_TARGET, &texture, 8);

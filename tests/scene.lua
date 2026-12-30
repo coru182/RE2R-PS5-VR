@@ -51,6 +51,18 @@ function type_object(name)
     if not types[name] then types[name] = new("System.RuntimeType", { of = name }) end
     return types[name].at
 end
+local pieces, texts = {}, {}
+function new_piece(name) -- of an interface: without a name of its own, as the game gives them
+    local o = new(name, { piece = true })
+    sim.poke(o.at, 0x10, 0) sim.poke4(o.at, 0x50, 0x41)
+    pieces[#pieces + 1] = o
+    return o.at
+end
+function new_text(s) local o = new("System.String", { text = s }) texts[o.at] = s return o.at end
+function field(a, name) -- nil: it has no such field
+    local all = O[a] and O[a].fields
+    return all and (all[name] and all[name].at or 0)
+end
 local folder = new("via.Folder")
 local function object(name)
     local go = new("via.GameObject", { name = name, parts = {}, valid = true, draw = true })
@@ -71,7 +83,9 @@ local function part(go, type) for _, x in ipairs(go.parts) do if x.type == type 
 local M = {}
 local cam_system, main_go
 local created, destroyed, primary = {}, {}, nil
-M["via.SceneManager"] = { get_MainView = function() return new("via.SceneView").at end }
+local scene_now, in_scene = new("via.Scene"), {}
+M["via.SceneManager"] = { get_MainView = function() return new("via.SceneView").at end, get_CurrentScene = function() return scene_now.at end }
+M["via.Scene"] = { findGameObject = function(_, name) return in_scene[name] and in_scene[name].at end }
 M["via.SceneView"] = { get_PrimaryCamera = function() return part(primary or main_go, "via.Camera").at end }
 M["via.Component"] = { get_GameObject = function(o) return o.go.at end }
 M["via.GameObject"] = {
@@ -83,7 +97,7 @@ M["via.GameObject"] = {
     destroy = function(_, go) local o = O[go:get_address()] check(o.valid, "destroyed twice") o.valid = false destroyed[#destroyed + 1] = o end,
     set_DrawSelf = function(o, v) o.draw = v end,
 }
-M["via.Transform"] = { get_Joints = function(o) return list_of(o.joints) end }
+M["via.Transform"] = { get_Joints = function(o) return list_of(o.joints) end, get_Position = function(o) return (o.pos or V3(0, 0, 0)) * 1 end, getJointByName = function(o, name) return o.named and o.named[name] and o.named[name].at end }
 M["via.Joint"] = {
     get_Valid = function(o) return o.go.valid end,
     get_Position = function(o) return o.base.pos + o.base.turn * o.pos end, get_Rotation = function(o) return o.base.turn * o.turn end,
@@ -91,8 +105,41 @@ M["via.Joint"] = {
     set_Position = function(o, v) o.pos = o.base.turn:inverse() * (v - o.base.pos) end, set_Rotation = function(o, v) o.turn = o.base.turn:inverse() * v end,
     set_LocalPosition = function(o, v) o.pos = v * 1 end, set_LocalRotation = function(o, v) o.turn = v * 1 end,
 }
+-- An interface has its pieces some frames after it knows which file they are in. Two pieces with the same name do not go together, nor does one without it.
+local function give_view(g, go, o)
+    local view = new("via.gui.View", { children = {} })
+    g.view = view
+    sim.poke(g.at, 0x10, go.at) sim.poke(g.at, 0x78, view.at) sim.poke4(g.at, 0x50, g.outputs or 1)
+    sim.poke(g.at, 0x40, o and o.texture and 1 or 0)
+    sim.poke4(view.at, 0x1d8, o and o.world and 1 or 0)
+    sim.pokef(view.at, 0x1e0, 1920.0) sim.pokef(view.at, 0x1e4, 1080.0)
+end
+M["via.gui.GUI"] = {
+    set_RenderOutputID = function(o, v) o.outputs = v end,
+    set_Asset = function(o, v)
+        give_view(o, o.go)
+        o.waits, o.props.Asset = 2, v:get_address()
+        for i = 1, 3 do o.view.children[i] = new("via.gui.Panel", { next_in = o.view.children, i = i }) end
+    end,
+    get_Ready = function(o) o.waits = o.waits - 1 return o.waits < 0 end,
+    get_View = function(o) return o.view.at end,
+}
+local function child(l, i) return l[i] and l[i].at end
+M["via.gui.TransformObject"] = {
+    get_Child = function(o) return child(o.children, 1) end,
+    addChild = function(o, p)
+        p = O[p:get_address()]
+        local name = sim.peek4(p.at, 0x10) | sim.peek4(p.at, 0x14) << 32
+        for _, c in ipairs(o.children) do if c.name == name then return false end end
+        if not texts[name - 0x14] or sim.peek4(p.at, 0x50) & 0x40 ~= 0 then return false end
+        p.name, p.next_in, p.i = name, o.children, #o.children + 1
+        o.children[p.i] = p
+        return true
+    end,
+}
+M["via.gui.PlayObject"] = { get_Next = function(o) return child(o.next_in, o.i + 1) end }
 M["via.render.RenderOutput"] = { Cut = function(o) o.cuts = (o.cuts or 0) + 1 end }
-local renderer = new("via.render.RenderConfig", { props = { RenderingMethod = 2, AntiAliasing = 1, SharpnessSetting = 0, LensDistortionSetting = 0, TransparentBufferQuality = 3, MotionBlurEnable = true, DepthOfFiledEnable = true, ChromaticAberration = false, FilmGrainEnable = true, LensFlareEnable = true, ShadowQuality = 3, AOSetting = 1 } })
+local renderer = new("via.render.RenderConfig", { props = { SSRSetting = 1, RenderingMethod = 2, AntiAliasing = 1, SharpnessSetting = 0, LensDistortionSetting = 0, TransparentBufferQuality = 3, MotionBlurEnable = true, DepthOfFiledEnable = true, ChromaticAberration = false, FilmGrainEnable = true, LensFlareEnable = true, ShadowQuality = 3, AOSetting = 1 } })
 local used_memory = 1000
 M["via.render.Renderer"] = { get_RenderConfig = function() return renderer.at end, get_UsedVramSize64 = function() return used_memory << 20 end, get_VramSize64 = function() return 4096 << 20 end }
 local fail -- a method that fails now
@@ -114,6 +161,7 @@ function called(type, name, at, returns, ...)
         if v == nil and returns:find("^via%.vec") then v = ({ ["via.vec2"] = Vector2f, ["via.vec3"] = Vector3f, ["via.vec4"] = Vector4f })[returns].new(1, 2, 3, 4) end
         if v == nil and sdk.find_type_definition(returns) and sdk.find_type_definition(returns):get_parent_type() and sdk.find_type_definition(returns):get_parent_type():get_full_name() == "System.Enum" then v = 0 end
         if type == "System.table" then v = v.at end
+        if returns == "System.Single" then v = v + 0.0 end
         return v
     end
     if set then
@@ -151,7 +199,7 @@ local function game_camera(name)
     local cam = add(go, "via.Camera", { FOV = 50.0, AspectRatio = 1.7777778, VerticalEnable = true, NearClipPlane = 0.05, FarClipPlane = 900.0 })
     go.transform.joints[1].pos, go.transform.joints[1].turn = V3(0, 0.1, 0), Y(0)
     add(go, "via.render.RenderOutput", { RenderOutputID = 31, ManualAspectUse = false, Region = rect(0.0, 0.0, 1.0, 1.0), ImageQuality = 0.75, HorizontalScreenScale = 1.0, Interleave = true })
-    local tone = add(go, "via.render.ToneMapping", { Vignetting = 0, EV = 0.5 })
+    add(go, "via.render.ToneMapping", { Vignetting = 0, EV = 0.5, TemporalAA = 4, AntiAliasingBlendRate = 32.0, Sharpness = 0.5 })
     local color, blur, grain, bend = new("via.render.LDRColorCorrect"), new("via.render.LDRRadialBlur", { props = { Enabled = true } }), new("via.render.LDRFilmGrain", { props = { Enabled = true } }), new("via.render.LDRLensDistortion", { props = { Enabled = false } })
     local ldr = add(go, "via.render.LDRPostProcess", { Enabled = true, ColorCorrect = color.at, RadialBlur = blur.at, FilmGrain = grain.at, LensDistortion = bend.at })
     add(go, "via.render.SSAOControl", { Enabled = true })
@@ -163,14 +211,10 @@ end
 -- An interface on the screen, or in the world, or on a texture.
 local function interface(name, behaviour, o)
     local go = object(name)
-    local g = add(go, "via.gui.GUI")
+    local g = add(go, "via.gui.GUI", { Asset = new("via.gui.GUIResourceHolder").at, Segment = 7 })
     if behaviour then add(go, behaviour) end
-    local view = new("via.gui.View")
-    g.view, g.name = view, name
-    sim.poke(g.at, 0x10, go.at) sim.poke(g.at, 0x78, view.at) sim.poke4(g.at, 0x50, 1)
-    sim.poke(g.at, 0x40, o and o.texture and 1 or 0)
-    sim.poke4(view.at, 0x1d8, o and o.world and 1 or 0)
-    sim.pokef(view.at, 0x1e0, 1920.0) sim.pokef(view.at, 0x1e4, 1080.0)
+    g.name = name
+    give_view(g, go, o)
     if o and o.mesh then add(go, "via.render.Mesh") end
     return g
 end
@@ -205,10 +249,14 @@ local function clock()
     local gpu = GPU * (0.4 + 0.6 * (q / 0.7) ^ 2)
     sim.pace(math.floor(math.max(every, gpu, CPU)), math.floor(gpu), every)
 end
-local function second() for _, g in ipairs(created) do if g.valid then return g end end end
+local function second() for _, g in ipairs(created) do if g.valid and g.name == "re2vr_right_eye" then return g end end end
+local function nothing() end
+local the_game, seen = nothing, nothing -- what the game does before it draws, and a look at how things are then
 local function frame() -- one of the game's
+    the_game()
     local game_sees = camera_now(main_go)
     sim.fire("pre:BeginRendering")
+    seen()
     R = { n = number, main = camera_now(main_go), guis = {} }
     local s = second()
     if s and part(s, "via.render.RenderOutput") then
@@ -242,7 +290,7 @@ local function frame() -- one of the game's
         local p = sim.projection(part(main_go, "via.Camera").at)
         check(p[1] == 100 and p[6] == 105 and sim.mirror(part(main_go, "via.Camera").at)[9] == 324, "a projection changed outside of the drawing")
     end
-    if sim.hooks(true, no_scenes) == 6 then hooked = true end
+    if sim.hooks(true, no_scenes) == 7 then hooked = true end
 end
 local function frames(k) for _ = 1, k do frame() end end
 local function look_from(x, y, z, yaw, pitch)
@@ -251,6 +299,276 @@ local function look_from(x, y, z, yaw, pitch)
     b.pos = V3(x, y, z) - b.turn * main_go.transform.joints[1].pos
 end
 local function play(on) flow.props.IsInGameNotPause = on end
+
+-- The quality goes both ways from the one that most of this starts with. The last part starts with the real one.
+local AS_IT_IS, times = SCENE, nil
+SCENE, times = SCENE:gsub("{ quality = 0%.9", "{ quality = 0.7")
+check(times == 2, "the quality of the first two ways")
+
+---------------------------------------------------------------- how things are
+local function drawn_as(quality, half, method, smooth, what, sharp)
+    for k, e in pairs({ left = R.main, right = R.second }) do
+        check(e and abs(e.quality - quality) < 1e-6 and e.half == half, "%s: %s at %s, half %s", what, k, tostring(e and e.quality), tostring(e and e.half))
+    end
+    check(R.method == method and R.smooth == smooth and R.sharp == (sharp or 0), "%s: method %s, anti-aliasing %s, sharpness %s", what, tostring(R.method), tostring(R.smooth), tostring(R.sharp))
+end
+local function tone_is(mode, rate, sharp, what)
+    for k, go in pairs({ left = main_go, right = second() }) do
+        local p = part(go, "via.render.ToneMapping").props
+        check(p.TemporalAA == mode and abs(p.AntiAliasingBlendRate - rate) < 1e-6 and abs(p.Sharpness - sharp) < 1e-6, "%s: %s blends as %s, %s, %s", what, k, tostring(p.TemporalAA), tostring(p.AntiAliasingBlendRate), tostring(p.Sharpness))
+    end
+end
+local function on_the_screen(what)
+    local m = R.main
+    check(m.region == "0 0 1 1" and m.id == 31 and m.manual == false, "%s: the game's picture is not whole: %s, output %s", what, m.region, tostring(m.id))
+    check(m.quality == 0.75 and m.half == true and R.method == 2 and R.smooth == 1 and R.sharp == 0, "%s: its way of drawing: %s, half %s, method %s, anti-aliasing %s, sharpness %s", what, tostring(m.quality), tostring(m.half), tostring(R.method), tostring(R.smooth), tostring(R.sharp))
+    check(m.fov == 50 and same_turn(m.turn, main_go.transform.joints[1].base.turn, what) == nil, "%s: its camera moved", what)
+    check(not R.second or not R.second.draw and R.second.region == "0 0 0 0", "%s: the other eye still draws", what)
+    check(part(main_go, "via.render.MotionBlur").props.Enabled == true and part(main_go, "via.render.SSAOControl").props.Enabled == true and part(main_go, "via.render.DepthOfField").props.Enabled == false, "%s: effects", what)
+    local tone = part(main_go, "via.render.ToneMapping").props
+    check(tone.Vignetting == 0, "%s: dark corners", what)
+    check(tone.TemporalAA == 4 and tone.AntiAliasingBlendRate == 32 and tone.Sharpness == 0.5, "%s: it blends as %s, %s, %s", what, tostring(tone.TemporalAA), tostring(tone.AntiAliasingBlendRate), tostring(tone.Sharpness))
+end
+local function finish() -- what the script asked for exists in the game
+    for _, group in ipairs({ "methods not found", "types not found", "fields not found", "unimplemented API", "game calls", "game field reads", "unsupported ValueType fields", "avisos", "warnings", "errors in events", "could not create" }) do
+        for k, times in pairs(sim.stats()[group] or {}) do check(k:find(":get_Enabled$"), "%s: %s (%d)", group, k, times) end -- not every component has that one
+    end
+    return bad
+end
+
+---------------------------------------------------------------- the other part of the test: the eyes of the character, and the menu
+local function person()
+    -- Whom the player plays: 1.6 m from the floor to the joint of the head, which leans a little to the front.
+    local hero = object("pl0000")
+    local neck = V3(0, 1.6, -0.05)
+    hero.transform.pos = V3(20, 1, 30)
+    local head_joint = new("via.Joint", { go = hero, pos = V3(0, 0, 0), turn = Y(0), base = { pos = V3(0, 0, 0), turn = Y(0) } })
+    hero.transform.named = { head = head_joint }
+    local function stand(place, off) hero.transform.pos, head_joint.pos = place, place + (off or neck) end
+    stand(V3(20, 1, 30))
+    local function mesh(name) local go = object(name) return add(go, "via.render.Mesh", { DrawDefault = true, DrawShadowCast = true }) end
+    local face, hair, hat, body = mesh("face"), mesh("hair"), mesh("hat"), mesh("body")
+    local dress = add(hero, "app.ropeway.survivor.SurvivorCostumeChanger", { Face = face.at, Hair = hair.at, AccessoryObject = hat.go.at, Body = body.at })
+    singles["app.ropeway.PlayerManager"] = new("app.ropeway.PlayerManager", { props = { CurrentPlayer = hero.at } })
+    local lamp = object("SweetLight")
+    lamp.props.DrawSelf = true
+    M["via.GameObject"].get_DrawSelf = function(o) return o.draw end
+    local lights = new("System.Array", { list = { new("app.ropeway.SweetLightManager.Context", { fields = { RefController = add(lamp, "app.ropeway.SweetLightController") } }), new("app.ropeway.SweetLightManager.Context", { fields = {} }) } })
+    singles["app.ropeway.SweetLightManager"] = new("app.ropeway.SweetLightManager", { fields = { ContextList = lights } })
+    local function headless(yes, what)
+        for k, v in pairs({ face = face, hair = hair, hat = hat }) do check(v.props.DrawDefault == not yes and v.props.DrawShadowCast == true, "%s: the %s is %s", what, k, v.props.DrawDefault and "drawn" or "not drawn") end
+        check(body.props.DrawDefault == true, "%s: the body is not drawn", what)
+        check(lamp.draw == not yes, "%s: the lamp is %s", what, lamp.draw and "on" or "off")
+    end
+    -- An icon over a door, one whose object stays at the origin, and the first one of the interfaces, whose file the menu borrows.
+    local door = interface("Gui_Door", "app.ropeway.gui.FloatIconBehavior")
+    local lost = interface("Gui_Lost", "app.ropeway.gui.CombatIconBehavior")
+    drawn_guis[#drawn_guis + 1] = door drawn_guis[#drawn_guis + 1] = lost
+    local donor = interface("GUI_RemainingBullet", "app.ropeway.gui.RemainingBulletBehavior")
+    donor.props.Asset = new("via.gui.GUIResourceHolder").at
+
+    local UP, FRONT = 0.07, 0.07
+    GPU = 8500 -- no room for a better picture
+    local kept, spanish = 0, false
+    local running = {}
+    local function start() -- the one before, if there is one, does nothing any more
+        local mine, was = { on = true }, {}
+        running.on, running = false, mine
+        for _, k in ipairs({ "on_frame", "on_script_reset", "on_pre_application_entry", "on_application_entry" }) do
+            was[k] = re[k]
+            re[k] = function(a, b)
+                local f = b or a
+                local function only() if mine.on then return f() end end
+                if b then was[k](a, only) else was[k](only) end
+            end
+        end
+        sim.kept(kept, spanish)
+        check(sim.load_script(SCENE, "scene.lua"), "the script does not load")
+        for k, f in pairs(was) do re[k] = f end
+    end
+    start()
+    rays.props.IsRayTracingOn = false
+    play(true) cam_system.props.BusyCameraType = KIND.PLAYER
+    -- The game's camera is 1.8 m behind and 0.5 m to the right, looking to -z, a little down.
+    look_from(20.5, 2.7, 31.8, 0, -10)
+    frames(80)
+    check(R.show == vr.INSIDE and said("seen with the eyes of the character"), "it is not in first person: %s", tostring(R.show))
+    local function between() return (R.main.pos + R.second.pos) * 0.5 end
+    local function at_eyes(x, y, z, turn, what, eps) same3(between(), x, y, z, what, eps) same_turn(R.main.turn, turn, what .. ", turn") same_turn(R.second.turn, turn, what .. ", right turn") end
+    at_eyes(20, 1 + 1.6 + UP, 30 - 0.05 - FRONT, Y(0), "in first person")
+    same3(R.second.pos - R.main.pos, 0.06, 0, 0, "between the eyes")
+    headless(true, "in first person")
+    -- The head of the player moves in the room: 10 cm to the right, 20 forward and 5 up, and looks to the left. The view was centred looking to 20.
+    local right, front = Y(20) * V3(1, 0, 0), Y(20) * V3(0, 0, -1)
+    head.pos, head.turn = V3(0.5, 1.2, 0.3) + right * 0.1 + front * 0.2 + V3(0, 0.05, 0), Y(65)
+    wear() frame()
+    at_eyes(20.1, 2.72, 29.68, Y(45), "the head moves")
+    head.pos, head.turn = V3(0.5, 1.2, 0.3), Y(20) wear() frame()
+    -- The stick turns the game's camera around the character: the eyes stay over its body, and look there.
+    look_from(18.2, 2.7, 30.5, -90, 15) frame()
+    at_eyes(20 + FRONT, 2.67, 29.95, Y(-90), "turned with the stick")
+    look_from(20.5, 2.7, 31.8, 0, -10) frame()
+    -- Each step moves the head 3 cm up and down, three times per second: almost nothing of it is left. What lasts stays.
+    local least, most = 100, -100
+    for k = 1, 270 do
+        stand(V3(20, 1, 30 - k * 0.015), neck + V3(0, 0.03 * math.sin(k / 90 * 3 * 2 * math.pi), 0))
+        frame()
+        local p = between()
+        same(p.z, 30 - k * 0.015 - 0.05 - FRONT, "walking", 1e-3)
+        if k > 90 then least, most = math.min(least, p.y), math.max(most, p.y) end
+    end
+    check(most - least < 0.012 and most - least > 0.001, "the steps move the view %.4f m", most - least)
+    stand(V3(20, 1, 30), neck) frame()
+    at_eyes(20, 2.67, 29.88, Y(0), "back at once: it is far", 0.02)
+    stand(V3(20, 1, 30), V3(0, 1.2, -0.3)) frame()
+    check(between().y > 2.6, "it bends down at once") frames(250)
+    at_eyes(20, 1 + 1.2 + UP, 30 - 0.3 - FRONT, Y(0), "bent down", 2e-3)
+    stand(V3(20, 1, 30), neck) frames(400)
+
+    -- Interfaces: what is on the screen goes in front of the eyes, level. What is over something of the scene, over it, as big as the game's camera sees it.
+    local function pixel(m, x, y) return V3(m[1] * x + m[5] * y + m[13], m[2] * x + m[6] * y + m[14], m[3] * x + m[7] * y + m[15]) end
+    local h, w = math.tan(math.rad(25)), math.tan(math.rad(25)) * 1.7777778
+    local m = R.guis.Gui_Bullets[7]
+    same3(pixel(m, 960, 540), 20, 2.67, 29.88 - 2, "the bullets", 2e-3) same3(pixel(m, 0, 0), 20 - 1.6 * w, 2.67 + 1.6 * h, 27.88, "the bullets, top left", 2e-3)
+    local eye, cam, look = V3(20, 2.67, 29.88), V3(20.5, 2.7, 31.8), X(-10)
+    local function on_thing(name, p, what) -- the game draws it at the pixel where its camera sees p, 100 pixels wide
+        local v = look:inverse() * (p - cam)
+        local x, y = 960 + v.x / -v.z / w * 960, 540 - v.y / -v.z / h * 540
+        local m = R.guis[name][7]
+        same3(pixel(m, x, y), p.x, p.y, p.z, what .. ": its place", 5e-3)
+        local size = (pixel(m, x + 50, y) - pixel(m, x - 50, y)):length()
+        same(size / (p - eye):length(), 100 / 960 * w * -v.z / (p - cam):length(), what .. ": its size", 1e-3)
+    end
+    door.go.transform.pos = V3(20.3, 2.1, 28.2)
+    frames(3) on_thing("Gui_Door", V3(20.3, 2.1, 28.2), "the icon of a door")
+    local ahead = cam + look * V3(0, 0, -1) * ((eye - cam):dot(look * V3(0, 0, -1)) + 1)
+    on_thing("Gui_Lost", ahead, "an icon that does not say where")
+    local hit = ValueType.new(sdk.find_type_definition("System.Nullable`1<via.vec3>"))
+    local target = cam + look * V3(0, 0, -6)
+    hit:set_field("_HasValue", true) hit:set_field("_Value", target)
+    cam_system.props.IsHitViewTerrain, cam_system.props.HitViewTerrainPosition = true, hit
+    frames(80) on_thing("Gui_Reticle", target, "the reticle")
+    door.go.valid = false frames(3) door.go.valid = true
+
+    -- When something grabs the character, the view goes out. On the way there, it does not turn.
+    cam_system.props.BusyCameraType = KIND.INTERPOLATION look_from(22, 2, 30, 70) frames(3)
+    at_eyes(20, 2.67, 29.88, Y(0), "on its way to another camera", 1e-3)
+    cam_system.props.BusyCameraType = KIND.ACTION look_from(23, 2, 30, 90) frames(2)
+    check(R.show == vr.NOTHING, "the change is seen") same3(between(), 23, 2, 30, "grabbed") same_turn(R.main.turn, Y(90), "grabbed") headless(false, "grabbed")
+    frames(10) check(R.show == vr.INSIDE, "it stays hidden while it is grabbed")
+    cam_system.props.BusyCameraType = KIND.INTERPOLATION look_from(21, 2, 31, 40) frames(5) same3(between(), 21, 2, 31, "on its way back")
+    cam_system.props.BusyCameraType = KIND.PLAYER look_from(20.5, 2.7, 31.8, 0, -10) frames(2)
+    check(R.show == vr.NOTHING, "the change back is seen") frames(10) check(R.show == vr.INSIDE, "it stays hidden") at_eyes(20, 2.67, 29.88, Y(0), "free again", 1e-3) headless(true, "free again")
+    -- In a menu of the game everything is as it was. Other clothes: the new head goes away too, and the old one comes back.
+    gui.props.IsGuiOpen = true frames(3) headless(false, "in a menu of the game") gui.props.IsGuiOpen = false frames(30) headless(true, "after a menu of the game")
+    local before = hair
+    hair = mesh("other hair") dress.props.Hair = hair.at frames(2) headless(true, "with other hair")
+    -- The game says in every frame that the face has to be drawn, and has another lamp in another place.
+    local drawn = {}
+    the_game, seen = function() face.props.DrawDefault = true end, function() drawn[#drawn + 1] = face.props.DrawDefault end
+    frames(3) check(#drawn == 3 and not drawn[1] and not drawn[2] and not drawn[3], "the game draws the face again") the_game, seen = nothing, nothing
+    local first_lamp = lamp
+    lamp = object("SweetLight 2") lamp.draw = true
+    lights.list[3] = new("app.ropeway.SweetLightManager.Context", { fields = { RefController = add(lamp, "app.ropeway.SweetLightController") } }) frames(31) headless(true, "with another lamp") check(first_lamp.draw == false, "the first lamp is on again")
+    head.inside = false wear() frames(10) headless(false, "on the big screen") check(first_lamp.draw == true, "the first lamp stays off") check(before.props.DrawDefault == true, "the hair of before stays hidden") head.inside = true wear() frames(30)
+    -- Another character, and one that goes away with the scene.
+    local other = object("pl1000")
+    other.transform.pos = V3(5, 0, 5)
+    other.transform.named = { head = new("via.Joint", { go = other, pos = V3(5, 1.5, 5), turn = Y(0), base = { pos = V3(0, 0, 0), turn = Y(0) } }) }
+    singles["app.ropeway.PlayerManager"].props.CurrentPlayer = other.at
+    look_from(5, 1.6, 7, 0) frames(3) at_eyes(5, 1.5 + UP, 5 - FRONT, Y(0), "another character") check(face.props.DrawDefault == true and hair.props.DrawDefault == true, "the first character has no head")
+    other.valid = false frames(2) same3(between(), 5, 1.6, 7, "without a character") check(errors_of == nil and R.show ~= nil, "it fails without a character")
+    singles["app.ropeway.PlayerManager"].props.CurrentPlayer = hero.at look_from(20.5, 2.7, 31.8, 0, -10) frames(20) at_eyes(20, 2.67, 29.88, Y(0), "the first one again", 1e-3)
+
+    ---------------------------------------------------------------- the menu
+    local TAPPED, CROSS, CIRCLE, L, RI, U, D = 6, 0x4000, 0x2000, 0x80, 0x20, 0x10, 0x40
+    local asked = sim.pad()
+    local board
+    local function pad(b, x, y, k) sim.pad(b, x or 0, y or 0) frames(k or 2) sim.pad(0) frames(1) end
+    local function tap() sim.pad(TAPPED) frames(3) sim.pad(0, 0, 0, true) frames(2) end
+    local function find_board() for _, g in ipairs(created) do if g.valid and g.name == "re2vr_menu" then return g end end end
+    local function open() board = find_board() return board ~= nil and board.draw == true end
+    local function reads(s, times) -- some text that is seen says it; times: so many of them, not one more
+        local k = 0
+        for _, p in ipairs(pieces) do if p.type == "via.gui.Text" and p.props.Visible ~= false and p.i and (p.props.Message or ""):find(s, 1, true) then k = k + 1 end end
+        return times and k == times or not times and k > 0
+    end
+    local function deaf() local all, none = sim.input() check(all ~= none, "the game hears some of the controller") return none end
+    -- Without the interface that it borrows, the camera changes at once.
+    local from = #lines
+    frames(100) check(not find_board(), "a menu without a file") check(select(3, sim.pad()) == true, "the taps are not for the scripts")
+    tap() frames(170) check(not said("@third", from) and not deaf(), "it does not wait for the menu") frames(30) check(said("@third", from) and said("@keep", from), "the player does not know of the change") same3(between(), 20.5, 2.7, 31.8, "changed without a menu") headless(false, "changed without a menu")
+    tap() frames(200) check(said("@first", from), "nor of the one back") at_eyes(20, 2.67, 29.88, Y(0), "and back without a menu", 1e-3)
+    in_scene.GUI_RemainingBullet = donor.go
+    frames(60)
+    local gui_of = part(find_board(), "via.gui.GUI")
+    drawn_guis[#drawn_guis + 1] = gui_of gui_of.name = "menu"
+    check(not open() and gui_of.props.Asset == donor.props.Asset and gui_of.props.Segment == 7, "the board is not ready, or it is seen")
+    for _, p in ipairs(gui_of.view.children) do check(p.type ~= "via.gui.Panel" or p.props.ForceInvisible == true, "the interface that it borrows is seen") end
+    check(not deaf(), "the game does not hear the controller")
+    head.pos, head.turn = V3(0.5, 1.2, 0.3) + right * 0.1, Y(50) wear() -- 10 cm to the right, looking 30 degrees to the left
+    tap()
+    check(open() and reads("Camera") and reads("<  First person  >") and reads("Centre the view") and reads("through the eyes"), "the menu does not open")
+    check(deaf(), "the game hears the controller while the menu is open")
+    local function board_at(what)
+        local m, c = R.guis.menu[7], V3(20.1, 2.67, 29.88) + Y(30) * V3(0, 0, -1.5)
+        same3(pixel(m, 960, 540), c.x, c.y, c.z, what, 3e-3)
+        local a = c + Y(30) * V3(-0.83 * 1.5 * 0.75, 0.467 * 1.5 * 0.75, 0)
+        same3(pixel(m, 0, 0), a.x, a.y, a.z, what .. ", top left", 3e-3)
+    end
+    board_at("the menu is where the player looks") head.turn = Y(-40) wear() frames(3) board_at("the menu does not follow the head") head.pos, head.turn = V3(0.5, 1.2, 0.3), Y(20) wear()
+    -- First or third person.
+    from = #lines
+    pad(RI) check(reads("<  Third person  >") and said("@keep 87", from) == nil and said("@keep", from), "it does not change to third person") frames(12)
+    same3(between(), 20.5, 2.7, 31.8, "in third person, with the menu") check(open(), "the menu closes with a change")
+    pad(L) frames(12) check(reads("<  First person  >"), "it does not change back") at_eyes(20, 2.67, 29.88, Y(0), "in first person again", 1e-3)
+    pad(0, 0.9) check(reads("<  Third person  >"), "the stick does not change it") pad(CROSS) check(reads("<  First person  >"), "nor does the cross") frames(12)
+    -- Where the head was does not count for the other camera: the player stays where the change found them.
+    head.pos = V3(0.5, 1.2, 0.3) + right * 0.3 wear() frames(2) at_eyes(20.3, 2.67, 29.88, Y(0), "30 cm to the right", 1e-3) pad(RI) frames(12) same3(between(), 20.5, 2.7, 31.8, "in third person, from there")
+    head.pos = V3(0.5, 1.2, 0.3) wear() pad(L) frames(12) at_eyes(20, 2.67, 29.88, Y(0), "in first person, from there", 1e-3)
+    -- The eyes: higher and to the front. Held, it goes on.
+    check(reads("you get free"), "the first help is not whole") pad(D) check(reads("<  +0 cm  >") and reads("higher or lower") and not reads("you get free") and reads("O: close", 1), "the height of the eyes") pad(RI) check(reads("<  +2 cm  >"), "2 cm") pad(RI, 0, 0, 90) check(reads("<  +18 cm  >") or reads("<  +20 cm  >") or reads("<  +16 cm  >"), "it does not go on while it is held") pad(RI, 0, 0, 200) check(reads("<  +30 cm  >"), "there is no end")
+    frames(3) at_eyes(20, 2.97, 29.88, Y(0), "30 cm higher", 1e-3) for _ = 1, 15 do pad(L) end check(reads("<  +0 cm  >"), "back to 0")
+    pad(D) pad(L) pad(L) check(reads("-4 cm"), "4 cm back") frames(3) at_eyes(20, 2.67, 29.92, Y(0), "4 cm back", 1e-3) pad(RI) pad(RI)
+    -- How much is blended.
+    pad(D) check(reads("<  Normal  >"), "smoothing") pad(RI) frames(20) check(reads("<  Little  >"), "a little") tone_is(1, 4, 0.2, "a little") drawn_as(0.7, false, 0, 1, "a little")
+    pad(RI) frames(20) check(reads("<  None  >"), "none") drawn_as(0.7, false, 0, 0, "none") pad(RI) frames(20) tone_is(1, 10, 0.333, "normal again") drawn_as(0.7, false, 0, 1, "normal again")
+    -- The big screen: the menu stays, flat.
+    pad(D) check(reads("<  Inside the game  >"), "the picture") pad(RI) check(select(2, sim.pad()) == false and reads("<  Big screen  >"), "it does not ask for the big screen") head.inside = false wear() frames(10)
+    on_the_screen("the big screen, from the menu") check(open() and R.guis.menu[2] == 31 and R.guis.menu[3] == 0, "the menu is not flat") pad(L) check(select(2, sim.pad()) == true, "nor for the inside") head.inside = true wear() frames(30) check(R.show == vr.INSIDE and open(), "it does not come back")
+    -- Centred, and closed: the game does not hear the button that closes it.
+    pad(D) local before = sim.pad(CROSS) frames(2) check(sim.pad(CROSS) == before + 1 and not open() and deaf(), "it is not centred, or the game hears the button that does it") frames(5) check(deaf(), "the game hears the held button") sim.pad(0) frames(2) check(not deaf(), "the game does not hear the controller again")
+    head.pos, head.turn = V3(0.5, 1.2, 0.3) + right * 0.1, Y(50) wear() tap() check(open() and reads("<  First person  >"), "it does not open again") board_at("opened again, somewhere else") head.pos, head.turn = V3(0.5, 1.2, 0.3), Y(20) wear() pad(U) check(reads("What you are looking at"), "up from the first one goes to the last one") pad(CIRCLE) check(not open(), "the circle does not close it")
+    tap() check(open(), "it does not open a third time") tap() check(not open(), "both sticks do not close it")
+    -- While the game is in something else, it closes, and both sticks centre the view.
+    tap() check(open(), "a fourth time") cam_system.props.BusyCameraType = KIND.EVENT frames(3) check(not open() and not deaf(), "it stays in a film")
+    before = sim.pad() tap() check(sim.pad() == before + 1 and not open(), "in a film, both sticks do not centre the view") cam_system.props.BusyCameraType = KIND.PLAYER frames(30)
+    -- Whatever happens to the headset, the game hears its controller again: it is turned off, what reads the buttons stops, or one of them stays pressed.
+    tap() check(open() and deaf(), "a fifth time, before the headset is off") head.on = false wear() frames(3) check(not open() and not deaf(), "the menu stays without a headset") head.on = true wear() frames(30)
+    tap() check(open() and deaf(), "with the headset again") sim.stopped(true) frames(100) check(deaf(), "it gives up too soon") frames(40) check(not deaf(), "the game never hears the controller again") sim.stopped(false) frames(2) check(open() and deaf(), "it goes on")
+    sim.pad(CIRCLE) frames(150) check(not open() and deaf(), "the game hears the button that closes it") frames(50) check(not deaf(), "a button that stays pressed") sim.pad(0) frames(2)
+    -- It goes away with the scene, and is made again.
+    tap() check(open(), "a fifth time") local old = board old.valid = false frames(3) check(not deaf(), "the game does not hear the controller after the menu is gone") frames(60) check(find_board() ~= nil and find_board() ~= old, "it is not made again") tap() check(open(), "the new one does not open") tap()
+    gui.props.IsGuiOpen = true find_board().valid = false frames(5) gui.props.IsGuiOpen = false frames(5) check(not find_board(), "it does not wait to make it") tap() frames(3) check(open(), "asked for at once, it does not open when it is ready") tap() check(not open(), "nor close")
+    -- Something in it fails: the rest goes on, and the camera changes without it.
+    from = #lines fail = "set_Message" find_board().valid = false frames(60) for _, p in ipairs(pieces) do p.props.Visible = false end tap() frames(20) check(said("ERROR menu, show", from) and find_board() ~= nil and not deaf(), "one failure is too much for it") fail = nil frames(40)
+    check(open() and deaf() and reads("Camera"), "it does not open after a failure") tap() check(not open(), "nor close after it")
+    from = #lines fail = "set_Message" find_board().valid = false frames(60) for _, p in ipairs(pieces) do p.props.Visible = false end for _ = 1, 2 do tap() frames(200) end fail = nil
+    check(said("@third", from) and said("@first", from) and find_board() == nil and R.show == vr.INSIDE and not deaf(), "a failure in the menu") from = #lines tap() frames(200) check(said("@third", from), "without the menu, the camera does not change") tap() frames(200) check(said("@first", from), "nor back")
+    -- Another time: as the player left it, in the player's language.
+    from = #lines tap() frames(200) local number
+    for i = from + 1, #lines do number = tonumber(lines[i]:match("@keep (%d+)")) or number end
+    sim.fire("reset") kept, spanish = number, true start() frames(100) same3(between(), 20.5, 2.7, 31.8, "in third person from the start") check(said("chosen another time: third person, eyes +0 and +0 cm, blend 1", from), "what was chosen before: %s", tostring(number))
+    tap() check(open() and reads("Opciones de VR") and reads("<  Tercera persona  >") and reads("O: cerrar"), "the menu in Spanish") from = #lines pad(L) pad(D) pad(RI) pad(D) pad(L) pad(L) pad(D) pad(RI) frames(20)
+    for i = from + 1, #lines do number = tonumber(lines[i]:match("@keep (%d+)")) or number end
+    sim.fire("reset") kept, spanish, from = number, false, #lines start() frames(100) check(said("chosen another time: first person, eyes +2 and -4 cm, blend 2", from), "what was chosen before, again: %s", tostring(number)) at_eyes(20, 2.69, 29.92, Y(0), "as it was chosen before", 1e-3) tone_is(1, 4, 0.2, "as it was chosen before")
+    for _, wrong in ipairs({ 2, 1, 0xFFFFFFFF, 1 | 1 << 2 | 127 << 4 | 64 << 11 }) do sim.fire("reset") kept, from = wrong, #lines start() frames(100) check(not said("chosen another time", from), "it believes %d", wrong) at_eyes(20, 2.67, 29.88, Y(0), "with something else written down", 1e-3) end
+    -- The mod goes away: everything as it was.
+    sim.fire("reset") headless(false, "the mod is gone") on_the_screen_now = nil
+    for _, g in ipairs(created) do check(not g.valid or g.name ~= "re2vr_right_eye" and g.name ~= "re2vr_menu", "%s stays", g.name) end
+    check(renderer.props.SSRSetting == 1 and not deaf(), "something stays when the mod goes away")
+end
+if PART == "person" then person() return finish() end
 
 ---------------------------------------------------------------- 1. the title: nothing changes
 check(sim.load_script(SCENE, "scene.lua"), "the script does not load")
@@ -271,14 +589,10 @@ check(#created == 1, "%d cameras", #created)
 local r = R.second
 check(r and r.id == 2 and r.region == "0.5 0 1 1" and r.draw and r.manual, "the right eye's output: %s", r and r.region or "none")
 check(R.main.id == 1 and R.main.region == "0 0 0.5 1" and R.main.manual, "the left eye's output: %s", R.main.region)
-local function drawn_as(quality, half, method, smooth, what, sharp)
-    for k, e in pairs({ left = R.main, right = R.second }) do
-        check(e and abs(e.quality - quality) < 1e-6 and e.half == half, "%s: %s at %s, half %s", what, k, tostring(e and e.quality), tostring(e and e.half))
-    end
-    check(R.method == method and R.smooth == smooth and R.sharp == (sharp or 0), "%s: method %s, anti-aliasing %s, sharpness %s", what, tostring(R.method), tostring(R.smooth), tostring(R.sharp))
-end
 drawn_as(0.7, false, 0, 1, "all the columns")
 check(R.show == vr.INSIDE, "it does not show the inside: %s", tostring(R.show))
+tone_is(1, 10, 0.333, "how much is blended")
+check(renderer.props.SSRSetting == 0, "reflections of what is on the screen")
 check(renderer.props.LensDistortionSetting == 2 and renderer.props.TransparentBufferQuality == 5 and renderer.props.MotionBlurEnable == false and renderer.props.FilmGrainEnable == false and
     renderer.props.ShadowQuality == 2 and renderer.props.AOSetting == 0, "the settings of the game")
 check(part(main_go, "via.render.MotionBlur").props.Enabled == false and part(main_go, "via.render.SSAOControl").props.Enabled == false, "motion blur or the shade in the corners is on")
@@ -374,15 +688,6 @@ check(R.second.film == true, "the other eye is not in a film") same(part(created
 check(part(main_go, "via.render.MotionBlur").props.Enabled == false, "the game turned motion blur on")
 
 ---------------------------------------------------------------- 6. a menu, and back
-local function on_the_screen(what)
-    local m = R.main
-    check(m.region == "0 0 1 1" and m.id == 31 and m.manual == false, "%s: the game's picture is not whole: %s, output %s", what, m.region, tostring(m.id))
-    check(m.quality == 0.75 and m.half == true and R.method == 2 and R.smooth == 1 and R.sharp == 0, "%s: its way of drawing: %s, half %s, method %s, anti-aliasing %s, sharpness %s", what, tostring(m.quality), tostring(m.half), tostring(R.method), tostring(R.smooth), tostring(R.sharp))
-    check(m.fov == 50 and same_turn(m.turn, main_go.transform.joints[1].base.turn, what) == nil, "%s: its camera moved", what)
-    check(not R.second or not R.second.draw and R.second.region == "0 0 0 0", "%s: the other eye still draws", what)
-    check(part(main_go, "via.render.MotionBlur").props.Enabled == true and part(main_go, "via.render.SSAOControl").props.Enabled == true and part(main_go, "via.render.DepthOfField").props.Enabled == false, "%s: effects", what)
-    check(part(main_go, "via.render.ToneMapping").props.Vignetting == 0, "%s: dark corners", what)
-end
 gui.props.IsGuiOpen = true
 frame() check(R.show == vr.INSIDE, "it left in the middle of a frame")
 frame() check(R.show == vr.NOTHING, "the change is seen") on_the_screen("a menu")
@@ -422,7 +727,7 @@ frames(40) check(#created == 4 and R.show == vr.INSIDE, "it does not make its ca
 head.inside = false wear()
 frames(20) on_the_screen("asked by the player") check(R.show == nil, "hidden")
 check(renderer.props.LensDistortionSetting == 0 and renderer.props.TransparentBufferQuality == 3 and renderer.props.MotionBlurEnable == true and renderer.props.DepthOfFiledEnable == true and renderer.props.FilmGrainEnable == true and
-    renderer.props.LensFlareEnable == true and renderer.props.ChromaticAberration == false and renderer.props.ShadowQuality == 3 and renderer.props.AOSetting == 1, "the settings of the game did not come back")
+    renderer.props.LensFlareEnable == true and renderer.props.ChromaticAberration == false and renderer.props.ShadowQuality == 3 and renderer.props.AOSetting == 1 and renderer.props.SSRSetting == 1, "the settings of the game did not come back")
 head.inside = true wear() frames(22) check(R.show == vr.INSIDE, "and inside again")
 
 ---------------------------------------------------------------- 9. something fails
@@ -504,7 +809,13 @@ next_way(3, "way 3, the only one")
 sim.programs(true, true) every = 16683 again("at 120 Hz") drawn_as(0.7, false, 0, 1, "at 120 Hz") next_way(2, "way 2 at 120 Hz") next_way(3, "way 3 at 120 Hz") next_way(4, "way 4 at 120 Hz") check(not slowed, "it asks for what it has") next_way(1, "way 1 at 120 Hz")
 CPU = 25000 frames(3000) check(not slowed and R.show == vr.INSIDE, "it asks for less than 60") CPU, every = 5000, 11122
 -- The function of the scenes could not be taken over: only the game's own way.
-no_scenes = true again("without the function of the scenes") drawn_as(1, true, 2, 1, "without the function of the scenes")
+no_scenes = true again("without the function of the scenes") drawn_as(1, true, 2, 1, "without the function of the scenes") no_scenes = false
+-- As it is, with what the GPU needed on the console: it starts at the best quality there is, and stays. With more to draw it goes down, and
+-- with little memory the game draws its own way.
+SCENE, GPU = AS_IT_IS, 5600
+again("as it is") drawn_as(0.9, false, 0, 1, "as it is") frames(3000) menu("as it is, later") drawn_as(0.9, false, 0, 1, "as it is, later")
+GPU = 7500 frames(500) drawn_as(0.8, false, 0, 1, "as it is, with more to draw") GPU = 5600
+used_memory = 4096 - 140 again("as it is, with little memory") drawn_as(1, true, 2, 1, "as it is, with little memory") used_memory = 1000
 
 ---------------------------------------------------------------- video memory: a block that is given back twice does not get to the game
 local block = 0x23f07d3000
@@ -514,8 +825,4 @@ check(sim.give_back(block, h & 0x7ffff), "a block at its place") check(sim.give_
 from = #lines frame() check(not said("twice", from), "it speaks of nothing")
 check(not sim.give_back(block), "a block that is not there got to the game") frame() check(said("back twice, 1 so far: 0x23f07d3000, from", from), "it does not say that a block was given back twice")
 
----------------------------------------------------------------- 11. what the script asked for exists in the game
-for _, group in ipairs({ "methods not found", "types not found", "fields not found", "unimplemented API", "game calls", "game field reads", "unsupported ValueType fields", "avisos", "warnings", "errors in events", "could not create" }) do
-    for k, times in pairs(sim.stats()[group] or {}) do check(k:find(":get_Enabled$"), "%s: %s (%d)", group, k, times) end -- not every component has that one
-end
-return bad
+return finish()

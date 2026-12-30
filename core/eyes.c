@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* Six functions of the game are taken over. Five do nothing new until a script asks for it:
+/* Seven functions of the game are taken over. Six do nothing new until a script asks for it:
  *   the projection of a camera      each eye sees more towards its own side, which a camera cannot do
  *   the reflection in a mirror      the same, for what the camera sees in it
  *   the matrices of a scene         the same, where the game goes without it: to blend each frame with the ones before
  *   the drawing of an interface     what goes on the screen (bullets, icons, texts) is placed in the world
  *   the place of an interface       where: on a panel that covers what the game's own camera sees
- * Between the start of BeginRendering and the end of EndRendering only: outside of that the game finds
- * everything as it left it. The ones of the interfaces are called from several threads.
+ *   what the controller says        nothing, while the player is in the menu
+ * The first five between the start of BeginRendering and the end of EndRendering only: outside of that the game
+ * finds everything as it left it. The ones of the interfaces are called from several threads.
  * The last one, which gives a block of video memory back, only leaves out what would crash the game. */
 #include "eyes.h"
 
@@ -20,7 +21,7 @@
 typedef struct { float x, y, z; } Vec;
 static Arena *A;
 static Block *V;
-enum { PROJECTION, GUI_DRAW, GUI_MATRIX, MIRROR, SCENE, GIVE_BACK, N_TAKEN };
+enum { PROJECTION, GUI_DRAW, GUI_MATRIX, MIRROR, SCENE, GIVE_BACK, INPUT, N_TAKEN };
 static HookSlot *taken[N_TAKEN];
 static volatile bool on;
 
@@ -156,13 +157,30 @@ static void give_back(uint8_t *heap, uint64_t block) {
     __atomic_fetch_add(&twice.times, 1, __ATOMIC_RELEASE);
 }
 
+/* ---- the controller */
+enum { QUIET = 120 }; /* readings: if the scripts stop with the menu open, the game gets its controller back */
+static volatile int quiet;
+static void input(void *context, const uint8_t *unit) {
+    static const uint32_t buttons[] = {PAD_HELD, PAD_PRESSED, PAD_RELEASED, PAD_REPEATED};
+    const int left = quiet;
+    uint8_t *const pad = left > 0 ? (uint8_t *)(uintptr_t)u64(unit + UNIT_PAD) : NULL;
+    if (left > 0)
+        quiet = left - 1;
+    if (pad) { /* the engine writes it again in the next frame */
+        for (size_t i = 0; i < sizeof buttons / sizeof *buttons; i++)
+            set32(pad + buttons[i], 0);
+        memset(pad + PAD_STICKS, 0, PAD_END - PAD_STICKS);
+    }
+    ((void (*)(void *, const uint8_t *))(uintptr_t)taken[INPUT]->tramp)(context, unit);
+}
+
 /* ---- interfaces */
-enum { GUI_LEAVE, GUI_HIDE, GUI_PANEL };
+enum { GUI_LEAVE, GUI_HIDE, GUI_PANEL, GUI_THING, GUI_MENU, N_HOW }; /* the last three are on a panel: in front of the player, over what the game's camera sees, and the menu's */
 enum { N_GUIS = 512, N_NEW = 64 };
-static struct Gui { uint64_t gui, object, view; uint32_t how; float far, size; } guis[N_GUIS]; /* changed by scripts, before the drawing */
+static struct Gui { uint64_t gui, object, view; uint32_t how; float far, size, scale; Vec point; } guis[N_GUIS]; /* changed by scripts, before the drawing. scale: around that point of the world */
 static volatile uint64_t news[N_NEW]; /* the ones nobody has classified */
 static volatile uint32_t n_news, n_told;
-static struct { Vec at, right, up, front; float half_w, half_h; } panel; /* half_*: tangents */
+static struct Panel { Vec at, right, up, front; float half_w, half_h; } panels[N_HOW - GUI_PANEL]; /* half_*: tangents */
 
 static struct Gui *slot_of(uint64_t gui, bool empty) {
     uint32_t k = (uint32_t)((gui >> 4) * 0x9E3779B97F4A7C15ull >> 55);
@@ -221,16 +239,17 @@ static float *gui_matrix(float *m, const uint8_t *gui) {
         return m;
     const struct Gui *g = known(gui);
     const float w = f32(view + VIEW_SIZE), h = f32(view + VIEW_SIZE + 4);
-    if (!g || g->how != GUI_PANEL || !(w > 0) || !(h > 0))
+    if (!g || g->how < GUI_PANEL || !(w > 0) || !(h > 0))
         return m;
     /* pixel (0, 0) is the top left corner; the panel covers the same angles at any distance */
-    const float reach = g->far * g->size, half_w = panel.half_w * reach, half_h = panel.half_h * reach, sx = 2 * half_w / w, sy = 2 * half_h / h;
-    const float *const at = &panel.at.x, *const r = &panel.right.x, *const u = &panel.up.x, *const f = &panel.front.x;
+    const struct Panel *const panel = &panels[g->how - GUI_PANEL];
+    const float reach = g->far * g->size, half_w = panel->half_w * reach, half_h = panel->half_h * reach, sx = 2 * half_w / w, sy = 2 * half_h / h, scale = g->scale;
+    const float *const at = &panel->at.x, *const r = &panel->right.x, *const u = &panel->up.x, *const f = &panel->front.x, *const p = &g->point.x;
     for (int k = 0; k < 3; k++) {
-        m[k] = r[k] * sx;
-        m[4 + k] = -u[k] * sy;
-        m[8 + k] = f[k] * sx;
-        m[12 + k] = at[k] + f[k] * g->far - r[k] * half_w + u[k] * half_h;
+        m[k] = r[k] * sx * scale;
+        m[4 + k] = -u[k] * sy * scale;
+        m[8 + k] = f[k] * sx * scale;
+        m[12 + k] = p[k] + (at[k] + f[k] * g->far - r[k] * half_w + u[k] * half_h - p[k]) * scale;
     }
     m[3] = m[7] = m[11] = 0;
     m[15] = 1;
@@ -246,8 +265,8 @@ static const float *vec(lua_State *L, int i) {
     return v;
 }
 static int l_attach(lua_State *L) { /* takes the functions over; true once all of them are, and whether the one of the scenes is */
-    static const uint64_t at[N_TAKEN] = {[PROJECTION] = F_PROJECTION_AT, [GUI_DRAW] = F_GUI_DRAW_AT, [GUI_MATRIX] = F_GUI_MATRIX_AT, [MIRROR] = F_MIRROR_AT, [SCENE] = F_SCENE_AT, [GIVE_BACK] = F_GIVE_BACK_AT};
-    void *const mine[N_TAKEN] = {[PROJECTION] = (void *)projection, [GUI_DRAW] = (void *)draw_gui, [GUI_MATRIX] = (void *)gui_matrix, [MIRROR] = (void *)mirror, [SCENE] = (void *)scene, [GIVE_BACK] = (void *)give_back};
+    static const uint64_t at[N_TAKEN] = {[PROJECTION] = F_PROJECTION_AT, [GUI_DRAW] = F_GUI_DRAW_AT, [GUI_MATRIX] = F_GUI_MATRIX_AT, [MIRROR] = F_MIRROR_AT, [SCENE] = F_SCENE_AT, [GIVE_BACK] = F_GIVE_BACK_AT, [INPUT] = F_INPUT_AT};
+    void *const mine[N_TAKEN] = {[PROJECTION] = (void *)projection, [GUI_DRAW] = (void *)draw_gui, [GUI_MATRIX] = (void *)gui_matrix, [MIRROR] = (void *)mirror, [SCENE] = (void *)scene, [GIVE_BACK] = (void *)give_back, [INPUT] = (void *)input};
     bool ok = true;
     for (int i = 0; i < N_TAKEN; i++) {
         if (!taken[i])
@@ -274,6 +293,32 @@ static int l_asks(lua_State *L) {
     lua_pushinteger(L, k->every ? k->every : 11111);
     lua_pushinteger(L, k->gpu);
     return 7;
+}
+/* pad(quiet) -> how many times both sticks were tapped, the buttons, the left stick to the right and up, and what the menu kept another
+ * time. quiet: the game does not hear the controller. From the first call on, that tap is for the scripts */
+static int l_pad(lua_State *L) {
+    static uint32_t alive, still; /* what reads it runs on its own thread: if that one stops, nobody would see a button let go */
+    Link *k = &V->link;
+    const uint32_t s = k->pad[1], moves = V->alive;
+    still = moves == alive ? still + 1 : 0;
+    alive = moves;
+    quiet = lua_toboolean(L, 1) && still < QUIET ? QUIET : 0;
+    k->listen = 1;
+    lua_pushinteger(L, k->taps);
+    lua_pushinteger(L, k->pad[0]);
+    lua_pushnumber(L, s ? ((int)(s & 255) - 128) / 127.0 : 0);
+    lua_pushnumber(L, s ? (128 - (int)(s >> 8 & 255)) / 127.0 : 0);
+    lua_pushinteger(L, k->kept);
+    return 5;
+}
+static int l_inside(lua_State *L) { /* inside(false): on the big screen */
+    V->link.inside = lua_toboolean(L, 1) ? 1 : 0;
+    return 0;
+}
+static int l_recentre(lua_State *L) {
+    (void)L;
+    V->link.recentre++;
+    return 0;
 }
 static int l_slow(lua_State *L) { /* slow(true): the game cannot make a picture for each refresh */
     V->link.slow = lua_toboolean(L, 1) ? 1 : 0;
@@ -370,15 +415,12 @@ static Vec turned(const float *q, Vec v) {
     const Vec t = {2 * (q[1] * v.z - q[2] * v.y), 2 * (q[2] * v.x - q[0] * v.z), 2 * (q[0] * v.y - q[1] * v.x)};
     return (Vec){v.x + q[3] * t.x + q[1] * t.z - q[2] * t.y, v.y + q[3] * t.y + q[2] * t.x - q[0] * t.z, v.z + q[3] * t.z + q[0] * t.y - q[1] * t.x};
 }
-/* panel(place, turn, half width, half height): the game's camera and the tangents of what it sees */
+/* panel(which, place, turn, half width, half height): from where it is seen, and the tangents of all that it covers */
 static int l_panel(lua_State *L) {
-    const float *p = vec(L, 1), *q = vec(L, 2);
-    panel.at = (Vec){p[0], p[1], p[2]};
-    panel.right = turned(q, (Vec){1, 0, 0});
-    panel.up = turned(q, (Vec){0, 1, 0});
-    panel.front = turned(q, (Vec){0, 0, -1});
-    panel.half_w = (float)luaL_checknumber(L, 3);
-    panel.half_h = (float)luaL_checknumber(L, 4);
+    const lua_Integer which = luaL_checkinteger(L, 1) - GUI_PANEL;
+    const float *p = vec(L, 2), *q = vec(L, 3);
+    luaL_argcheck(L, which >= 0 && which < N_HOW - GUI_PANEL, 1, "not a panel");
+    panels[which] = (struct Panel){{p[0], p[1], p[2]}, turned(q, (Vec){1, 0, 0}), turned(q, (Vec){0, 1, 0}), turned(q, (Vec){0, 0, -1}), (float)luaL_checknumber(L, 4), (float)luaL_checknumber(L, 5)};
     return 0;
 }
 static int l_new_gui(lua_State *L) { /* the address of the next via.gui.GUI to classify */
@@ -403,15 +445,22 @@ static int l_gui(lua_State *L) { /* gui(address, how, distance, size: 1 covers a
         g->how = (uint32_t)luaL_checkinteger(L, 2);
         g->far = (float)luaL_optnumber(L, 3, 1);
         g->size = (float)luaL_optnumber(L, 4, 1);
+        g->scale = 1;
+        g->point = (Vec){0, 0, 0};
         g->gui = a;
     }
     lua_pushboolean(L, g != NULL);
     return 1;
 }
-static int l_far(lua_State *L) { /* far(address, distance): of one that is already known */
+static int l_far(lua_State *L) { /* far(address, distance, scale, around which point of the world): of one that is already known */
     struct Gui *g = slot_of((uint64_t)luaL_checkinteger(L, 1), false);
-    if (g)
+    if (g) {
+        const float *p = lua_isnoneornil(L, 3) ? NULL : vec(L, 4);
         g->far = (float)luaL_checknumber(L, 2);
+        g->scale = p ? (float)luaL_checknumber(L, 3) : 1;
+        if (p)
+            g->point = (Vec){p[0], p[1], p[2]};
+    }
     return 0;
 }
 static int l_forget(lua_State *L) { /* the interfaces of another scene can reuse the addresses */
@@ -428,8 +477,8 @@ static int l_frames(lua_State *L) { /* being built, finished */
 }
 void eyes_open(Arena *a, lua_State *L) {
     static const luaL_Reg f[] = {{"attach", l_attach}, {"asks", l_asks}, {"lens", l_lens}, {"pose", l_pose}, {"shot", l_shot}, {"eyes", l_eyes}, {"panel", l_panel},
-                                 {"new_gui", l_new_gui}, {"gui", l_gui}, {"far", l_far}, {"forget", l_forget}, {"frames", l_frames}, {"drawn", l_drawn}, {"slow", l_slow}, {"twice", l_twice}, {NULL, NULL}};
-    static const struct { const char *name; int v; } names[] = {{"SCREEN", SHOW_SCREEN}, {"INSIDE", SHOW_INSIDE}, {"NOTHING", SHOW_NOTHING}, {"LEAVE", GUI_LEAVE}, {"HIDE", GUI_HIDE}, {"PANEL", GUI_PANEL}};
+                                 {"new_gui", l_new_gui}, {"gui", l_gui}, {"far", l_far}, {"forget", l_forget}, {"frames", l_frames}, {"drawn", l_drawn}, {"slow", l_slow}, {"twice", l_twice}, {"pad", l_pad}, {"recentre", l_recentre}, {"inside", l_inside}, {NULL, NULL}};
+    static const struct { const char *name; int v; } names[] = {{"SCREEN", SHOW_SCREEN}, {"INSIDE", SHOW_INSIDE}, {"NOTHING", SHOW_NOTHING}, {"LEAVE", GUI_LEAVE}, {"HIDE", GUI_HIDE}, {"PANEL", GUI_PANEL}, {"THING", GUI_THING}, {"MENU", GUI_MENU}};
     A = a;
     V = (Block *)(void *)((uint8_t *)A + A_VR);
     luaL_newlib(L, f);
@@ -437,5 +486,7 @@ void eyes_open(Arena *a, lua_State *L) {
         lua_pushinteger(L, names[i].v);
         lua_setfield(L, -2, names[i].name);
     }
+    lua_pushboolean(L, V->link.spanish != 0);
+    lua_setfield(L, -2, "SPANISH");
     lua_setglobal(L, "vr");
 }
