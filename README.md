@@ -2,17 +2,17 @@
 
 Resident Evil 2 (2019) in the PlayStation VR2 on a jailbroken PS5: single player, stereo 3D, head tracking.
 
-> **Early work.** A test picture has been seen in the headset on a console, sent from inside RE2. The game's own
-> picture, on a virtual screen and from inside with one camera per eye, is written and passes the simulator, but has
-> not run on a console yet.
+> **Early work.** RE2 has been played from inside in the headset on a console, in 3D and with the head moving the view,
+> at 60 frames per second. Version 5 is about a slight trail that things left behind when the head turned; it passes the
+> simulator, but has not run on a console yet.
 
 ## Plan
 
 | Stage | Goal | Status |
 |---|---|---|
 | 1 | A test picture in the headset from inside the game | works on a console (firmware 14.23) |
-| 2 | The game's own picture on a large virtual screen | version 4, not run on a console yet |
-| 3 | One view per eye, and the head moving the camera | version 4, not run on a console yet |
+| 2 | The game's own picture on a large virtual screen | works on a console |
+| 3 | One view per eye, and the head moving the camera | works on a console, with a trail that version 5 is about |
 | 4 | First person, menus and HUD, comfort options | |
 | 5 | PS VR2 Sense controllers and motion aiming | |
 
@@ -35,6 +35,21 @@ set the console to 60 Hz first.
 | held for a second and a half | out to the big screen, or back in |
 | held with R1 | if the picture swims when the head turns: which frame's head goes with each picture (three choices) |
 | held with L1 | if the picture looks broken: another way of reading it |
+| held with Square | inside the game: the next of five ways of drawing |
+
+The five ways are there to be compared with the headset on. The picture goes away for a moment after each change, and then
+blinks as many times as the number of the way:
+
+| Way | |
+|---|---|
+| 1 | the whole picture, at 80% of its size; the one it starts with |
+| 2 | the game's own: half of the columns in each frame, the others from the frame before |
+| 3 | like 1, but frames are not blended: no trails at all, and rougher edges |
+| 4 | a test, like 1 but drawn for a head that does not move: only the headset turns the picture, and its edges show |
+| 5 | like 1, at its full size |
+
+The ones that do not fit in the video memory are left out, and one that does not hold 60 frames per second goes on with a
+smaller picture, down to 60%.
 
 It turns ray tracing off, because the game does not stand it with two cameras, and some effects that do not go with two
 eyes (motion blur, depth of field, film grain, lens distortion, volumetric light). It works until the game closes;

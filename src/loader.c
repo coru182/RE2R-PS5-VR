@@ -27,7 +27,7 @@
 #include "text.h"
 
 #define NAME "re2vr"
-#define VERSION "4"
+#define VERSION "5"
 #ifndef MENU_WAIT_S
 #define MENU_WAIT_S 45
 #endif
@@ -314,9 +314,11 @@ static void drain(Log *l, uint32_t to) {
             l->len = 0;
             say("  %s| %s", l->who, l->line);
             if (l->line[0] == '@') { /* for the player */
+                static const char *const ways[] = {T_WAYS};
                 const char *const what = l->line + 1;
+                const unsigned way = strncmp(what, "way ", 4) ? 0 : (unsigned)what[4] - '0';
                 char s[600];
-                snprintf(s, sizeof s, NAME " v" VERSION ": %s", !strcmp(what, "rays") ? T_RAYS : !strcmp(what, "screen") ? T_ONLY_SCREEN : what);
+                snprintf(s, sizeof s, NAME " v" VERSION ": %s", !strcmp(what, "rays") ? T_RAYS : !strcmp(what, "screen") ? T_ONLY_SCREEN : way - 1 < sizeof ways / sizeof *ways ? ways[way - 1] : what);
                 plat_notify(s);
             }
         }

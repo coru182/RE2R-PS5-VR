@@ -221,7 +221,7 @@ static void release(void *c, uint64_t o) {
 static bool readable(void *c, uint64_t a, size_t n) { (void)c; (void)n; return a > 0x10000; }
 
 /* ---- the functions that core/eyes.c takes over: the game's own ones, and calls to them */
-enum { N_TAKEN = 4 };
+enum { N_TAKEN = 5 };
 static HookSlot slots[N_TAKEN];
 static int n_slots;
 static struct { uint32_t outputs, type; uint8_t overlay, depth, tone; int times; } drawn;
@@ -254,9 +254,17 @@ static uint64_t game_mirror(const void *self, const void *cam, float *out) {
         out[i] = (float)(300 + i);
     return 77;
 }
+static int scenes;
+static void game_scene(uint8_t *layer) { /* tests/real.h runs the real one: this only makes another view */
+    float view[16];
+    for (int i = 0; i < 16; i++)
+        view[i] = (float)(i + scenes);
+    memcpy(layer + SCENE_NOW + INFO_VIEW, view, sizeof view);
+    scenes++;
+}
 HookSlot *hooks_own(uint64_t fn, void *entry) {
-    void *const real[N_TAKEN] = {(void *)game_projection, (void *)game_draw, (void *)game_matrix, (void *)game_mirror};
-    static const uint64_t at[N_TAKEN] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT};
+    void *const real[N_TAKEN] = {(void *)game_projection, (void *)game_draw, (void *)game_matrix, (void *)game_mirror, (void *)game_scene};
+    static const uint64_t at[N_TAKEN] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT};
     HookSlot *s = &slots[n_slots];
     if (n_slots == N_TAKEN || fn != at[n_slots])
         problems++;
@@ -265,9 +273,9 @@ HookSlot *hooks_own(uint64_t fn, void *entry) {
     s->state = H_ASKED;
     return s;
 }
-static int l_hooks(lua_State *L) { /* hooks(true): the loader has written the jumps */
+static int l_hooks(lua_State *L) { /* hooks(true): the loader has written the jumps. With another true, not the one of the scenes */
     for (int i = 0; i < n_slots; i++)
-        slots[i].state = lua_toboolean(L, 1) ? H_ACTIVE : H_REJECTED;
+        slots[i].state = lua_toboolean(L, 1) && !(i == 4 && lua_toboolean(L, 2)) ? H_ACTIVE : H_REJECTED;
     lua_pushinteger(L, n_slots);
     return 1;
 }
@@ -289,6 +297,44 @@ static int l_mirror(lua_State *L) { /* mirror(camera) -> the projection of what 
     if (((uint64_t(*)(const void *, const void *, float *))(uintptr_t)slots[3].entry)(NULL, (const void *)(uintptr_t)luaL_checkinteger(L, 1), m) != 77 || m[0] != 300 || m[15] != 315 || m[32] != 332)
         problems++;
     return push_matrix(L, m + 16);
+}
+static uint8_t program_file[0x60] __attribute__((aligned(8))), program_node[4][0x30] __attribute__((aligned(8)));
+static int l_programs(lua_State *L) { /* programs(sharp, plain): the ones of the game's file. With nothing, the game has not needed it */
+    static const uint32_t names[3] = {0x8d428243u, PROGRAM_SHARP, PROGRAM_PLAIN};
+    const uint8_t *const end = program_node[0];
+    int last = 0;
+    memset(program_node, 0, sizeof program_node);
+    program_node[0][NODE_NONE] = 1;
+    memcpy(program_node[0] + NODE_FIRST, &end, 8);
+    for (int i = 0; i < 3; i++) { /* the first one, one that is more than it and then the one that is less, which is where they go in the real tree */
+        const uint8_t *const node = program_node[i + 1];
+        uint8_t *n = program_node[i + 1];
+        if (i && !lua_toboolean(L, i))
+            continue;
+        memcpy(n + NODE_LESS, &end, 8);
+        memcpy(n + NODE_MORE, &end, 8);
+        memcpy(n + NODE_NAME, &names[i], 4);
+        memcpy(n + NODE_PROGRAM, &node, 8);
+        memcpy(!last ? program_node[0] + NODE_FIRST : program_node[1] + (names[i] > names[0] ? NODE_MORE : NODE_LESS), &node, 8);
+        last = 1;
+    }
+    program_file[FILE_READY] = lua_gettop(L) > 0;
+    memcpy(program_file + FILE_PROGRAMS, &end, 8);
+    return 0;
+}
+static int l_scene(lua_State *L) { /* scene(camera, width, height, half): the matrices of what it draws. How many times the game's own ran */
+    static uint8_t layer[0x1800] __attribute__((aligned(16)));
+    const uint64_t camera = (uint64_t)luaL_checkinteger(L, 1);
+    const float edges[4] = {0, 0, (float)luaL_checknumber(L, 2), (float)luaL_checknumber(L, 3)};
+    memcpy(layer + SCENE_CAMERA, &camera, 8);
+    memcpy(layer + SCENE_EDGES, edges, sizeof edges);
+    layer[SCENE_HALF] = (uint8_t)lua_toboolean(L, 4);
+    const uint8_t *const file = program_file;
+    memcpy(layer + SCENE_PROGRAMS, &file, 8);
+    scenes = 0;
+    ((void (*)(uint8_t *))(uintptr_t)slots[4].entry)(layer);
+    lua_pushinteger(L, scenes);
+    return 1;
 }
 static int l_draw(lua_State *L) { /* draw(gui) -> times, outputs, type, overlay, depth test, own colours; its matrix while it is drawn */
     static uint8_t *now_drawing;
@@ -315,17 +361,17 @@ static int l_draw(lua_State *L) { /* draw(gui) -> times, outputs, type, overlay,
 }
 
 /* ---- the headset's side */
-static uint64_t clock_us(void) {
-    static uint64_t t = 1000000;
-    return t += 100;
-}
-static int l_headset(lua_State *L) { /* headset(position, turn, inside, centre, on) */
+static uint64_t time_now = 1000000, frame_us = 16683;
+static uint64_t clock_us(void) { return ++time_now; }
+static int l_pace(lua_State *L) { frame_us = (uint64_t)luaL_checkinteger(L, 1); return 0; } /* pace(microseconds of each frame) */
+static int l_headset(lua_State *L) { /* headset(position, turn, inside, centre, on, change) */
     Link *k = &V->link;
     memcpy(k->pos, recore_to_vec(L, 1), 12);
     memcpy(k->turn, recore_to_vec(L, 2), 16);
     k->inside = (uint32_t)lua_toboolean(L, 3);
     k->centre = (uint32_t)luaL_checkinteger(L, 4);
     k->on = (uint32_t)lua_toboolean(L, 5);
+    k->change = (uint32_t)luaL_checkinteger(L, 6);
     k->poses++;
     return 0;
 }
@@ -348,6 +394,7 @@ static int l_next(lua_State *L) { /* the next frame, and its number */
     uint32_t n;
     memcpy(&n, output + O_NEXT, 4);
     done = n++;
+    time_now += frame_us;
     memcpy(output + O_NEXT, &n, 4);
     lua_pushinteger(L, n);
     return 1;
@@ -421,7 +468,7 @@ int main(int c, char **v) {
     L0 = recore_lua(core);
     static const luaL_Reg f[] = {{"make", l_make}, {"refs", l_refs}, {"poke", l_poke}, {"poke4", l_poke4}, {"pokef", l_pokef}, {"peek4", l_peek4}, {"hooks", l_hooks}, {"projection", l_projection}, {"mirror", l_mirror},
                                  {"draw", l_draw}, {"headset", l_headset}, {"shot", l_shot_of}, {"next_frame", l_next}, {"fire", l_fire}, {"eyes_done", l_done}, {"loud", l_loud}, {"load_script", l_load},
-                                 {"stats", l_stats}, {"now_ms", l_time}, {NULL, NULL}};
+                                 {"stats", l_stats}, {"now_ms", l_time}, {"pace", l_pace}, {"scene", l_scene}, {"programs", l_programs}, {NULL, NULL}};
     luaL_newlib(L0, f);
     lua_setglobal(L0, "sim");
     lua_register(L0, "__cost", l_cost);

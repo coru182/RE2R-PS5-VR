@@ -66,9 +66,9 @@ compositor reads that same memory.
 - **Format.** 10 bits per channel, red and blue swapped, tiled (64KB_R_X), with compression in independent 64-byte
   blocks. The descriptor in `picture.c` is built from the registers; for the values of this build it is word for word
   the one that the game's own graphics library makes, which was checked by running that library's code on a PC.
-- **If the headset can't read it compressed.** Clearing bit 28 of the colour target's `INFO` value makes the game write
-  plainly. The compression data then has to be filled with `0xff`, or the TV goes on reading it as compressed. L3 and R3
-  held switch between the two.
+- **Compressed.** The headset's compositor reads the compressed pictures as they are. In case another firmware does not:
+  clearing bit 28 of the colour target's `INFO` value makes the game write plainly. The compression data then has to be
+  filled with `0xff`, or the TV goes on reading it as compressed. L3, R3 and L1 held switch between the two.
 - **The screen** hangs in the room. Each eye gets the whole picture with the edges where that eye sees them (off-axis
   tangents from the eye's position), and the pose handed to the system is the screen's own direction. The system
   corrects only turns, so the edges are computed again for every picture. Beyond 90 degrees away the back of the picture
@@ -106,15 +106,46 @@ going to be, and the scripts say how each picture was drawn.
 
 If the scripts fail, the big screen stays. If the game crashes, a handler gives the loader time to write down where.
 
+Seen on a PS5 Pro with 14.23 (version 4): the game and the headset hold 59.9 to 60 pictures per second with the two
+cameras, none is lost, and 256 MB less of memory are no trouble. Each picture is seen 53 ms after its scene starts to be
+drawn, and the head was foreseen within 0.6 degrees. Things left a slight trail.
+
+## The trail
+
+RE2 draws half of the columns of each frame and takes the others from the frame before, moved to where they should be now
+(`RenderingMethod` 2, `RenderOutput.Interleave`). Then it blends the result with the frames before it, to smooth the edges.
+Both need the matrices of the scene, which one function makes for each camera and frame (`exe+0x29516e0`).
+
+- **A centre that is not a shift.** For the game, the centre of a projection (`m[8]`, `m[9]`) is only the small shift of
+  the anti-aliasing. So that function takes it out: of three copies of the matrices (`+0xf20`, `+0x11a0`, `+0x1420` of
+  the scene), which are what the blending, the interfaces and some transparent things use, and of the ones of the frame
+  before, unless it draws half of the columns. For an eye that centre is a third of what it sees, some 310 pixels. While
+  the head turned, everything was looked for several pixels away from where it was.
+- **The remedy.** The function is taken over. The three copies get the eye's centre back and their products are made
+  again. For the frame before, the view is made to lean before the game's own code runs, which gives the same as the
+  centre. With the game's real function on a PC, all the matrices then agree, and without this they do not.
+- **Ways of drawing.** With all of its columns, a frame needs nothing from the one before. That is twice the pixels: 8.3
+  million for both eyes at full size against 4.15. At 80% across and down they are 5.3. The player goes through five
+  ways, and the scripts lower the size of one that does not hold 60 frames per second.
+- **Smaller pictures.** The game makes them big again at the end of the scene, with one of two programs of its shader
+  file (`CASScaling`, `CopyImageWithDepth`). Without the program it would leave that step out and say nothing, so the scripts
+  look for both and leave out the ways that need them if there is none. The game itself draws at 97% on a PS5 with
+  its high frame rate option.
+- **Blending.** It is on with `AntiAliasing` TAA or FXAA+TAA; FXAA turns it off.
+- **The headset's part.** The system turns each picture again for every refresh of the headset. If that were late, the
+  picture would look double when the head turns, with any way of drawing. The report has a line of times (refreshes missed,
+  how long before being seen each picture is ready), and way 4 leaves everything to the system: if it looks double there,
+  the cause is not in what the game draws.
+
 Exit codes: 10 it was shown; 8 the game crashed; 11 the libraries do not see a PS VR2 title; 12 output refused; 13 headset not opened;
 14 another step failed; 15 no memory; 16 the game's picture is not as analysed (nothing touched).
 
 ## Open questions, in order
 
-1. **Whether the compositor reads the compressed picture as it is.** Stage 2 answers it.
-2. **Memory** over a whole session with 256 MB less.
-3. **Frame rate** with two cameras that see much more to the sides than the game's own.
-4. **Whether each picture goes with the right head.** Static analysis says so; the player can try the two before.
+1. **Whether the trail is gone**, which of the five ways looks best, and what each one leaves of the 60 frames per second.
+2. **Whether the headset's own correction is in time.** See the end of the section before.
+3. **Whether each picture goes with the right head.** Static analysis says so; the player can try the two before.
+4. **Memory** over a whole session with 256 MB less. Some minutes are no trouble.
 
 ## Safety rules
 

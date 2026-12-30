@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* Four functions of the game are taken over, and do nothing new until a script asks for it:
+/* Five functions of the game are taken over, and do nothing new until a script asks for it:
  *   the projection of a camera      each eye sees more towards its own side, which a camera cannot do
  *   the reflection in a mirror      the same, for what the camera sees in it
+ *   the matrices of a scene         the same, where the game goes without it: to blend each frame with the ones before
  *   the drawing of an interface     what goes on the screen (bullets, icons, texts) is placed in the world
  *   the place of an interface       where: on a panel that covers what the game's own camera sees
  * Between the start of BeginRendering and the end of EndRendering only: outside of that the game finds
@@ -17,7 +18,7 @@
 typedef struct { float x, y, z; } Vec;
 static Arena *A;
 static Block *V;
-enum { PROJECTION, GUI_DRAW, GUI_MATRIX, MIRROR, N_TAKEN };
+enum { PROJECTION, GUI_DRAW, GUI_MATRIX, MIRROR, SCENE, N_TAKEN };
 static HookSlot *taken[N_TAKEN];
 static volatile bool on;
 
@@ -28,15 +29,17 @@ static void set32(void *p, uint32_t v) { memcpy(p, &v, 4); }
 
 /* ---- cameras */
 static struct { uint64_t camera; float x, y, dx, dy; } eye[2];
+static int eye_of(uint64_t camera) { /* 0 left, 1 right, -1 not one of ours */
+    return !on ? -1 : camera == eye[0].camera ? 0 : camera == eye[1].camera ? 1 : -1;
+}
 static void see_as(float *m, const void *camera, float side) { /* row vectors, looking along -z */
-    if (on)
-        for (int i = 0; i < 2; i++)
-            if ((uintptr_t)camera == eye[i].camera) {
-                m[0] = eye[i].x;
-                m[5] = eye[i].y;
-                m[8] = eye[i].dx * side;
-                m[9] = eye[i].dy;
-            }
+    const int i = eye_of((uintptr_t)camera);
+    if (i < 0)
+        return;
+    m[0] = eye[i].x;
+    m[5] = eye[i].y;
+    m[8] = eye[i].dx * side;
+    m[9] = eye[i].dy;
 }
 static float *projection(float *m, const void *camera) {
     m = ((float *(*)(float *, const void *))(uintptr_t)taken[PROJECTION]->tramp)(m, camera);
@@ -47,6 +50,74 @@ static uint64_t mirror(const void *self, const void *camera, float *out) { /* ou
     const uint64_t r = ((uint64_t(*)(const void *, const void *, float *))(uintptr_t)taken[MIRROR]->tramp)(self, camera, out);
     see_as(out + 16, camera, -1);
     return r;
+}
+/* For the game, the centre of a projection is only the small shift that it gives to each frame, so it goes without it
+ * for whatever has to do with more than one: for where things were in the frame before, and in the copies of the
+ * matrices with which it blends a frame with the ones before, draws the interfaces and some of what is transparent.
+ * For an eye it is a third of what it sees. */
+static struct { uint32_t w, h, half, times; } drawn[2];
+/* Without the program that makes the picture big again, the game leaves that step out and says nothing. */
+static volatile int programs = -1; /* not known yet; then 1 if there is the sharp one and 2 if there is the plain one */
+static const uint8_t *at(const void *p) { return (const uint8_t *)(uintptr_t)u64(p); }
+static int program(const uint8_t *end, uint32_t name) {
+    const uint8_t *n = at(end + NODE_FIRST), *found = end;
+    for (int k = 0; k < 64 && !n[NODE_NONE]; k++) {
+        const bool more = u32(n + NODE_NAME) < name;
+        if (!more)
+            found = n;
+        n = at(n + (more ? NODE_MORE : NODE_LESS));
+    }
+    return found != end && u32(found + NODE_NAME) == name && u64(found + NODE_PROGRAM);
+}
+static void scene(uint8_t *layer) {
+    void (*const real)(uint8_t *) = (void (*)(uint8_t *))(uintptr_t)taken[SCENE]->tramp;
+    static const uint32_t centred[] = SCENE_CENTRED;
+    const int i = eye_of(u64(layer + SCENE_CAMERA));
+    if (i < 0) {
+        real(layer);
+        return;
+    }
+    const bool mirrored = u64(layer + SCENE_MIRROR) != 0, half = layer[SCENE_HALF];
+    const float dx = mirrored ? -eye[i].dx : eye[i].dx, dy = eye[i].dy;
+    float kept[16], was[16];
+    if (!half) { /* the view of the frame before, leaning: with a projection without centre it gives the same */
+        memcpy(kept, layer + SCENE_NOW + INFO_VIEW, 64);
+        for (int r = 0; r < 16; r += 4) {
+            was[r] = kept[r] + kept[r + 2] * dx / eye[i].x;
+            was[r + 1] = kept[r + 1] + kept[r + 2] * dy / eye[i].y;
+            was[r + 2] = kept[r + 2];
+            was[r + 3] = kept[r + 3];
+        }
+        memcpy(layer + SCENE_NOW + INFO_VIEW, was, 64);
+    }
+    real(layer);
+    if (!half && !memcmp(layer + SCENE_NOW + INFO_VIEW, was, 64)) { /* it did nothing: the layer is not in use */
+        memcpy(layer + SCENE_NOW + INFO_VIEW, kept, 64);
+        return;
+    }
+    for (size_t k = 0; k < sizeof centred / sizeof *centred; k++) {
+        uint8_t *const info = layer + centred[k];
+        float v[16], p[16], both[16];
+        memcpy(v, info + INFO_VIEW, 64);
+        memcpy(p, info + INFO_PROJECTION, 64);
+        p[8] = dx;
+        p[9] = dy;
+        for (int r = 0; r < 16; r += 4)
+            for (int c = 0; c < 4; c++)
+                both[r + c] = v[r] * p[c] + v[r + 1] * p[4 + c] + v[r + 2] * p[8 + c] + v[r + 3] * p[12 + c];
+        memcpy(info + INFO_PROJECTION, p, 64);
+        memcpy(info, both, 64);
+    }
+    if (!mirrored) {
+        const uint8_t *const e = layer + SCENE_EDGES;
+        drawn[i].w = (uint32_t)(f32(e + 8) - f32(e));
+        drawn[i].h = (uint32_t)(f32(e + 12) - f32(e + 4));
+        drawn[i].half = half;
+        drawn[i].times++;
+        const uint8_t *const file = at(layer + SCENE_PROGRAMS);
+        if (file && file[FILE_READY])
+            programs = program(at(file + FILE_PROGRAMS), PROGRAM_SHARP) | program(at(file + FILE_PROGRAMS), PROGRAM_PLAIN) << 1;
+    }
 }
 
 /* ---- interfaces */
@@ -138,29 +209,48 @@ static const float *vec(lua_State *L, int i) {
         luaL_argerror(L, i, "a vector or a quaternion");
     return v;
 }
-static int l_attach(lua_State *L) { /* takes the functions over; true once all of them are */
-    static const uint64_t at[N_TAKEN] = {[PROJECTION] = F_PROJECTION_AT, [GUI_DRAW] = F_GUI_DRAW_AT, [GUI_MATRIX] = F_GUI_MATRIX_AT, [MIRROR] = F_MIRROR_AT};
-    void *const mine[N_TAKEN] = {[PROJECTION] = (void *)projection, [GUI_DRAW] = (void *)draw_gui, [GUI_MATRIX] = (void *)gui_matrix, [MIRROR] = (void *)mirror};
+static int l_attach(lua_State *L) { /* takes the functions over; true once all of them are, and whether the one of the scenes is */
+    static const uint64_t at[N_TAKEN] = {[PROJECTION] = F_PROJECTION_AT, [GUI_DRAW] = F_GUI_DRAW_AT, [GUI_MATRIX] = F_GUI_MATRIX_AT, [MIRROR] = F_MIRROR_AT, [SCENE] = F_SCENE_AT};
+    void *const mine[N_TAKEN] = {[PROJECTION] = (void *)projection, [GUI_DRAW] = (void *)draw_gui, [GUI_MATRIX] = (void *)gui_matrix, [MIRROR] = (void *)mirror, [SCENE] = (void *)scene};
     bool ok = true;
     for (int i = 0; i < N_TAKEN; i++) {
         if (!taken[i])
             taken[i] = hooks_own(at[i], mine[i]);
         const uint32_t state = taken[i] ? taken[i]->state : H_REJECTED;
-        if (state == H_REJECTED && i == MIRROR) /* without it only the mirrors look wrong */
+        if (state == H_REJECTED && i >= MIRROR) /* it can go without these two */
             continue;
         ok = ok && state == H_ACTIVE;
         if (state == H_REJECTED)
             return luaL_error(L, "a function of the game could not be taken over");
     }
     lua_pushboolean(L, ok);
-    return 1;
+    lua_pushboolean(L, taken[SCENE] && taken[SCENE]->state == H_ACTIVE);
+    return 2;
 }
-static int l_asks(lua_State *L) { /* inside, centre, on */
+static int l_asks(lua_State *L) { /* inside, centre, on, change, and the time in microseconds */
     const Link *k = &V->link;
     lua_pushboolean(L, (int)k->inside);
     lua_pushinteger(L, k->centre);
     lua_pushboolean(L, k->on && k->poses);
-    return 3;
+    lua_pushinteger(L, k->change);
+    lua_pushinteger(L, (lua_Integer)V->f.sceKernelGetProcessTime());
+    return 5;
+}
+/* of each eye: width and height in pixels, only half of its columns, how many frames. Then the programs that make it big again:
+ * whether there is a sharp one and a plain one, nil until it is known */
+static int l_drawn(lua_State *L) {
+    for (int i = 0; i < 2; i++) {
+        lua_pushinteger(L, drawn[i].w);
+        lua_pushinteger(L, drawn[i].h);
+        lua_pushboolean(L, (int)drawn[i].half);
+        lua_pushinteger(L, drawn[i].times);
+    }
+    const int have = programs;
+    if (have < 0)
+        return 8;
+    lua_pushboolean(L, have & 1);
+    lua_pushboolean(L, have >> 1);
+    return 10;
 }
 static int l_lens(lua_State *L) { /* outer, inner, top, bottom, distance between the eyes */
     const Link *k = &V->link;
@@ -283,7 +373,7 @@ static int l_frames(lua_State *L) { /* being built, finished */
 }
 void eyes_open(Arena *a, lua_State *L) {
     static const luaL_Reg f[] = {{"attach", l_attach}, {"asks", l_asks}, {"lens", l_lens}, {"pose", l_pose}, {"shot", l_shot}, {"eyes", l_eyes}, {"panel", l_panel},
-                                 {"new_gui", l_new_gui}, {"gui", l_gui}, {"far", l_far}, {"forget", l_forget}, {"frames", l_frames}, {NULL, NULL}};
+                                 {"new_gui", l_new_gui}, {"gui", l_gui}, {"far", l_far}, {"forget", l_forget}, {"frames", l_frames}, {"drawn", l_drawn}, {NULL, NULL}};
     static const struct { const char *name; int v; } names[] = {{"SCREEN", SHOW_SCREEN}, {"INSIDE", SHOW_INSIDE}, {"NOTHING", SHOW_NOTHING}, {"LEAVE", GUI_LEAVE}, {"HIDE", GUI_HIDE}, {"PANEL", GUI_PANEL}};
     A = a;
     V = (Block *)(void *)((uint8_t *)A + A_VR);

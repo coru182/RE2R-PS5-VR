@@ -75,6 +75,7 @@ typedef struct {
     volatile uint32_t on;     /* its output works and fov and gap are valid */
     volatile uint32_t inside; /* the player asks to be inside the game */
     volatile uint32_t centre; /* moves every time the player asks for the view to be centred */
+    volatile uint32_t change; /* and for the next way of drawing */
     float fov[4], gap;
     /* from the scripts */
     Shot shot[N_SHOTS];
@@ -115,7 +116,8 @@ typedef struct { uint64_t size, align; } SizeAlign;
 #define EXTRA_FUNCS(X)                                                                                          \
     X(int, PAD, scePadGetHandle, (int user, int type, int index))                                               \
     X(int, PAD, scePadReadState, (int handle, void *data))                                                      \
-    X(int, KERNEL, sceKernelQueryMemoryProtection, (void *at, void **from, void **to, int *prot))
+    X(int, KERNEL, sceKernelQueryMemoryProtection, (void *at, void **from, void **to, int *prot))               \
+    X(int, VIDEO, sceVideoOutGetFlipStatus, (int handle, void *status))
 
 /* The same for the two headset libraries, which the module loads first. */
 #define VR_FUNCS(X)                                                                                             \

@@ -4,18 +4,18 @@
 -- maps, films and fades there is one camera, as always, and the headset shows it on a big screen.
 -- A line of the log that starts with @ is for the player: the loader turns it into a notification.
 local APP, RENDER = "app.ropeway.", "via.render."
-local CALM, HIDE_IN, HIDE_OUT = 6, 12, 5 -- frames: with nothing going on before going in, and hidden after going in and out
+local CALM, HIDE_IN, HIDE_OUT, HIDE_WAY = 6, 12, 5, 20 -- frames: with nothing going on before going in, and hidden after going in, out and to another way of drawing
 local MARGIN = 1.5                       -- degrees drawn beyond what the headset shows: the head turns while the picture is on its way
 local AWAY = 1.2                         -- metres: the player has gone somewhere else in the room
 local HUD_FAR, HUD_SIZE = 2.0, 0.8       -- metres, and how much of what the game's camera sees
 local ICON_FAR = 2.5
 local n = 0                              -- frames
-local S = { calm = 0, hide = 0, split = false, off = false, fails = 0, wait = 0 }
+local S = { calm = 0, hide = 0, blink = 0, way = 1, split = false, off = false, fails = 0, wait = 0 }
 local main, second                       -- the game's camera and ours: go, cam, out, joint
 __vr = S
 
 ---------------------------------------------------------------- tools
-local sin, cos, tan, atan, rad, deg, min, max = math.sin, math.cos, math.tan, math.atan, math.rad, math.deg, math.min, math.max
+local sin, cos, tan, atan, rad, deg, min, max, abs = math.sin, math.cos, math.tan, math.atan, math.rad, math.deg, math.min, math.max, math.abs
 local told, errors = {}, 0
 local function note(f, ...) log.info(string.format(f, ...)) end
 local function failed(name, e)
@@ -48,8 +48,12 @@ end
 -- Used in every frame.
 local J = {}
 for _, k in ipairs({ "get_Position", "get_Rotation", "get_LocalPosition", "get_LocalRotation", "set_Position", "set_Rotation", "set_LocalPosition", "set_LocalRotation", "get_Valid" }) do J[k] = fn("via.Joint", k) end
-local C = {}
-for _, k in ipairs({ "FOV", "AspectRatio", "VerticalEnable", "NearClipPlane", "FarClipPlane" }) do C[k] = { fn("via.Camera", "get_" .. k), fn("via.Camera", "set_" .. k) } end
+local function both(t, names) -- name = { how it is read, how it is written }
+    local out = {}
+    for k, name in pairs(names) do out[k] = { fn(t, "get" .. name), fn(t, "set" .. name) } end
+    return out
+end
+local C = both("via.Camera", { FOV = "_FOV", AspectRatio = "_AspectRatio", VerticalEnable = "_VerticalEnable", NearClipPlane = "_NearClipPlane", FarClipPlane = "_FarClipPlane" })
 
 ---------------------------------------------------------------- where the player looks
 local FRONT = Vector3f.new(0, 0, -1)
@@ -160,6 +164,98 @@ local function rays_off() -- two cameras and ray tracing: the game crashes. True
     return not on and (rays.n == 0 or n - rays.t > 45)
 end
 
+---------------------------------------------------------------- ways of drawing
+-- The game draws one column of every two in each frame and fills in the others with the frame before; then it blends all of it with the
+-- ones before, to smooth the edges. When the head turns, both can leave a trail. The player goes from one of these to the next with the
+-- headset on, to see which one looks best.
+local WAYS = {
+    { quality = 0.8 },               -- all the columns. The quality is the part of the full size that is drawn, across and down
+    { quality = 1.0, half = true },  -- the game's own
+    { quality = 0.8, alone = true }, -- each frame by itself
+    { quality = 0.8, still = true }, -- a test: drawn for a head that does not move, so that only the headset turns the picture
+    { quality = 1.0 },               -- the last one, as no other needs so much memory
+}
+local LEAST, STEP, ENOUGH = 0.6, 0.1, 57 -- the quality goes down to this, by this, when there are fewer frames per second than this
+local OWN, WHOLE, MB = 4.15, 8.3, 60     -- millions of pixels for both eyes: the game's own way, and all the columns at full size. Video memory for each million
+local BLINK, DARK = 36, 12               -- frames: under two times per second, which does not bother
+local NORMAL, FXAA = const(RENDER .. "RenderConfig.RenderingMethod", "Normal"), const(RENDER .. "RenderConfig.AntiAliasingType", "FXAA")
+local OUTPUT = both(RENDER .. "RenderOutput", { quality = "_ImageQuality", half = "_Interleave" })
+local WHOLE_GAME = both(RENDER .. "RenderConfig", { method = "RenderingMethod", smooth = "_AntiAliasing", sharp = "_SharpnessSetting" })
+local SHARP, PLAIN_SIZE = const(RENDER .. "RenderConfig.SharpnessType", "FidelityFXCAS"), const(RENDER .. "RenderConfig.SharpnessType", "Default")
+local function read(list, o, to) for k, c in pairs(list) do to[k] = c[1]:call(o) end end
+local function put(list, o, want) -- only what is different
+    for k, c in pairs(list) do
+        local v, w = c[1]:call(o), want[k]
+        if v ~= w and not (type(w) == "number" and abs(v - w) < 0.001) then c[2]:call(o, w) end
+    end
+end
+local function hold(m, s) put(OUTPUT, m.out, S.want) put(OUTPUT, s.out, S.want) put(WHOLE_GAME, m.config, S.want) end
+local function choose(m) -- from what the game had
+    local w, had = WAYS[S.way], m.had
+    S.want = { quality = w.now or w.quality, half = w.half and had.half or false, method = w.half and had.method or NORMAL, smooth = w.alone and FXAA or had.smooth,
+        sharp = not w.half and S.sharp or had.sharp }
+end
+local function memory() -- MB: in use, and all there is
+    local t = RENDER .. "Renderer"
+    return fn(t, "get_UsedVramSize64"):call(nil) // 1048576, fn(t, "get_VramSize64"):call(nil) // 1048576
+end
+local function told_way() -- how the way in use has gone
+    local w = WAYS[S.way]
+    if (w.us or 0) == 0 then return end
+    note("way %d: %.1f frames per second, %.1f in its worst second", S.way, w.frames * 1e6 / w.us, w.worst)
+end
+local function change(m, s, hide)
+    choose(m)
+    hold(m, s)
+    m.out:call("Cut")
+    s.out:call("Cut")
+    S.hide, S.since, S.numbers, S.slow = hide, n, nil, 0
+end
+local function possible(k) -- the game's own way always is
+    local w, used, all = WAYS[k], memory()
+    local size = w.now or w.quality
+    if w.half then return true end
+    if size < 1 and S.small == false then return false end
+    if all - used >= (WHOLE * size ^ 2 - OWN) * MB or all == 0 and size < 1 then return true end
+    note("way %d does not fit: %d of %d MB of video memory in use", k, used, all)
+end
+local function next_way(m, s)
+    told_way()
+    local k = S.way
+    repeat k = k % #WAYS + 1 until possible(k)
+    S.way, S.still = k, nil
+    change(m, s, HIDE_WAY)
+    S.blink = 30 + BLINK * k
+    log.info("@way " .. k)
+end
+local function programs(m, s) -- what is drawn at less than the full size needs one of two to be made big again
+    local sharp, plain = select(9, vr.drawn())
+    if sharp == nil then return end
+    S.small = sharp or plain
+    note("to make the picture big again: a sharp way %s, a plain one %s", tostring(sharp), tostring(plain))
+    if sharp ~= plain then S.sharp = sharp and SHARP or PLAIN_SIZE end
+    local w = WAYS[S.way]
+    if S.small or w.half or (w.now or w.quality) >= 1 then choose(m) else next_way(m, s) end
+end
+local function hidden() -- after each change, and once for each number of the way
+    return S.hide > 0 or (S.blink > 0 and S.blink <= BLINK * S.way and (S.blink - 1) % BLINK >= BLINK - DARK)
+end
+local function pace(m, s, t) -- t: microseconds. If the game does not hold its pace, it draws less
+    if S.hide > 0 or n - S.since < 120 or not S.from then S.from, S.first = t, n return end
+    if n - S.first < 60 then return end
+    local w, us = WAYS[S.way], t - S.from
+    local rate = (n - S.first) * 1e6 / us
+    w.frames, w.us, w.worst = (w.frames or 0) + n - S.first, (w.us or 0) + us, min(w.worst or rate, rate)
+    S.from, S.first = t, n
+    S.slow = rate < ENOUGH and S.slow + 1 or 0
+    local is = w.now or w.quality
+    if S.slow < 2 or is < LEAST + 0.001 or not w.half and S.small == false then return end
+    local less = max(LEAST, min(is - STEP, math.floor(is * (rate / 60) ^ 0.5 * 10) / 10))
+    note("way %d: %.1f frames per second, down to a quality of %.1f", S.way, rate, less)
+    w.now, w.frames, w.us, w.worst = less, nil, nil, nil
+    change(m, s, 8)
+end
+
 ---------------------------------------------------------------- the second camera
 local PLAIN = { ["System.Single"] = true, ["System.Boolean"] = true, ["System.Int32"] = true, ["System.UInt32"] = true, ["System.Byte"] = true, ["System.UInt16"] = true, ["System.Int16"] = true,
     ["via.vec2"] = true, ["via.vec3"] = true, ["via.vec4"] = true, ["via.Color"] = true }
@@ -266,7 +362,6 @@ local function build(m)
     s.out = go:call(CREATE, sdk.typeof(RENDER .. "RenderOutput")):add_ref()
     s.out:call("set_RenderOutputID", 2) -- the first one has to be the game's: it is the one it looks for
     s.out:call("set_ManualAspectUse", true)
-    s.out:call("set_Interleave", m.out:call("get_Interleave"))
     s.joint = go:call("get_Transform"):call("get_Joints"):get_element(0):add_ref()
     local list = { string.format("camera %d settings, %d failed", k, bad) }
     for _, e in ipairs(m.effects) do
@@ -281,13 +376,13 @@ local function build(m)
     end
     note("the other eye's camera: %s", table.concat(list, "; "))
 end
-local function same_quality(m, s) -- the game lowers the resolution when it is short of time
-    for _, k in ipairs({ "ImageQuality", "HorizontalScreenScale" }) do
+local function same_output(m, s) -- what the game says of its camera's output goes for both
+    for _, k in ipairs({ "HorizontalScreenScale", "Cutscene" }) do
         local v = m.out:call("get_" .. k)
         if v ~= s[k] then
             s[k] = v
             s.out:call("set_" .. k, v)
-            if (S.qualities or 0) < 30 then S.qualities = (S.qualities or 0) + 1 note("%s %s", k, tostring(v)) end
+            if (S.outputs or 0) < 30 then S.outputs = (S.outputs or 0) + 1 note("%s %s", k, tostring(v)) end
         end
     end
 end
@@ -298,6 +393,13 @@ local function numbers(tag, c)
     note("%s: output %s, region %.2f %.2f %.2f %.2f, quality %s, scale %s, interleaved %s, type %s, mode %s, distortion %s, own layer %s, film %s", tag, tostring(c.out:call("get_RenderOutputID")),
         r:get_field("l"), r:get_field("t"), r:get_field("r"), r:get_field("b"), tostring(c.out:call("get_ImageQuality")), tostring(c.out:call("get_HorizontalScreenScale")), tostring(c.out:call("get_Interleave")),
         tostring(c.out:call("getOutputType")), tostring(c.out:call("getRenderMode")), tostring(c.out:call("get_DistortionType")), tostring(c.out:call("get_UseCustomSceneLayer")), tostring(c.out:call("get_Cutscene")))
+end
+local function what_is_drawn(m)
+    local function size(w, h, half, times) return string.format("%d x %d%s in %d frames", w, h, half and ", half of its columns" or "", times) end
+    local a, b, c, d, e, f, g, h = vr.drawn()
+    local used, all = memory()
+    note("way %d: left %s; right %s; video memory %d of %d MB; method %s, anti-aliasing %s, sharpness %s, temporal %s", S.way, size(a, b, c, d), size(e, f, g, h), used, all,
+        tostring(WHOLE_GAME.method[1]:call(m.config)), tostring(WHOLE_GAME.smooth[1]:call(m.config)), tostring(WHOLE_GAME.sharp[1]:call(m.config)), tostring(m.tone and m.tone:call("getTemporalAA")))
 end
 
 ---------------------------------------------------------------- interfaces: they float where the game's camera looks
@@ -347,12 +449,13 @@ local function reticle(pos, turn)
 end
 
 ---------------------------------------------------------------- in and out
-local function whole(m) -- the game's camera has all the picture again
+local function whole(m, had) -- the game's camera has all the picture again
     if m.vignette then m.tone:call("setVignetting", m.vignette) m.vignette = nil end
     bad_back(m)
     m.out:call("set_Region", rect(0, 0, 1, 1))
     m.out:call("set_ManualAspectUse", m.manual == true)
     m.out:call("set_RenderOutputID", m.id or 31)
+    if had then put(OUTPUT, m.out, had) end
     m.out:call("Cut")
 end
 local function put_back() -- the game never sees its camera moved
@@ -368,10 +471,15 @@ local function put_back() -- the game never sees its camera moved
 end
 local function leave(why)
     if not S.split then return end
-    S.split, S.calm, S.hide = false, 0, HIDE_OUT
+    S.split, S.calm, S.hide, S.blink, S.from = false, 0, HIDE_OUT, 0, nil
     put_back()
     local m, s = main, second
-    if m then try("whole picture", function() if valid(m.go) then whole(m) end end) end
+    if m then
+        local had = m.had
+        m.had = nil
+        if had then try("way of drawing", function() put(WHOLE_GAME, m.config, had) end) end
+        try("whole picture", function() if valid(m.go) then whole(m, had) end end)
+    end
     if s then
         try("other eye", function()
             if not valid(s.go) then second = nil return end
@@ -387,9 +495,18 @@ local function destroy()
     if s then try("other eye", function() if valid(s.go) then fn("via.GameObject", "destroy(via.GameObject)"):call(nil, s.go) end end) end
 end
 local function enter()
-    if not vr.attach() or not rays_off() then return end
+    local ready, all = vr.attach()
+    if not ready or not rays_off() then return end
     local m = find_main()
     if not m then return end
+    if not all and not S.told then
+        S.told, S.way = true, 2 -- only the game's own way of drawing goes without that function
+        log.info("the function of the scenes was not taken over: things near the edges can leave a trail")
+    end
+    if not possible(S.way) then
+        S.way = 2
+        log.info("@way 2")
+    end
     if m ~= main then
         if main then log.info("the game has another camera") end
         destroy()
@@ -402,6 +519,10 @@ local function enter()
     if not second then build(m) end
     local s = second
     m.id, m.manual = m.out:call("get_RenderOutputID"), m.out:call("get_ManualAspectUse")
+    m.config, m.had = config():add_ref(), {}
+    read(OUTPUT, m.out, m.had)
+    read(WHOLE_GAME, m.config, m.had)
+    choose(m)
     S.split = true -- from here, leave() undoes it
     if m.id ~= 1 then m.out:call("set_RenderOutputID", 1) end
     m.out:call("set_ManualAspectUse", true) -- half the picture, but the game goes on seeing a camera as wide as the screen
@@ -412,18 +533,21 @@ local function enter()
         if v ~= nil and v ~= off then m.vignette = v m.tone:call("setVignetting", off) end
     end
     bad_off(m)
-    same_quality(m, s)
+    same_output(m, s)
+    hold(m, s)
     s.out:call("set_Region", rect(0.5, 0, 1, 1))
     s.go:call("set_DrawSelf", true)
     m.out:call("Cut")
     s.out:call("Cut")
-    S.hide, S.since = HIDE_IN, n
-    note("inside the game (output %s)", tostring(m.id))
+    S.hide, S.since, S.slow, S.still = HIDE_IN, n, 0, nil
+    note("inside the game (output %s), way %d; the game's: quality %s, half %s, method %s, anti-aliasing %s, sharpness %s", tostring(m.id), S.way, tostring(m.had.quality), tostring(m.had.half), tostring(m.had.method),
+        tostring(m.had.smooth), tostring(m.had.sharp))
 end
 
 ---------------------------------------------------------------- every frame
 local function look(count) -- both cameras go to the player's eyes, just before the game draws
     local m, s = main, second
+    hold(m, s)
     local pos, turn = J.get_Position:call(m.joint), J.get_Rotation:call(m.joint)
     local w = { pos = J.get_LocalPosition:call(m.joint), turn = J.get_LocalRotation:call(m.joint) }
     for k, c in pairs(C) do w[k] = c[1]:call(m.cam) end
@@ -433,6 +557,10 @@ local function look(count) -- both cameras go to the player's eyes, just before 
     reticle(pos, turn)
 
     local head, facing = vr.pose()
+    if WAYS[S.way].still then
+        if not S.still or S.still.count ~= count then S.still = { count = count, head = head, facing = facing } end
+        head, facing = S.still.head, S.still.facing
+    end
     centre(head, facing, count)
     world.yaw = yaw_of(turn, world.yaw)
     local face, back = around_y(world.yaw), around_y(-here.yaw)
@@ -446,12 +574,14 @@ local function look(count) -- both cameras go to the player's eyes, just before 
     end
     C.NearClipPlane[2]:call(s.cam, w.NearClipPlane) C.FarClipPlane[2]:call(s.cam, w.FarClipPlane)
     vr.eyes(m.cam, s.cam, lens[1], lens[2], lens[3], lens[4])
-    vr.shot(S.hide > 0 and vr.NOTHING or vr.INSIDE, head, facing, lens[1], lens[2], lens[3], lens[4])
+    vr.shot(hidden() and vr.NOTHING or vr.INSIDE, head, facing, lens[1], lens[2], lens[3], lens[4])
 end
-local function keep() -- what the game changes in its camera
+local function keep(t) -- what the game changes in its camera
     local m, s = main, second
     bad_off(m)
-    same_quality(m, s)
+    same_output(m, s)
+    if S.small == nil then programs(m, s) end
+    pace(m, s, t)
     if #s.pairs == 0 then return end
     S.pair = (S.pair or 0) % #s.pairs + 1
     local p = s.pairs[S.pair]
@@ -481,13 +611,16 @@ re.on_pre_application_entry("BeginRendering", function()
     if S.hide > 0 then
         S.hide = S.hide - 1
         if not S.split then vr.shot(vr.NOTHING) end
+    elseif S.blink > 0 then
+        S.blink = S.blink - 1
     end
 end)
 re.on_application_entry("EndRendering", put_back)
 re.on_frame(function()
     n = n + 1
-    local asked, count, on = vr.asks()
-    S.count = count
+    local asked, count, on, way, t = vr.asks()
+    local another = S.asked ~= nil and way ~= S.asked
+    S.count, S.asked = count, way
     local yes, why = false, "the player wants the big screen"
     if asked and on and not S.off then yes, why = moment() elseif asked then why = S.off and "it does not work" or "the headset is off" end
     if why ~= S.why then
@@ -496,7 +629,12 @@ re.on_frame(function()
     end
     S.calm = yes and S.calm + 1 or 0
     if S.split then
-        local ok, e = pcall(function() if not yes then leave(why) elseif same_camera() then keep() end end)
+        local ok, e = pcall(function()
+            if not yes then leave(why) elseif same_camera() then
+                if another then next_way(main, second) end
+                keep(t)
+            end
+        end)
         if not ok then trouble("keep", e) end
     elseif S.calm >= CALM and n >= S.wait then
         local ok, e = pcall(enter)
@@ -511,11 +649,12 @@ re.on_frame(function()
     end
     if S.split and not S.numbers and n - S.since > 40 then
         S.numbers = true
-        try("numbers", function() numbers("left", main) numbers("right", second) end)
+        try("numbers", function() numbers("left", main) numbers("right", second) what_is_drawn(main) end)
     end
     if n % 600 == 0 and S.split then
         local ms, most, kb = __cost()
         note("scripts: %.2f ms per frame, %.2f at most, %d KB, %d interfaces, %d errors", ms, most, kb, guis.known, errors)
+        told_way()
     end
 end)
 re.on_script_reset(function()

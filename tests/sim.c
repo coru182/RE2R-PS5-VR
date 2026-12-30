@@ -72,7 +72,8 @@ static uint8_t *aligned(uint64_t n, uint64_t al) {
 }
 static void put32(unsigned at, uint32_t v) { memcpy(output + at, &v, 4); }
 static void make_output(void) {
-    uint8_t *renderer = calloc(1, 64), *views = calloc(1, 64);
+    uint8_t *renderer = calloc(1, 0x2800), *views = calloc(1, 64), *config = calloc(1, 0x100);
+    memcpy(renderer + 0x2448, &config, 8);
     output = calloc(1, O_BYTES);
     label = calloc(1, 8);
     memcpy(g + RENDERER_AT, &renderer, 8); memcpy(renderer + 8, &views, 8); memcpy(views + 0x28, &output, 8);
@@ -279,6 +280,8 @@ static int v_register(int h, int s, int from, void *b, int n, void *a, int cat, 
 }
 static int v_unregister(int h, int s) { static int busy; CHECK(h == 0x99 && !s && H.buffers); if (IS("wedge") || busy++ < 2) return (int)0x80290009; H.buffers = 0; return 0; }
 static uint32_t its_number; static int switched, repeats;
+static uint64_t flip_arg, flip_time;
+static int v_status(int h, uint64_t *s) { CHECK(h == 0x99); s[1] = flip_time; s[3] = flip_arg; return 0; }
 static int v_flip(int h, int i, int m, int64_t a) {
     CHECK(h == 0x99 && i >= 0 && i < 6 && m == 2 && (uint64_t)a == open_frame);
     if (on_show >= 0) CHECK(*corner(on_show % 3, 0) == its_number && *corner(on_show % 3, 1) == its_number); /* untouched while it was on show */
@@ -287,11 +290,11 @@ static int v_flip(int h, int i, int m, int64_t a) {
     CHECK(n && n == *corner(i % 3, 1) && n + 2 > *label && n >= its_number);
     if (i >= 3) CHECK(written_plain[i % 3]);
     repeats += n == its_number;
-    on_show = i; its_number = n;
+    on_show = i; its_number = n; flip_arg = (uint64_t)a; flip_time = f_time();
     H.last_ended = open_frame; H.submitted++; return 0;
 }
 static int v_output(int h, uint64_t m, const void *o, const void *r, uint64_t z) { CHECK(h == 0x99 && m == (IS("only90") ? 0x2000cu : 0x2000fu) && !o && !r && !z); return 0; }
-static int v_blank(int h, void *s) { CHECK(h == 0x99); *(uint64_t *)s = f_time() / 8333; return 0; }
+static int v_blank(int h, uint64_t *s) { CHECK(h == 0x99); s[0] = f_time() / 8333; s[1] = s[0] * 8333; return 0; }
 static int t_query(const void *p, void *o) { uint32_t *r = o; CHECK(*(const uint32_t *)p == 0x20); r[1] = 32u << 20; r[2] = 0x10000; return 0; }
 static int t_init(const void *p) { const uint32_t *u = p; uint64_t m; memcpy(&m, u + 8, 8); CHECK(u[0] == 0x48 && u[2] == 700 && u[3] == 700 && u[4] == 0x1f00 && u[6] == 0x1f00 && m && u[10] == 32u << 20 && u[11] == 0x10000); H.tracker = 1; return 0; }
 static int t_end(void) { CHECK(H.tracker && !H.device); H.tracker = 0; return 0; }
@@ -307,15 +310,16 @@ static int t_result(const void *p, void *r) {
 }
 
 /* ---- controller: both sticks for a moment, later held with L1 and R1, and then held alone.
- * inside: for a moment, held (out), held (in), held with R1 (the head of one picture before) */
+ * inside: for a moment, held (out), held (in), held with the square (another way of drawing), held with R1 (the head of one picture before) */
 static uint32_t inside_buttons(uint64_t t) {
-    static const struct { uint32_t b; int ms; } plan[] = {{0, 1500}, {6, 150}, {0, 800}, {6, 1700}, {0, 900}, {6, 1700}, {0, 900}, {6 | 0x800, 1700}};
+    static const struct { uint32_t b; int ms; } plan[] = {{0, 1500}, {6, 150}, {0, 800}, {6, 1700}, {0, 900}, {6, 1700}, {0, 900}, {6 | 0x8000, 1700}, {0, 500}, {6 | 0x800, 1700}};
     static uint64_t from; static size_t k;
     if (!H.submitted) return 0;
     if (!from) from = t;
     while (k < sizeof plan / sizeof *plan && t - from > (uint64_t)plan[k].ms * 1000) { from += (uint64_t)plan[k].ms * 1000; k++; }
-    if (k == 7 && t - from > 1500000) behind = 1;
-    if (k == 8) { const uint64_t d = t - from; worn = d < 700000 || d > 5500000; if (d > 7500000) closed_game = 1; }
+    if (k == 8) CHECK(link_now()->change == 1);
+    if (k == 9 && t - from > 1500000) behind = 1;
+    if (k == 10) { const uint64_t d = t - from; worn = d < 700000 || d > 5500000; if (d > 7500000) closed_game = 1; }
     return k < sizeof plan / sizeof *plan ? plan[k].b : 0;
 }
 static int p_handle(int u, int t, int i) { static int early; CHECK(u == 0x1234 && !t && !i); return early++ ? 0x55 : -1; }
@@ -337,7 +341,7 @@ static const struct { const char *name; void *f; } table[] = {
     {"sceKernelMapDirectMemory", f_map}, {"sceKernelReleaseDirectMemory", f_release}, {"sceKernelMunmap", f_munmap}, {"scePthreadAttrInit", f_attr_init}, {"scePthreadAttrSetstacksize", f_attr_stack},
     {"scePthreadAttrDestroy", f_attr_end}, {"scePthreadCreate", f_thread}, {"sceSysmoduleLoadModule", h_sysmodule}, {"sceUserServiceGetInitialUser", h_user}, {"sceVideoOutOpen", v_open},
     {"sceVideoOutClose", v_close}, {"sceVideoOutSetBufferAttribute2", v_attr}, {"sceVideoOutRegisterBuffers2", v_register}, {"sceVideoOutUnregisterBuffers", v_unregister}, {"sceVideoOutSubmitFlip", v_flip},
-    {"sceVideoOutConfigureOutput", v_output}, {"sceVideoOutGetVblankStatus", v_blank}, {"sceHmd2Initialize", h_init}, {"sceHmd2Terminate", h_term}, {"sceHmd2Open", h_open}, {"sceHmd2Close", h_close},
+    {"sceVideoOutConfigureOutput", v_output}, {"sceVideoOutGetVblankStatus", v_blank}, {"sceVideoOutGetFlipStatus", v_status}, {"sceHmd2Initialize", h_init}, {"sceHmd2Terminate", h_term}, {"sceHmd2Open", h_open}, {"sceHmd2Close", h_close},
     {"sceHmd2GetDeviceInformation", h_info}, {"sceHmd2GetFieldOfViewWithoutHandle", h_fov}, {"sceHmd2ReprojectionQueryBufferSizeAlign", h_work}, {"sceHmd2ReprojectionQueryDisplayBufferSizeAlign", h_display},
     {"sceHmd2ReprojectionInitialize", h_rinit}, {"sceHmd2ReprojectionEnableVrMode", h_enable}, {"sceHmd2ReprojectionDisableVrMode", h_disable}, {"sceHmd2ReprojectionBeginFrame", h_begin},
     {"sceHmd2ReprojectionGetPredictedDisplayTime", h_predict}, {"sceHmd2ReprojectionSetParam", h_param}, {"sceHmd2ReprojectionSetRenderConfig", h_config}, {"sceHmd2ReprojectionTerminate", h_rterm},

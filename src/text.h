@@ -9,6 +9,8 @@
 #define T_SHOWING "RE2 ya se ve en el visor. L3 y R3 juntos centran la vista; mantenidos, entras o salis del juego."
 #define T_ONLY_SCREEN "No pude meterte adentro del juego: queda la pantalla gigante. El motivo esta en el informe."
 #define T_RAYS "No pude apagar el trazado de rayos, y con el no te puedo meter adentro. Apagalo en Opciones, Graficos."
+#define T_WAYS "modo 1 de 5: imagen completa, al 80%", "modo 2 de 5: como la version 4, corregido", "modo 3 de 5: sin mezclar cuadros", \
+    "modo 4 de 5: prueba con la cabeza quieta. Es normal ver bordes negros al girar", "modo 5 de 5: imagen completa, al 100%"
 #define T_CRASHED "RE2 se cayo. El detalle esta en"
 #define T_OTHER_BUILD "No es la version de RE2 analizada. No se toco el juego."
 #define T_PICTURE "La imagen de RE2 no es como esperaba. No se toco el juego. Pasame"
@@ -30,6 +32,8 @@
 #define T_SHOWING "RE2 is in the headset. L3 and R3 together centre the view; held, they take you in or out of the game."
 #define T_ONLY_SCREEN "Could not take you inside the game: the big screen stays. The reason is in the report."
 #define T_RAYS "Ray tracing could not be turned off, and with it on you cannot go inside. Turn it off in Options, Graphics."
+#define T_WAYS "way 1 of 5: the whole picture, at 80%", "way 2 of 5: as in version 4, corrected", "way 3 of 5: frames are not blended", \
+    "way 4 of 5: a test with a still head. Black edges are normal when it turns", "way 5 of 5: the whole picture, at 100%"
 #define T_CRASHED "RE2 crashed. The details are in"
 #define T_OTHER_BUILD "This is not the RE2 build that was analysed. The game was not touched."
 #define T_PICTURE "RE2's picture is not as expected. The game was not touched. Report:"

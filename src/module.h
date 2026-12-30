@@ -83,6 +83,8 @@ bool headset_worn(void);
 int headset_begin(uint64_t frame, uint64_t *display); /* 0, or what the system answered */
 bool headset_pose(uint64_t time, Pose *p);
 int headset_show(int picture, uint64_t frame, uint64_t display, const View *v);
+bool headset_refreshed(uint64_t *at);                 /* when its last refresh was */
+bool headset_took(uint64_t *frame, uint64_t *at);     /* the last picture it took, and when */
 
 /* ---- picture.c */
 extern uint32_t picture_w, picture_h;
@@ -90,6 +92,7 @@ bool picture_open(void);
 void picture_texture(uint32_t out[8], int i, bool compressed);
 uint32_t picture_done(void); /* number of the last frame that is finished */
 uint32_t picture_next(void); /* the one the game is building */
+uint32_t picture_sent(void); /* the last one it gave to the GPU */
 int picture_of(uint32_t frame);
 void picture_ask(bool plain); /* the game writes its pictures without compression from now on, or as always */
 bool picture_plain(void);     /* whether all of them are plain by now. To be asked once per picture */

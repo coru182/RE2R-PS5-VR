@@ -58,6 +58,32 @@ enum {
 #define F_MIRROR_AT 0x28f15a0ull     /* (via.render.Mirror, via.Camera, view and projection): the camera on the other side */
 #define F_GUI_DRAW_AT 0x22d8800ull   /* (via.gui.GUI, list): draws one interface, from several threads */
 #define F_GUI_MATRIX_AT 0x22d90a0ull /* (matrix, via.gui.GUI): from its pixels to the world */
+#define F_SCENE_AT 0x29516e0ull      /* (via.render.layer.Scene): the matrices of all that a camera draws in a frame */
+enum {
+    SCENE_CAMERA = 0x68,   /* of that layer */
+    SCENE_MIRROR = 0x70,   /* the mirror it is seen in, if any */
+    SCENE_NOW = 0x520,     /* its matrices: the ones of the frame before, until the function makes them again */
+    SCENE_HALF = 0x16c1,   /* each frame draws one column of every two */
+    SCENE_EDGES = 0x16f8,  /* of what is drawn, in pixels: left, top, right, bottom */
+    INFO_VIEW = 0x40,      /* in a set of matrices. The first one is view times projection */
+    INFO_PROJECTION = 0xc0,
+};
+#define SCENE_CENTRED {0xf20, 0x11a0, 0x1420} /* copies of its matrices, without the centre of the projection */
+/* What is drawn at less than the full size is made big again by one of two programs of systems/shader/system.sdf. */
+enum {
+    SCENE_PROGRAMS = 0x1760, /* that file, once the scene has needed it */
+    FILE_READY = 0x39,
+    FILE_PROGRAMS = 0x58,    /* a std::map from the hash of each name: its end, which knows the first node */
+    NODE_LESS = 0,
+    NODE_FIRST = 8,
+    NODE_MORE = 0x10,
+    NODE_NONE = 0x19,
+    NODE_NAME = 0x20,
+    NODE_PROGRAM = 0x28,
+};
+#define PROGRAM_SHARP 0xe898c4c5u /* "CASScaling" */
+#define PROGRAM_PLAIN 0x35f4fd55u /* "CopyImageWithDepth" */
+#define F_HASH_AT 0x2015d20ull    /* (name, length, -1, length / 4, 0xcc9e2d51, 0x1b873593) */
 enum {
     GUI_OBJECT = 0x10,    /* via.gui.GUI: its GameObject */
     GUI_TARGET = 0x40,    /* the texture it is drawn on, if any */

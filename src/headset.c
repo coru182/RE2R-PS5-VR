@@ -269,3 +269,19 @@ int headset_show(int picture, uint64_t frame, uint64_t display, const View *v) {
     const int flip = F->sceVideoOutSubmitFlip(port, picture, 2, (int64_t)frame);
     return rc ? rc : flip;
 }
+
+bool headset_refreshed(uint64_t *at) {
+    uint64_t v[32] = {0};
+    if (F->sceVideoOutGetVblankStatus(port, v))
+        return false;
+    *at = v[1];
+    return true;
+}
+bool headset_took(uint64_t *frame, uint64_t *at) {
+    uint64_t v[32] = {0};
+    if (!F->sceVideoOutGetFlipStatus || F->sceVideoOutGetFlipStatus(port, v))
+        return false;
+    *at = v[1];
+    *frame = v[3];
+    return true;
+}

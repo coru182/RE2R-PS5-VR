@@ -16,10 +16,11 @@
 #define R3 0x4u
 #define L1 0x400u
 #define R1 0x800u
+#define SQUARE 0x8000u
 #define PAD_TAKEN 0x80000000u /* the system is using it */
 
 /* Both sticks pressed: let go soon, or held, alone or with one of these. */
-enum { TAPPED = 1, HELD, HELD_L1, HELD_R1 };
+enum { TAPPED = 1, HELD, HELD_L1, HELD_R1, HELD_SQUARE };
 static int sticks(void) {
     static uint8_t data[1024];
     static uint64_t since, asked;
@@ -52,7 +53,7 @@ static int sticks(void) {
         used = false;
     } else if (!used && t - since > HOLD_US) {
         used = true;
-        return b & L1 ? HELD_L1 : b & R1 ? HELD_R1 : HELD;
+        return b & L1 ? HELD_L1 : b & R1 ? HELD_R1 : b & SQUARE ? HELD_SQUARE : HELD;
     }
     return 0;
 }
@@ -102,6 +103,74 @@ static void inside_view(View *v, const Shot *s) {
     memcpy(&v->turn, s->turn, 16);
 }
 
+/* ---- times. Just before each refresh the system turns the last picture to where the head is by then. If it has no time for
+ * that, because the picture came late or because the GPU is busy with the game, the view looks double when the head turns. */
+static struct {
+    uint32_t n, missed, soon, late, phase[4], taken, gpu_n;
+    float spare, least, delay, longest, gpu;
+} times;
+static void times_new(void) {
+    memset(&times, 0, sizeof times);
+    times.least = 1e6f;
+}
+static void time_gpu(void) { /* as often as possible: from when it gets a picture, or finishes the one before, until it is ready */
+    static uint32_t sent, done;
+    static uint64_t sent_at[8], done_at;
+    const uint32_t s = picture_sent(), d = picture_done();
+    const uint64_t t = now();
+    if (s != sent) {
+        sent = s;
+        sent_at[s % 8] = t;
+    }
+    if (d == done)
+        return;
+    if (d == done + 1) {
+        const uint64_t from = sent_at[d % 8] > done_at ? sent_at[d % 8] : done_at;
+        if (t - from < 100000) {
+            times.gpu += (float)(t - from);
+            times.gpu_n++;
+        }
+    }
+    done = d;
+    done_at = t;
+}
+static void time_picture(uint64_t frame, uint64_t display) { /* right after it is handed over */
+    static uint64_t before, seen_at[16], last;
+    const float gap = (float)(int64_t)(display - before), refresh = refresh_us > 12000 ? refresh_us / 2 : refresh_us;
+    const uint64_t t = now();
+    const float spare = (float)(int64_t)(display - t);
+    uint64_t at, which;
+    before = display;
+    seen_at[frame % 16] = display;
+    times.n++;
+    times.spare += spare;
+    if (spare < times.least)
+        times.least = spare;
+    if (gap < refresh / 2) /* the same moment as the one before: the system missed a refresh */
+        times.missed++;
+    else if (gap < refresh_us - refresh / 2)
+        times.soon++;
+    else if (gap > refresh_us + refresh / 2)
+        times.late++;
+    if (headset_refreshed(&at) && t >= at)
+        times.phase[(uint32_t)((float)((t - at) % (uint32_t)refresh) * 4 / refresh) & 3]++;
+    if (headset_took(&which, &at) && which != last && which <= frame && frame - which < 16) {
+        const float delay = (float)(int64_t)(at - seen_at[which % 16]);
+        last = which;
+        times.taken++;
+        times.delay += delay;
+        if (delay > times.longest || times.taken == 1)
+            times.longest = delay;
+    }
+}
+static void times_say(void) {
+    const float n = times.n ? (float)times.n : 1;
+    say("  times: %d refreshes missed by the system, %d pictures too close and %d too far apart; handed over %d us before they are seen, %d at least; at each quarter of a refresh %d %d %d %d; taken %d us from the moment that was said, %d at most; the GPU needs about %d us",
+        (int)times.missed, (int)times.soon, (int)times.late, (int)(times.spare / n), (int)times.least, (int)times.phase[0], (int)times.phase[1], (int)times.phase[2], (int)times.phase[3],
+        (int)(times.delay / (float)(times.taken ? times.taken : 1)), (int)times.longest, (int)(times.gpu / (float)(times.gpu_n ? times.gpu_n : 1)));
+    times_new();
+}
+
 /* Shows pictures until something is wrong with the output (false) or it is time to stop (true). */
 static uint64_t vr_frame_number;
 static int behind; /* in case the game draws a picture with the cameras of an earlier frame: the player can try 1 and 2 */
@@ -114,6 +183,7 @@ static bool show(void) {
     bool have_pose = false, worn = false;
     float off_sum = 0, off_most = 0; /* between the head that a picture was drawn for and the one that sees it */
     int samples = 0;
+    times_new();
     say("showing the game's picture, %s", plain ? "plain" : "as it is");
     while (!B->stop) {
         B->alive++;
@@ -121,7 +191,7 @@ static bool show(void) {
         uint64_t t = now();
         const uint64_t from = t;
         uint32_t done;
-        while ((done = picture_done()) == last && (t = now()) - from < AGAIN_US) {
+        while (time_gpu(), (done = picture_done()) == last && (t = now()) - from < AGAIN_US) {
             tell_pose(t, false);
             F->sceKernelUsleep(300);
         }
@@ -152,6 +222,10 @@ static bool show(void) {
         case HELD_R1:
             behind = behind == 2 ? 0 : behind + 1;
             say("each picture goes with the head of %d frames before", behind);
+            break;
+        case HELD_SQUARE:
+            B->link.change++;
+            say("the player asks for the next way of drawing");
             break;
         }
 
@@ -234,11 +308,13 @@ static bool show(void) {
         good = t;
         shown++;
         B->vr_frames++;
+        time_picture(vr_frame_number, display);
         if (t - told > (t - start < 120000000 ? 10000000u : 60000000u)) {
             const float s = (float)(t - told) / 1e6f;
             say("%d s: game %f and headset %f pictures per second, %d again, %d waits, %d failed, %d inside, seen %d us after they start, head foreseen within %f degrees, %f at most, screen placed %d times; head %f %f %f, turn %f %f %f %f, tracked %d of %d",
                 (int)((t - start) / 1000000), (double)((float)(last - begun_at) / s), (double)((float)shown / s), (int)again, (int)full, (int)failed, (int)inside, (int)ahead_us, (double)(off_sum / (float)(inside ? inside : 1)), (double)off_most, (int)places,
                 (double)head.pos.x, (double)head.pos.y, (double)head.pos.z, (double)head.turn.x, (double)head.turn.y, (double)head.turn.z, (double)head.turn.w, (int)tracked, (int)shown);
+            times_say();
             told = t;
             begun_at = last;
             shown = again = full = failed = tracked = places = inside = 0;
@@ -262,6 +338,10 @@ static void play(void) {
     say("picture 0 is read with %x %x %x %x %x %x %x %x", w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
     if (!headset_open() || !headset_start(textures, 6, picture_w, picture_h))
         return;
+    int64_t at = 0;
+    uint64_t left = 0;
+    const int rc = F->sceKernelAvailableDirectMemorySize(0, 16ll << 30, 0x10000, &at, &left);
+    say("with the headset on, the largest free block of direct memory -> 0x%x: %d MB", (unsigned)rc, (int)(left >> 20));
     memcpy(B->link.fov, fov, sizeof fov);
     B->link.gap = eye_gap;
     for (unsigned wait = 2;;) {

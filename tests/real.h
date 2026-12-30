@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* HOOKS (build/sim-hooks, with tests/hooks.lua as its scene): the four functions of core/eyes.c are taken over for real
+/* HOOKS (build/sim-hooks, with tests/hooks.lua as its scene): the five functions of core/eyes.c are taken over for real
  * and called from several threads while the loader writes the jumps, while the scripts use them and while it all goes back.
  * GAME=directory: with the executable's segments (seg<address>.bin, from a copy that is already decrypted) and
  * tdb_viva.bin, a copy of its type database taken on a console, the script core starts in the simulator with the
@@ -38,8 +38,8 @@ static void e_locals(void *c) { (void)c; if (within != 1) real_bad++; }
 /* ---- HOOKS */
 #define CAMERA 0x123400000000ull
 #define WRONG(c) do { if (!(c)) { if (real_bad++ < 10) printf("WRONG real.h:%d: %s\n", __LINE__, #c); } } while (0)
-static const uint64_t real_at[4] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT};
-static uint8_t real_head[4][8];
+static const uint64_t real_at[5] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT};
+static uint8_t real_head[5][8];
 static uint64_t real_gui[3]; /* a panel, a hidden one and one on a texture */
 static volatile long real_drawn[3], real_calls;
 static volatile unsigned real_drawing; /* odd from before the scripts say how until after it is over */
@@ -55,7 +55,67 @@ static void e_draw(uint8_t *gui, void *list) { /* the game's own drawing: asks f
     WRONG(((float *(*)(float *, uint8_t *))(uintptr_t)(addr(G) + F_GUI_MATRIX_AT))(m, gui) == m);
     WRONG(near(m[0], 1.6 / 1920) && near(m[5], -0.9 / 1080) && near(m[12], 9.2) && near(m[13], 2.45) && near(m[14], 3) && m[15] == 1);
 }
+/* The matrices of a scene: the view, the projection, both together and the ones of the frame before, with the centre of each eye
+ * wherever the game leaves it out. The game's own function does the rest, and all of it for a camera that is not ours. */
+static uint64_t real_type[8], real_node[2][0x60], real_kind[4];
+static void *e_kind(void *o) { (void)o; return real_type; }
+static void *e_nothing(void) { return NULL; }
+static uint64_t *real_other;
+static void *e_other_kind(void *o) { (void)o; return real_other; }
+static bool product(const uint8_t *both, const float *v, const float *p) {
+    for (int k = 0; k < 16; k++) {
+        const int r = k / 4 * 4, c = k % 4; float is; double s = 0;
+        memcpy(&is, both + 4 * k, 4);
+        for (int j = 0; j < 4; j++) s += (double)v[r + j] * p[4 * j + c];
+        if (fabs(is - s) > 2e-4 * (1 + fabs(s))) return false;
+    }
+    return true;
+}
+static void real_scene(int i, bool half, bool mirrored, bool in_use, bool eyes) {
+    static __thread uint8_t layer[0x1900] __attribute__((aligned(32))), was[0x1900];
+    static __thread unsigned turn;
+    static const uint32_t copies[] = SCENE_CENTRED;
+    const uint64_t cam = CAMERA + (uint64_t)i * 0x1000, node = addr(real_node[in_use]), glass = mirrored ? addr(G + 0x100) : 0;
+    const float edges[] = {0, 0, 1920, 2160, 0, 0, 1920, 2160, 0, 0, 1920, 2160}, a = 0.1f * (float)(++turn % 7);
+    const float view_was[16] = {cosf(a), 0, sinf(a), 0, 0, 1, 0, 0, -sinf(a), 0, cosf(a), 0, 1 + a, 2, 3, 1};
+    float now[36], view[16], p[16], asked[16];
+    const unsigned before = real_drawing;
+    if (!get64(RENDERER_AT)) return; /* the game has not got that far */
+    if (mirrored) ((void (*)(const void *, const void *, float *))(uintptr_t)(addr(G) + F_MIRROR_AT))(G + 0x100, (void *)(uintptr_t)cam, now);
+    else {
+        ((void (*)(float *, const void *))(uintptr_t)(addr(G) + 0x1ea1820))(now, (void *)(uintptr_t)cam);
+        ((void (*)(float *, const void *))(uintptr_t)(addr(G) + F_PROJECTION_AT))(now + 16, (void *)(uintptr_t)cam);
+    }
+    memcpy(asked, now + 16, 64); memcpy(p, asked, 64); p[8] = 0.123f; p[9] = 0.456f;
+    memcpy(layer + 0x40, &node, 8); memcpy(layer + SCENE_CAMERA, &cam, 8); memcpy(layer + SCENE_MIRROR, &glass, 8);
+    memcpy(layer + SCENE_EDGES, edges, sizeof edges); layer[SCENE_HALF] = half;
+    memcpy(layer + SCENE_NOW + INFO_VIEW, view_was, 64); memcpy(layer + SCENE_NOW + INFO_PROJECTION, p, 64);
+    memcpy(was, layer, sizeof was);
+    ((void (*)(uint8_t *))(uintptr_t)(addr(G) + F_SCENE_AT))(layer);
+    if (!eyes && (before & 1 || before != real_drawing)) return; /* it can be either */
+    if (!in_use) { WRONG(eyes && i < 2 && half ? true : !memcmp(was, layer, sizeof was)); return; }
+    memcpy(view, layer + SCENE_NOW + INFO_VIEW, 64); memcpy(p, layer + SCENE_NOW + INFO_PROJECTION, 64);
+    WRONG(!memcmp(view, now, 64) && product(layer + SCENE_NOW, view, p));
+    WRONG(fabs(p[8] - asked[8]) <= (half ? 1.001 / 1920 : 0) && p[9] == asked[9] && p[0] == asked[0] && p[5] == asked[5]);
+    float then[16]; memcpy(then, asked, 64); then[8] = p[8]; then[9] = p[9]; /* of the frame before, with the centre of this one */
+    WRONG(product(layer + SCENE_NOW + 0x180, view_was, then));
+    for (int k = 0; k < 3; k++) {
+        const uint8_t *info = layer + copies[k]; float centred[16];
+        memcpy(centred, info + INFO_PROJECTION, 64);
+        WRONG(centred[8] == asked[8] && centred[9] == asked[9] && centred[0] == asked[0] && !memcmp(info + INFO_VIEW, view, 64) && product(info, view, centred));
+        WRONG(!memcmp(info + 0x180, layer + SCENE_NOW + 0x180, 64));
+    }
+    WRONG(!(eyes && i < 2) || (asked[8] != 0 && asked[9] != 0));
+}
+static void real_names(void) { /* of the programs that make the picture big again */
+    static const struct { const char *name; uint32_t is; } p[] = {{"CASScaling", PROGRAM_SHARP}, {"CopyImageWithDepth", PROGRAM_PLAIN}};
+    for (int i = 0; i < 2; i++) {
+        const int n = (int)strlen(p[i].name);
+        WRONG(((uint32_t(*)(const char *, int, uint32_t, int, uint32_t, uint32_t))(uintptr_t)(addr(G) + F_HASH_AT))(p[i].name, n, ~0u, n / 4, 0xcc9e2d51u, 0x1b873593u) == p[i].is);
+    }
+}
 static void real_call(bool eyes) {
+    for (int k = 0; k < 24; k++) real_scene(k % 3, k / 3 & 1, k / 6 & 1, k < 12, eyes);
     float m[16], out[36];
     for (int i = 0; i < 3; i++) { /* the third camera is nobody's */
         const void *cam = (void *)(uintptr_t)(CAMERA + (uint64_t)i * 0x1000);
@@ -75,7 +135,7 @@ static void *real_other_thread(void *x) { (void)x; for (;;) { real_call(false); 
 static void *real_drawer(void *x) { (void)x; for (int i = 0; i < 20; i++) real_call(true); return NULL; }
 static void real_drawing_time(void) { /* between the scripts' BeginRendering and EndRendering */
     static int since;
-    if (G[F_MIRROR_AT] != 0xE9) { since = 0; return; }
+    if (G[F_SCENE_AT] != 0xE9) { since = 0; return; }
     if (++since < 10 || !said_now()) return;
     pthread_t t[3];
     for (int i = 0; i < 3; i++) pthread_create(&t[i], NULL, real_drawer, NULL);
@@ -88,10 +148,16 @@ static void as_matrix(uint64_t at, uint64_t m) { /* a function that gives always
 }
 static void real_functions(void) {
     static uint64_t guard = 0x1122334455667788ull; static float one[16] = {[0] = 1, [5] = 1, [10] = 1, [15] = 1};
-    put64(0x678ec60, addr(&guard)); /* imports that they use: the stack's guard and tanf */
+    static float there[16] = {0.8f, 0, -0.6f, 0, 0, 1, 0, 0, 0.6f, 0, 0.8f, 0, 4, 5, 6, 1};
+    put64(0x678ec60, addr(&guard)); /* imports that they use: the stack's guard, tanf and memcpy */
     float (*const tangent)(float) = tanf; put64(0x678f490, (uint64_t)(uintptr_t)tangent);
-    as_matrix(0x1f39480, addr(one)); as_matrix(0x1ef7df0, addr(one)); /* the places of transforms and joints */
-    for (int i = 0; i < 4; i++) memcpy(real_head[i], G + real_at[i], 8);
+    void *(*const copy)(void *, const void *, size_t) = memcpy; put64(0x678f478, (uint64_t)(uintptr_t)copy);
+    as_matrix(0x1f39480, addr(one)); as_matrix(0x1ef7df0, addr(there)); /* the places of transforms and joints */
+    jump_to(0x1ef7140, (void *)e_nothing); /* the cameras have no other components */
+    real_kind[3] = (uint64_t)(uintptr_t)e_kind; put64(0xad6bef8, addr(real_type));
+    real_node[1][0] = addr(real_kind); /* what the layer of a scene hangs from. The other one is of no known kind, so the layer is not in use */
+    static uint64_t no_kind[4], none[8]; none[1] = 1ull << 47; no_kind[3] = (uint64_t)(uintptr_t)e_other_kind; real_node[0][0] = addr(no_kind); real_other = none;
+    for (int i = 0; i < 5; i++) memcpy(real_head[i], G + real_at[i], 8);
     /* a joint for each camera */
     uint8_t *c = mmap((void *)CAMERA, 0x4000, 3, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
     uint64_t *object = calloc(64, 8), *transform = calloc(64, 8), *joints = calloc(16, 8), v = addr(object);
@@ -111,7 +177,7 @@ static void real_functions(void) {
     }
     pthread_t t; pthread_create(&t, NULL, real_other_thread, NULL);
 }
-static bool real_restored(void) { for (int i = 0; G && real_gui[0] && i < 4; i++) if (memcmp(real_head[i], G + real_at[i], 8)) return false; return true; }
+static bool real_restored(void) { for (int i = 0; G && real_gui[0] && i < 5; i++) if (memcmp(real_head[i], G + real_at[i], 8)) return false; return true; }
 
 static void e_stage(void *e) { /* the game's own part of each stage */
     const long k = ((uint8_t *)e - real_entries) / 0xD0;
@@ -161,6 +227,7 @@ static void real_game(uint8_t *g, size_t room, const char *dir) {
         if (!s) real_bad++;
         memcpy(to + 8, &v, 8); memcpy(to + 0x18, &s, 8);
     }
+    real_names();
 #ifdef HOOKS
     real_functions();
 #else

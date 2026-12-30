@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- The game, as far as core/scene.lua can tell, and what has to happen in it. Run by tests/scene.c.
 local bad = 0
+local abs, no_scenes = math.abs, false
 local function check(ok, what, ...)
     if ok then return end
     bad = bad + 1
@@ -91,8 +92,9 @@ M["via.Joint"] = {
     set_LocalPosition = function(o, v) o.pos = v * 1 end, set_LocalRotation = function(o, v) o.turn = v * 1 end,
 }
 M["via.render.RenderOutput"] = { Cut = function(o) o.cuts = (o.cuts or 0) + 1 end }
-local renderer = new("via.render.RenderConfig", { props = { LensDistortionSetting = 0, TransparentBufferQuality = 3, MotionBlurEnable = true, DepthOfFiledEnable = true, ChromaticAberration = false, FilmGrainEnable = true, LensFlareEnable = true } })
-M["via.render.Renderer"] = { get_RenderConfig = function() return renderer.at end }
+local renderer = new("via.render.RenderConfig", { props = { RenderingMethod = 2, AntiAliasing = 1, SharpnessSetting = 0, LensDistortionSetting = 0, TransparentBufferQuality = 3, MotionBlurEnable = true, DepthOfFiledEnable = true, ChromaticAberration = false, FilmGrainEnable = true, LensFlareEnable = true } })
+local used_memory = 1000
+M["via.render.Renderer"] = { get_RenderConfig = function() return renderer.at end, get_UsedVramSize64 = function() return used_memory << 20 end, get_VramSize64 = function() return 4096 << 20 end }
 local fail -- a method that fails now
 local DEFAULT = { ["System.Boolean"] = false, ["System.Single"] = 1.5, ["System.Int32"] = 0, ["System.UInt32"] = 0, ["System.UInt16"] = 0, ["System.Int16"] = 0, ["System.Byte"] = 0 }
 function called(type, name, at, returns, ...)
@@ -180,15 +182,15 @@ local dial = interface("Gui_Dial", "app.ropeway.gui.GimmickSafeBoxDialBehavior",
 local pc = interface("Gui_Pc", "app.ropeway.gui.GimmickPcGuiBehavior", { texture = true })
 local drawn_guis = { reticle, bullets, danger, dial, pc }
 
-local head = { pos = V3(0.5, 1.2, 0.3), turn = Y(20), inside = true, centre = 1, on = true }
-local function wear() sim.headset(head.pos, head.turn, head.inside, head.centre, head.on) end
+local head = { pos = V3(0.5, 1.2, 0.3), turn = Y(20), inside = true, centre = 1, on = true, change = 0 }
+local function wear() sim.headset(head.pos, head.turn, head.inside, head.centre, head.on, head.change) end
 wear()
 
 local number, R = 1000, nil
 local function camera_now(go)
     local j, c, o = go.transform.joints[1], part(go, "via.Camera"), part(go, "via.render.RenderOutput")
     return { pos = M["via.Joint"].get_Position(j), turn = M["via.Joint"].get_Rotation(j), local_pos = j.pos * 1, local_turn = j.turn * 1, fov = c.props.FOV, aspect = c.props.AspectRatio, vertical = c.props.VerticalEnable, near = c.props.NearClipPlane,
-        far = c.props.FarClipPlane, id = o.props.RenderOutputID, region = o.props.Region and region(o), quality = o.props.ImageQuality, manual = o.props.ManualAspectUse, draw = go.draw, projection = nil }
+        far = c.props.FarClipPlane, id = o.props.RenderOutputID, region = o.props.Region and region(o), quality = o.props.ImageQuality, half = o.props.Interleave == true, film = o.props.Cutscene, manual = o.props.ManualAspectUse, draw = go.draw, projection = nil }
 end
 local hooked = false
 local function second() for _, g in ipairs(created) do if g.valid then return g end end end
@@ -208,6 +210,13 @@ local function frame() -- one of the game's
         for _, g in ipairs(drawn_guis) do R.guis[g.name] = { sim.draw(g.at) } end
     end
     R.show, R.pos, R.turn, R.edges = sim.shot(number)
+    R.method, R.smooth, R.sharp = renderer.props.RenderingMethod, renderer.props.AntiAliasing, renderer.props.SharpnessSetting
+    if hooked and s then -- half of the picture for each, as big as its quality says
+        for _, e in ipairs({ { main_go, R.main }, { s, R.second } }) do
+            local q = e[2] and e[2].quality or 0
+            check(sim.scene(part(e[1], "via.Camera").at, 1920 * q, 2160 * q, e[2] and e[2].half and R.method == 2) == 1, "the matrices of a scene were not made")
+        end
+    end
     sim.fire("post:EndRendering")
     sim.eyes_done()
     local after = camera_now(main_go)
@@ -220,7 +229,7 @@ local function frame() -- one of the game's
         local p = sim.projection(part(main_go, "via.Camera").at)
         check(p[1] == 100 and p[6] == 105 and sim.mirror(part(main_go, "via.Camera").at)[9] == 324, "a projection changed outside of the drawing")
     end
-    if sim.hooks(true) == 4 then hooked = true end
+    if sim.hooks(true, no_scenes) == 5 then hooked = true end
 end
 local function frames(k) for _ = 1, k do frame() end end
 local function look_from(x, y, z, yaw, pitch)
@@ -249,7 +258,13 @@ check(#created == 1, "%d cameras", #created)
 local r = R.second
 check(r and r.id == 2 and r.region == "0.5 0 1 1" and r.draw and r.manual, "the right eye's output: %s", r and r.region or "none")
 check(R.main.id == 1 and R.main.region == "0 0 0.5 1" and R.main.manual, "the left eye's output: %s", R.main.region)
-check(r.quality == 0.75 and part(created[1], "via.render.RenderOutput").props.Interleave == true, "another quality")
+local function drawn_as(quality, half, method, smooth, what, sharp)
+    for k, e in pairs({ left = R.main, right = R.second }) do
+        check(e and abs(e.quality - quality) < 1e-6 and e.half == half, "%s: %s at %s, half %s", what, k, tostring(e and e.quality), tostring(e and e.half))
+    end
+    check(R.method == method and R.smooth == smooth and R.sharp == (sharp or 0), "%s: method %s, anti-aliasing %s, sharpness %s", what, tostring(R.method), tostring(R.smooth), tostring(R.sharp))
+end
+drawn_as(0.8, false, 0, 1, "all the columns")
 check(R.show == vr.INSIDE, "it does not show the inside: %s", tostring(R.show))
 check(renderer.props.LensDistortionSetting == 2 and renderer.props.TransparentBufferQuality == 5 and renderer.props.MotionBlurEnable == false and renderer.props.FilmGrainEnable == false, "the settings of the game")
 check(part(main_go, "via.render.MotionBlur").props.Enabled == false, "motion blur is on")
@@ -336,17 +351,19 @@ drawn_guis[#drawn_guis + 1] = late
 frame() shown("Gui_Late", 0, 0, 0, "a new one, before it is known") frame() shown("Gui_Late", 1, 1, 0, "with a mesh of its own")
 
 ---------------------------------------------------------------- 5. what the game changes in its camera
-out.props.ImageQuality = 0.6
+out.props.ImageQuality, out.props.Interleave, out.props.Cutscene, renderer.props.RenderingMethod = 0.6, true, true, 2
+frame() drawn_as(0.8, false, 0, 1, "after the game changes it")
 part(main_go, "via.render.ToneMapping").props.EV = 0.9
 part(main_go, "via.render.MotionBlur").props.Enabled = true
 frames(20)
-check(R.second.quality == 0.6, "the other eye has another quality") same(part(created[1], "via.render.ToneMapping").props.EV, 0.9, "the other eye's light")
+check(R.second.film == true, "the other eye is not in a film") same(part(created[1], "via.render.ToneMapping").props.EV, 0.9, "the other eye's light")
 check(part(main_go, "via.render.MotionBlur").props.Enabled == false, "the game turned motion blur on")
 
 ---------------------------------------------------------------- 6. a menu, and back
 local function on_the_screen(what)
     local m = R.main
     check(m.region == "0 0 1 1" and m.id == 31 and m.manual == false, "%s: the game's picture is not whole: %s, output %s", what, m.region, tostring(m.id))
+    check(m.quality == 0.75 and m.half == true and R.method == 2 and R.smooth == 1 and R.sharp == 0, "%s: its way of drawing: %s, half %s, method %s, anti-aliasing %s, sharpness %s", what, tostring(m.quality), tostring(m.half), tostring(R.method), tostring(R.smooth), tostring(R.sharp))
     check(m.fov == 50 and same_turn(m.turn, main_go.transform.joints[1].base.turn, what) == nil, "%s: its camera moved", what)
     check(not R.second or not R.second.draw and R.second.region == "0 0 0 0", "%s: the other eye still draws", what)
     check(part(main_go, "via.render.MotionBlur").props.Enabled == true and part(main_go, "via.render.DepthOfField").props.Enabled == false, "%s: effects", what)
@@ -405,7 +422,65 @@ frames(160) check(R.show == vr.INSIDE, "it does not make the camera after a fail
 fail = "set_Rotation" frames(400) fail = nil
 check(said("@screen", from), "the player does not know") frames(300) on_the_screen("given up") check(R.show == nil and renderer.props.MotionBlurEnable == true, "it goes on trying")
 
----------------------------------------------------------------- 10. what the script asked for exists in the game
+---------------------------------------------------------------- 10. the ways of drawing: the script is loaded again, as it gave up
+check(sim.load_script(SCENE, "scene.lua"), "the script does not load again")
+frames(100) check(R.show == vr.INSIDE, "it does not go in after it is loaded again")
+local function next_way(blinks, what) -- how many times the picture goes away after it is back
+    head.change = head.change + 1 wear()
+    local from, seen, gone, last = #lines, false, 0, nil
+    frame() -- the one in which it is asked for is already on its way
+    for _ = 1, 60 + 36 * blinks do
+        frame()
+        check(R.show == vr.INSIDE or R.show == vr.NOTHING, "%s: neither inside nor hidden: %s", what, tostring(R.show))
+        if R.show == vr.INSIDE then seen = true elseif seen and last == vr.INSIDE then gone = gone + 1 end
+        last = R.show
+    end
+    check(gone == blinks and last == vr.INSIDE, "%s: it went away %d times, not %d", what, gone, blinks)
+    check(said("@way " .. blinks, from), "%s: the player does not know", what)
+end
+drawn_as(0.8, false, 0, 1, "way 1")
+next_way(2, "way 2") drawn_as(1, true, 2, 1, "way 2") check(said("left 1920 x 2160, half of its columns in", #lines - 12), "the size of the half")
+sim.programs(true, true) -- the game has needed its file by now
+next_way(3, "way 3") drawn_as(0.8, false, 0, 0, "way 3") check(said("a sharp way true, a plain one true"), "it does not say how the picture is made big again")
+next_way(4, "way 4") drawn_as(0.8, false, 0, 1, "way 4")
+-- The head is still for the picture, although it moves.
+local pos, turn, at = R.pos, R.turn, R.main.pos
+head.pos, head.turn = head.pos + V3(0.1, 0, 0), Y(40) wear() frames(3)
+same3(R.pos, pos.x, pos.y, pos.z, "the still head") same_turn(R.turn, turn, "the turn of the still head") same3(R.main.pos, at.x, at.y, at.z, "the left eye of the still head")
+head.centre = head.centre + 1 wear() frames(2)
+same3(R.pos, head.pos.x, head.pos.y, head.pos.z, "the still head, centred again") same_turn(R.turn, head.turn, "its turn, centred again")
+-- A menu puts all of the game's back, and the same way goes on after it. In there, the button does nothing.
+gui.props.IsGuiOpen = true frames(3) on_the_screen("a menu, from way 4")
+head.change = head.change + 1 wear() frames(5)
+gui.props.IsGuiOpen = false frames(40) drawn_as(0.8, false, 0, 1, "way 4 after a menu") check(R.show == vr.INSIDE, "it does not come back to way 4")
+used_memory = 3900 -- with little memory, the largest is left out
+next_way(1, "way 1 again, as 5 does not fit") check(said("way 5 does not fit"), "it does not say why")
+used_memory = 4050 -- and with almost none, all but the game's own
+gui.props.IsGuiOpen = true frames(3) from = #lines gui.props.IsGuiOpen = false frames(40) drawn_as(1, true, 2, 1, "almost no memory") check(said("@way 2", from), "the player does not know that there is no memory")
+next_way(2, "way 2, the only one")
+used_memory = 1000 next_way(3, "way 3, as there is memory again") next_way(4, "way 4, before way 5") next_way(5, "way 5, with memory") next_way(1, "way 1 with memory") next_way(2, "way 2 again") next_way(3, "way 3 again") next_way(4, "way 4 again")
+next_way(5, "way 5") drawn_as(1, false, 0, 1, "way 5") check(said("left 1920 x 2160 in", #lines - 12), "the size of what is drawn")
+-- The game is slow: it draws less, a little at a time, and stays there.
+sim.pace(20000) frames(250) check(R.main.quality < 0.95 and R.main.quality == R.second.quality, "slow, and the quality is %s", tostring(R.main.quality))
+frames(1500) drawn_as(0.6, false, 0, 1, "the least") sim.pace(16683) frames(300) drawn_as(0.6, false, 0, 1, "after it was slow")
+next_way(1, "way 1 after it was slow") drawn_as(0.8, false, 0, 1, "way 1 after it was slow") check(said("way 5: 5", #lines - 40), "it does not say how it went")
+sim.pace(33366) frames(50) sim.pace(16683) frames(400) drawn_as(0.8, false, 0, 1, "slow for only a moment")
+head.inside = false wear() frames(20) on_the_screen("out, from way 1") head.inside = true wear() frames(30)
+-- One of the two programs that make the picture big again is not in the game: the other one. None of them: only what is drawn at its full size.
+local function again(what) -- the script gives up, and is loaded again
+    fail = "set_Rotation" frames(700) fail = nil frames(2)
+    check(sim.load_script(SCENE, "scene.lua"), "the script does not load again: %s", what) frames(180)
+    check(R.show == vr.INSIDE, "it does not go in: %s", what)
+end
+sim.programs(false, true) again("only the plain one") drawn_as(0.8, false, 0, 1, "only the plain one", 1) next_way(2, "way 2, plain") drawn_as(1, true, 2, 1, "way 2, plain")
+sim.programs(true, false) again("only the sharp one") drawn_as(0.8, false, 0, 1, "only the sharp one", 2)
+gui.props.IsGuiOpen = true frames(3) on_the_screen("a menu, sharp") gui.props.IsGuiOpen = false frames(40)
+from = #lines sim.programs(false, false) again("none of them") frames(60) drawn_as(1, true, 2, 1, "none of them") check(said("@way 2", from), "the player does not know")
+next_way(5, "way 5 without them") sim.pace(20000) frames(400) drawn_as(1, false, 0, 1, "slow without them") sim.pace(16683) next_way(2, "way 2 without them")
+-- The function of the scenes could not be taken over: only the game's own way.
+no_scenes = true again("without the function of the scenes") drawn_as(1, true, 2, 1, "without the function of the scenes")
+
+---------------------------------------------------------------- 11. what the script asked for exists in the game
 for _, group in ipairs({ "methods not found", "types not found", "fields not found", "unimplemented API", "game calls", "game field reads", "unsupported ValueType fields", "avisos", "warnings", "errors in events", "could not create" }) do
     for k, times in pairs(sim.stats()[group] or {}) do check(k:find(":get_Enabled$"), "%s: %s (%d)", group, k, times) end -- not every component has that one
 end

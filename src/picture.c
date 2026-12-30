@@ -41,6 +41,7 @@ void picture_texture(uint32_t t[8], int i, bool compressed) {
 
 uint32_t picture_done(void) { return (uint32_t)*(volatile uint64_t *)(uintptr_t)FIELD(uint64_t, O_DONE); }
 uint32_t picture_next(void) { return FIELD(uint32_t, O_NEXT); }
+uint32_t picture_sent(void) { return FIELD(uint32_t, O_SENT); }
 int picture_of(uint32_t frame) { return (int)(FIELD(uint8_t, O_TWO) ? frame & 1 : frame % 3); }
 
 /* Without the bit the game writes every pixel plainly. The compression data has to say so too, or the TV's
