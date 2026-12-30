@@ -12,12 +12,12 @@ enum {
     B_USED = 0xB0000, /* touched and verified by the loader */
     B_SIZE = 0x200000,
 };
-#define B_MAGIC 0x3156523245520001ull
+#define B_MAGIC 0x3356523245520001ull
 
 /* Handshake, in order. */
 enum { S_NEW, S_WANT_VR_SYMBOLS, S_VR_SYMBOLS_READY, S_DONE };
-/* What ended the run. */
-enum { R_NONE, R_SHOWN, R_THREAD, R_LIBRARIES, R_NOT_VR_APP, R_NO_HEADSET, R_MEMORY, R_TRACKER, R_REPROJECTION, R_OUTPUT_REFUSED, R_OUTPUT, R_FRAMES };
+/* How it is going, and what ended the run. */
+enum { R_NONE, R_SHOWN, R_THREAD, R_LIBRARIES, R_NOT_VR_APP, R_NO_HEADSET, R_MEMORY, R_TRACKER, R_REPROJECTION, R_OUTPUT_REFUSED, R_OUTPUT, R_PICTURE };
 
 typedef struct { uint64_t size, align; } SizeAlign;
 
@@ -45,6 +45,12 @@ typedef struct { uint64_t size, align; } SizeAlign;
     X(int, VIDEO, sceVideoOutConfigureOutput, (int handle, uint64_t mode, const void *option, const void *r0, uint64_t r1)) \
     X(int, VIDEO, sceVideoOutGetVblankStatus, (int handle, void *status))
 
+/* The module does without these if they are not there. */
+#define EXTRA_FUNCS(X)                                                                                          \
+    X(int, PAD, scePadGetHandle, (int user, int type, int index))                                               \
+    X(int, PAD, scePadReadState, (int handle, void *data))                                                      \
+    X(int, KERNEL, sceKernelQueryMemoryProtection, (void *at, void **from, void **to, int *prot))
+
 /* The same for the two headset libraries, which the module loads first. */
 #define VR_FUNCS(X)                                                                                             \
     X(int, HMD2, sceHmd2Initialize, (const void *param))                                                        \
@@ -70,23 +76,25 @@ typedef struct { uint64_t size, align; } SizeAlign;
     X(int, TRACKER, sceVrTracker2UnregisterDevice, (int handle))                                                \
     X(int, TRACKER, sceVrTracker2GetResult, (const void *param, void *result))
 
-enum { LIB_KERNEL, LIB_SYSMODULE, LIB_USER, LIB_VIDEO, LIB_HMD2, LIB_TRACKER };
+enum { LIB_KERNEL, LIB_SYSMODULE, LIB_USER, LIB_PAD, LIB_VIDEO, LIB_HMD2, LIB_TRACKER };
 typedef struct {
 #define X(ret, lib, name, args) ret(*name) args;
     SYSTEM_FUNCS(X)
+    EXTRA_FUNCS(X)
     VR_FUNCS(X)
 #undef X
 } Funcs;
 #define X(ret, lib, name, args) +1
-enum { N_SYSTEM = 0 SYSTEM_FUNCS(X), N_VR = 0 VR_FUNCS(X) };
+enum { N_SYSTEM = 0 SYSTEM_FUNCS(X), N_EXTRA = 0 EXTRA_FUNCS(X), N_VR = 0 VR_FUNCS(X), FIRST_VR = N_SYSTEM + N_EXTRA };
 #undef X
-_Static_assert(sizeof(Funcs) == 8 * (N_SYSTEM + N_VR), "Funcs");
+_Static_assert(sizeof(Funcs) == 8 * (FIRST_VR + N_VR), "Funcs");
 
 typedef struct {
     uint64_t magic, entry, stack_top; /* read by the bridge: keep in place */
     volatile uint32_t state, result, code, log_len, game_frames, vr_frames;
-    uint32_t seconds; /* how long the test picture stays up */
+    volatile uint32_t alive; /* moves while the module's thread does */
     volatile uint32_t stop;
+    uint64_t exe, output;    /* the executable's base and its TV output object, checked by the loader */
     Funcs f;
 } Block;
 #endif

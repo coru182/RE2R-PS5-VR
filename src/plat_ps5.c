@@ -154,6 +154,7 @@ int plat_mark_vr2(int pid) {
 
 void plat_system_log(void) {
     static const char *const words[] = {"VR", "vr", "Hmd", "hmd", "HMD", "ayout", "AvControl", "HEAD", "inematic", "2port"};
+    static const char *const personal[] = {"serId", "eviceId", "essionId", "Ksv", "ccount", "salt"}; /* people share reports */
     static int fd = -2, lines;
     static char line[300];
     static size_t len;
@@ -177,6 +178,8 @@ void plat_system_log(void) {
             bool keep = false;
             for (size_t w = 0; w < sizeof words / sizeof *words && !keep; w++)
                 keep = strstr(line, words[w]) != NULL;
+            for (size_t w = 0; w < sizeof personal / sizeof *personal && keep; w++)
+                keep = !strstr(line, personal[w]);
             if (keep && lines < 600) {
                 lines++;
                 say("  sys| %s", line);

@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/* The PS VR2: libraries, tracking and output. Every step logs what the system answered.
+ *
+ * The parameter layouts of libSceHmd2, libSceVrTracker2 and the headset's VideoOut port are the ones
+ * documented by PS5VR, HLA-PSVR2, AstroBotVR2, VIVR and botw-bettervr-ps5 (all GPL-3.0). */
+#include "module.h"
+
+#define NOT_VR_APP 0x8A72001Fu
+#define VIDEO_BUSY 0x80290009u
+#define MODE_120HZ 0x2000Full
+#define MODE_90HZ 0x2000Cull
+#define SETTLE_US 2000000u /* the headset's link retrains after VR mode starts; earlier flips wedge its queue */
+#define LEAD_US 7000u      /* how early the system starts its last correction before each refresh: its maximum */
+#define MOST 8             /* pictures */
+
+typedef struct { void *data, *metadata, *r0, *r1; } VideoBuffer;
+typedef struct { void *layers; uint32_t count, pad; } LayerSet;
+
+float fov[4], eye_gap = 0.063f, refresh_us = 16667;
+static Mem m_tracker, m_work, m_display;
+static int hmd = -1, port = -1;
+static bool up_hmd2, up_tracker, up_device, up_reproj, up_vr, up_buffers, in_use;
+static uint8_t layers[MOST][LAYER_BYTES] __attribute__((aligned(16)));
+static LayerSet sets[MOST];
+
+static bool fail(int result, int rc) {
+    B->code = (uint32_t)rc;
+    B->result = (uint32_t)result;
+    return false;
+}
+
+bool headset_open(void) {
+    uint8_t init[16] = {0}, info[64] = {0};
+    float f[16] = {0};
+    int user = -1, rc = F->sceHmd2Initialize(init);
+    say("sceHmd2Initialize -> 0x%x", (unsigned)rc);
+    if (rc)
+        return fail((uint32_t)rc == NOT_VR_APP ? R_NOT_VR_APP : R_LIBRARIES, rc);
+    up_hmd2 = true;
+    rc = F->sceHmd2GetFieldOfViewWithoutHandle(f);
+    memcpy(fov, f, sizeof fov);
+    say("field of view -> 0x%x: outer %f inner %f top %f bottom %f", (unsigned)rc, (double)f[0], (double)f[1], (double)f[2], (double)f[3]);
+    for (int i = 0; i < 4; i++)
+        if (rc || !(fov[i] > 0.5f && fov[i] < 3.f))
+            return fail(R_LIBRARIES, rc);
+    if (F->sceUserServiceGetInitialUser(&user) || user < 0)
+        user = 0xff;
+    hmd = F->sceHmd2Open(user, 0, 0, NULL);
+    rc = F->sceHmd2GetDeviceInformation(info);
+    uint32_t status;
+    memcpy(&status, info, 4);
+    say("sceHmd2Open -> 0x%x, information -> 0x%x: status %d, worn %d, lenses %d mm", (unsigned)hmd, (unsigned)rc, (int)status, info[20], info[21]);
+    if (hmd < 0)
+        return fail(R_NO_HEADSET, hmd);
+    if (!rc && info[21] >= 50 && info[21] <= 80)
+        eye_gap = (float)info[21] / 1000.f;
+
+    uint32_t query[8] = {0x20}, need[8] = {0};
+    rc = F->sceVrTracker2QueryMemory(query, need);
+    say("tracker memory -> 0x%x: 0x%x bytes, align 0x%x", (unsigned)rc, need[1], need[2]);
+    if (rc || !need[1])
+        return fail(R_TRACKER, rc);
+    if (!alloc(&m_tracker, need[1], need[2], "tracker"))
+        return false;
+    struct { uint32_t size, r0; int32_t prio[2]; uint64_t cpu[2]; void *mem; uint32_t bytes, align; uint8_t rest[0x18]; } tp = {
+        .size = 0x48, .prio = {700, 700}, .cpu = {0x1f00, 0x1f00}, .mem = m_tracker.va, .bytes = need[1], .align = need[2]};
+    _Static_assert(sizeof tp == 0x48, "tracker parameters");
+    rc = F->sceVrTracker2Initialize(&tp);
+    say("sceVrTracker2Initialize -> 0x%x", (unsigned)rc);
+    if (rc)
+        return fail(R_TRACKER, rc);
+    up_tracker = true;
+    rc = F->sceVrTracker2RegisterDevice(0, hmd);
+    say("tracker: register the headset -> 0x%x", (unsigned)rc);
+    if (rc)
+        return fail(R_TRACKER, rc);
+    up_device = true;
+    return true;
+}
+
+bool headset_start(const uint32_t (*textures)[2][8], int n, uint32_t w, uint32_t h) {
+    const SizeAlign work = F->sceHmd2ReprojectionQueryBufferSizeAlign(), display = F->sceHmd2ReprojectionQueryDisplayBufferSizeAlign();
+    if (!work.size || !display.size || work.size > 1ull << 30 || display.size > 1ull << 30 || n > MOST)
+        return fail(R_REPROJECTION, 0);
+    if (!alloc(&m_work, work.size, 0, "reprojection") || !alloc(&m_display, display.size, 0, "headset display"))
+        return false;
+
+    struct { void *work, *display; uint32_t prio; int32_t cpu; uint32_t pipe, queue; uint8_t r0[16]; uint32_t lead, r1[5]; } rp = {
+        .work = m_work.va, .display = m_display.va, .prio = 256, .cpu = 0x1f00, .pipe = 1, .lead = LEAD_US};
+    _Static_assert(sizeof rp == 72 && offsetof(__typeof__(rp), lead) == 0x30, "reprojection parameters");
+    int rc = F->sceHmd2ReprojectionInitialize(&rp, NULL);
+    say("sceHmd2ReprojectionInitialize -> 0x%x", (unsigned)rc);
+    if (rc) { /* the lead is the only thing in there that not every firmware may take */
+        rp.lead = 0;
+        rc = F->sceHmd2ReprojectionInitialize(&rp, NULL);
+        say("with the system's own lead -> 0x%x", (unsigned)rc);
+    }
+    if (rc)
+        return fail(R_REPROJECTION, rc);
+    up_reproj = true;
+
+    bool at_90hz = false;
+    for (int i = 0; i < 6 && !B->stop; i++) { /* the system can still be moving the headset out of its own screen */
+        at_90hz = i % 3 == 2;
+        rc = F->sceHmd2ReprojectionEnableVrMode(at_90hz ? MODE_90HZ : MODE_120HZ);
+        say("EnableVrMode(%d Hz) -> 0x%x", at_90hz ? 90 : 120, (unsigned)rc);
+        if (!rc)
+            break;
+        B->alive++;
+        F->sceKernelUsleep(2000000);
+    }
+    if (rc)
+        return fail(R_OUTPUT_REFUSED, rc);
+    up_vr = in_use = true;
+    refresh_us = at_90hz ? 11111 : 16667;
+    const uint64_t began = now();
+    port = F->sceVideoOutOpen(0xff, 32, 0, NULL);
+    say("headset port -> 0x%x", (unsigned)port);
+    if (port < 0)
+        return fail(R_OUTPUT, port);
+    VideoBuffer vb[MOST];
+    uint8_t attr[80];
+    memset(vb, 0, sizeof vb);
+    memset(attr, 0, sizeof attr);
+    memset(layers, 0, sizeof layers);
+    for (int i = 0; i < n; i++) {
+        layers[i][0] = 0x10;
+        memcpy(layers[i] + 0x04, textures[i][0], 32);
+        memcpy(layers[i] + 0x24, textures[i][1], 32);
+        sets[i] = (LayerSet){layers[i], 1, 0};
+        vb[i].data = &sets[i];
+    }
+    F->sceVideoOutSetBufferAttribute2(attr, 0x8000000000000000ull, 0, w, h, 0, 0, 0);
+    rc = F->sceVideoOutRegisterBuffers2(port, 0, 0, vb, n, attr, 0x10, NULL);
+    say("register %d pictures of %d x %d -> 0x%x", n, (int)w, (int)h, (unsigned)rc);
+    if (rc)
+        return fail(R_OUTPUT, rc);
+    up_buffers = true;
+    rc = F->sceVideoOutConfigureOutput(port, at_90hz ? MODE_90HZ : MODE_120HZ, NULL, NULL, 0);
+    const int half = F->sceHmd2ReprojectionSetRenderConfig(!at_90hz, 0, 0);
+    say("output -> 0x%x, %s -> 0x%x", (unsigned)rc, at_90hz ? "one picture every refresh" : "one picture every two refreshes", (unsigned)half);
+
+    uint64_t v[32], first = 0, seen = 0;
+    bool any = false;
+    while (now() - began < 6000000) {
+        memset(v, 0, sizeof v);
+        if (!F->sceVideoOutGetVblankStatus(port, v)) {
+            seen = v[0];
+            if (!any)
+                first = seen;
+            any = true;
+            if (seen >= first + 3 && now() - began >= SETTLE_US)
+                break;
+        }
+        B->alive++;
+        F->sceKernelUsleep(5000);
+    }
+    say("headset refreshes seen: %d", (int)(seen - first));
+    return true;
+}
+
+void headset_stop(void) {
+    if (up_vr) {
+        const int rc = F->sceHmd2ReprojectionDisableVrMode();
+        say("DisableVrMode -> 0x%x", (unsigned)rc);
+        up_vr = false;
+    }
+    if (up_buffers) {
+        int rc = 0;
+        for (int i = 0; i < 50; i++) {
+            rc = F->sceVideoOutUnregisterBuffers(port, 0);
+            if ((uint32_t)rc != VIDEO_BUSY)
+                break;
+            F->sceKernelUsleep(10000);
+        }
+        say("unregister the pictures -> 0x%x", (unsigned)rc);
+        up_buffers = false;
+    }
+    if (port >= 0)
+        say("close the headset port -> 0x%x", (unsigned)F->sceVideoOutClose(port));
+    port = -1;
+    if (up_reproj)
+        say("reprojection terminated -> 0x%x", (unsigned)F->sceHmd2ReprojectionTerminate());
+    up_reproj = false;
+}
+
+void headset_close(void) {
+    headset_stop();
+    if (up_device)
+        F->sceVrTracker2UnregisterDevice(hmd);
+    if (up_tracker) {
+        const int rc = F->sceVrTracker2Finalize();
+        say("tracker finalized -> 0x%x", (unsigned)rc);
+        if (!rc)
+            release(&m_tracker);
+    }
+    if (hmd >= 0)
+        F->sceHmd2Close(hmd);
+    if (up_hmd2)
+        say("sceHmd2Terminate -> 0x%x", (unsigned)F->sceHmd2Terminate());
+    up_device = up_tracker = up_hmd2 = false;
+    hmd = -1;
+    if (!in_use) { /* once it has been on, the system can still be reading them: they stay until the game closes */
+        release(&m_display);
+        release(&m_work);
+    }
+}
+
+bool headset_worn(void) {
+    uint8_t info[64] = {0};
+    return !F->sceHmd2GetDeviceInformation(info) && info[20];
+}
+
+int headset_begin(uint64_t frame, uint64_t *display) {
+    const int rc = F->sceHmd2ReprojectionBeginFrame(frame);
+    if (rc)
+        return rc;
+    *display = 0;
+    F->sceHmd2ReprojectionGetPredictedDisplayTime(frame, display);
+    if (!*display)
+        *display = now() + 20000;
+    return 0;
+}
+
+bool headset_pose(uint64_t time, Pose *p) {
+    struct { uint32_t size; int32_t handle; uint64_t r0, time, r1; } q = {.size = 0x20, .handle = hmd, .time = time};
+    static uint8_t r[0x400];
+    uint32_t valid;
+    memset(r, 0, sizeof r);
+    if (F->sceVrTracker2GetResult(&q, r))
+        return false;
+    memcpy(&valid, r + 4, 4);
+    if (!valid)
+        return false;
+    memcpy(&p->pos, r + 0x60, 12);
+    memcpy(&p->turn, r + 0x70, 16);
+    return true;
+}
+
+int headset_show(int picture, uint64_t frame, uint64_t display, const View *v) {
+    static uint8_t l[0x148] __attribute__((aligned(16)));
+    uint32_t *u = (uint32_t *)(void *)l;
+    memset(l, 0, sizeof l);
+    u[0x00 / 4] = 0x10;
+    u[0x08 / 4] = u[0x10 / 4] = v->tex_w;
+    u[0x0c / 4] = u[0x14 / 4] = v->tex_h;
+    u[0x18 / 4] = 0x92; /* sampler: clamp, bilinear */
+    u[0x1c / 4] = 0x00fff000;
+    u[0x20 / 4] = 0x05500000;
+    for (int eye = 0; eye < 2; eye++) {
+        uint32_t *rect = u + (0x28 + 0x10 * eye) / 4;
+        rect[0] = v->w;
+        rect[1] = v->tex_h;
+        rect[2] = v->x[eye];
+        memcpy(l + 0x48 + 0x10 * eye, v->edges[eye], 16);
+    }
+    memcpy(l + 0x68, &v->pos, 12);
+    memcpy(l + 0x74, &v->turn, 16);
+    memcpy(l + 0x88, &display, 8);
+    memcpy(l + 0x90, &frame, 8);
+    u[0x98 / 4] = 100;
+    u[0xa0 / 4] = u[0xa8 / 4] = v->w;
+    u[0xa4 / 4] = u[0xac / 4] = v->tex_h;
+    struct { void *layers; int32_t count, pad; void *ext; } param = {l, 1, 0, NULL};
+    const int rc = F->sceHmd2ReprojectionSetParam((uint32_t)picture, frame, &param, NULL);
+    const int flip = F->sceVideoOutSubmitFlip(port, picture, 2, (int64_t)frame);
+    return rc ? rc : flip;
+}

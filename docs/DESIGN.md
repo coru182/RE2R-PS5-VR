@@ -28,8 +28,7 @@ without the PS4 compatibility layer AstroBotVR2 needs.
   matrix, `exe+0x1ea1820`. Both the game and the renderer call them, some forty places in all.
 - **Picture.** Three TV buffers are registered at `exe+0x2b6ebc4`, tiled, with colour compression metadata. The format is
   `0x8100000000000000` in SDR and `0x8100070400000000` in what looks like the HDR path. Flips go through the GPU command buffer
-  (`sceAgcDcbSetFlip`), not `sceVideoOutSubmitFlip`. The compression means the headset can't be assumed to read these
-  buffers as they are: the frame may have to be copied or decompressed first.
+  (`sceAgcDcbSetFlip`), not `sceVideoOutSubmitFlip`. Stage 2 below has the details.
 
 ## Decision: two cameras in one frame
 
@@ -37,44 +36,52 @@ Each eye gets its own camera and half of the picture, at 60 frames per second, w
 split-screen co-op port of this same build already draws two cameras at 59.9 to 60 fps on a PS5 Pro. The resolution per
 eye that this leaves in VR still has to be measured. Alternate eyes, or one view plus depth, are the fallbacks.
 
-## Stage 1: test picture
+## Stage 1: test picture (works)
 
-`re2vr1.elf` waits for RE2 to open, sets the attribute in the kernel's record of the process (gone when the game
-closes, nothing on disk changes), and starts a module in the game that brings the headset up, shows a picture for 30
-seconds and shuts down. The output service is not patched. It answers, by exit code:
+The loader waits for RE2 to open, sets the attribute in the kernel's record of the process (gone when the game closes,
+nothing on disk changes) and starts a module in the game that brings the headset up. Seen on a PS5 Pro with 14.23:
 
-| Result | Meaning | Next |
-|---|---|---|
-| 10 | picture shown | stage 2: put the game's frame there |
-| 11 | libraries do not see a PS VR2 title | set the attribute before launch, in the app database |
-| 12 | output refused | find how the output service decides on 14.23 |
-| 13 | headset not opened | turn it on and repeat |
-| 14 | another step failed | see the report: tracker, reprojection or output |
-| 15 | no memory for the headset | the change to the renderer's start came too late |
+- Setting the attribute at the game's start is enough (`0x40044` to `0x40444`, record at `proc+0x460`). `EnableVrMode` at
+  120 Hz answers 0 **without patching the output service**, with HDR off and the TV at 60 Hz.
+- RE2 leaves **0 MB** of direct memory: its renderer asks how much is free when it starts (`exe+0x2b6d2d2`) and takes
+  everything. The loader changes that call before the renderer starts, so that the game sees 256 MB less, and puts it
+  back later. The game runs as usual. The headset needs 129 MB, 32 of them for the tracker.
+- 1822 pictures in 30 seconds, all with the head tracked, none refused. The game stayed at 60 frames per second.
+- The field of view is 1.842 outer, 0.947 inner and 1.329 up and down, as tangents.
+- When the system finds the room again, the head's position jumps (more than a metre): anything placed in the room has
+  to be placed again.
+- After `DisableVrMode` the pictures can't be unregistered (`0x80290009`, busy) and the headset's memory stays in use
+  until the game closes.
 
-The picture has a grid by viewing angle, a yellow disc meant to appear 1.5 m away, a red square only for the left eye, a
-blue one only for the right, red/green/blue/white patches and a white mark that runs once a second. It follows the head
-for 10 seconds and then stays in place.
+## Stage 2: the game's picture on a screen
 
-`make test` runs the same loader and module on a PC against a simulated game and headset. That checks order, parameters,
-clean-up and the removal of the hook; it can't tell what a real console answers.
+Nothing is copied. The game draws each finished frame into one of three 3840x2160 pictures and the headset's
+compositor reads that same memory.
 
-### Seen on a console (PS5 Pro, 14.23)
+- **Where.** `*(*(*(exe+0x8cf36e0)+8)+0x28)` is the object of the TV's output. It holds the three pictures (`+0x298`),
+  their compression data (`+0x2b0`), the registers of the colour target (`+0x218`, sixteen pairs) and a pointer (`+0x320`)
+  to the number of the last frame the GPU finished, which it writes itself at the end of each frame. Frame `n` goes to
+  picture `n % 3`, and is not drawn over until frame `n + 3`.
+- **Format.** 10 bits per channel, red and blue swapped, tiled (64KB_R_X), with compression in independent 64-byte
+  blocks. The descriptor in `picture.c` is built from the registers; for the values of this build it is word for word
+  the one that the game's own graphics library makes, which was checked by running that library's code on a PC.
+- **If the headset can't read it compressed.** Clearing bit 28 of the colour target's `INFO` value makes the game write
+  plainly. The compression data then has to be filled with `0xff`, or the TV goes on reading it as compressed. L3 and R3
+  held switch between the two.
+- **The screen** hangs in the room. Each eye gets the whole picture with the edges where that eye sees them (off-axis
+  tangents from the eye's position), and the pose handed to the system is the screen's own direction. The system
+  corrects only turns, so the edges are computed again for every picture. Beyond 90 degrees away the back of the picture
+  would come into view, so the screen follows a head that turns more than 80.
+- **Trouble.** If the headset takes no picture for two seconds, its output is turned off and on again.
 
-First run: setting the attribute works (`0x40044` to `0x40444`, record at `proc+0x460`), both libraries load, all 22
-functions resolve, `sceHmd2Initialize` answers 0 and the headset opens. Then the tracker's 32 MB fail: RE2 leaves
-**0 MB** of direct memory. Its renderer asks how much is free when it starts (`exe+0x2b6d2d2`) and takes everything.
-
-Version 2 changes that call before the renderer starts, so that the game sees 256 MB less, and puts it back a minute
-later. It also tries 90 Hz when 120 Hz is refused, and copies the system log's lines about the headset to the report.
-If the change ever comes too late, the engine's own allocator is the alternative (`exe+0x2b85d10`, then `0x2b5f600`).
+Exit codes: 10 it was shown; 11 the libraries do not see a PS VR2 title; 12 output refused; 13 headset not opened;
+14 another step failed; 15 no memory; 16 the game's picture is not as analysed (nothing touched).
 
 ## Open questions, in order
 
-1. **The output gate** on 14.23, for a title launched as flat. Stage 1 answers it.
-2. **Memory.** The headset needs about 150 MB. Whether RE2 runs a whole session with 256 MB less is not known.
-3. **Reading the game's frame**: compression, and which buffer is current.
-4. **Resolution per eye** that keeps 60 fps with two cameras.
+1. **Whether the compositor reads the compressed picture as it is.** Stage 2 answers it.
+2. **Memory** over a whole session with 256 MB less.
+3. **Resolution per eye** that keeps 60 fps with two cameras.
 
 ## Safety rules
 

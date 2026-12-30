@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* re2vr1: shows a test picture on the PS VR2 from inside RE2, then removes itself.
+/* re2vr: shows RE2 on the PS VR2, from inside the game.
  *
  *  1. Waits for RE2 to be opened and marks it as a PS VR2 title in the kernel's record of the
  *     process. It lasts until the game closes; nothing on disk changes.
  *     At the same moment it makes the game leave memory for the headset: the renderer takes all the
  *     direct memory that is free when it starts, and it is told that there is a little less.
- *  2. Checks that it is the build that was analysed, by its data.
+ *  2. Checks that it is the build that was analysed, by its data, and finds its picture for the TV.
  *  3. Hooks one per-frame function, which asks for memory and starts the module (vr.c).
- *  4. Finds the headset libraries' functions for the module and writes down what it reports.
- *  5. Puts the hooked function back. */
+ *  4. Finds the headset libraries' functions for the module and writes down what it reports, until
+ *     the game closes. */
 #include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -17,35 +17,21 @@
 #include <sys/stat.h>
 
 #include "bridge.h"
+#include "game.h"
 #include "image.h"
 #include "plat.h"
 #include "shared.h"
 #include "text.h"
 
-#define VERSION "2"
+#define NAME "re2vr"
+#define VERSION "3"
 #ifndef MENU_WAIT_S
-#define MENU_WAIT_S 60
+#define MENU_WAIT_S 45
 #endif
 #ifndef QUIET_S
 #define QUIET_S 60
 #endif
-#ifndef SHOW_S
-#define SHOW_S 30
-#endif
 
-/* RE2 PPSA04288, 80165 types. Offsets from the executable's base. */
-#define TITLE "PPSA04288"
-#define TDB_AT 0x6f75be0ull
-#define N_TYPES 80165u
-#define N_METHODS 536133u
-#define SLOT_AT (TDB_AT + 0xE8) /* eight unused bytes */
-#define CAVE_AT 0x5a18400ull    /* free space after the code */
-#define UPDATE_AT 0x9cab80ull   /* InputSystem:update, once per frame */
-#define UPDATE_ID 140325u
-/* The renderer's start asks how much direct memory is free and takes it all. */
-#define ASK_AT 0x2b6d2d2ull  /* its call to sceKernelAvailableDirectMemorySize */
-#define ASK_FN 0x5a15c00ull  /* that import */
-#define ASK_STUB 0x5a18380ull /* free space after the code */
 #define RESERVE (256u << 20)
 static const uint8_t ASK_CODE[5] = {0xE8, 0x29, 0x89, 0xEA, 0x02};
 static const uint8_t UPDATE_HEAD[8] = {0x55, 0x48, 0x89, 0xE5, 0x41, 0x57, 0x41, 0x56};
@@ -74,7 +60,7 @@ void say(const char *f, ...) {
 static int end(int r, const char *text, const char *detail) {
     char s[400];
     say("RESULT %d: %s", r, detail);
-    snprintf(s, sizeof s, "re2vr1 v" VERSION ": %s %s", text, r ? path : "");
+    snprintf(s, sizeof s, NAME " v" VERSION ": %s %s", text, r ? path : "");
     plat_notify(s);
     if (report)
         fclose(report);
@@ -163,6 +149,7 @@ static uint64_t find(int lib, const char *name) {
         [LIB_KERNEL] = {"libkernel.sprx", "libkernel_sys.sprx", "libkernel_web.sprx"},
         [LIB_SYSMODULE] = {"libSceSysmodule.sprx"},
         [LIB_USER] = {"libSceUserService.sprx"},
+        [LIB_PAD] = {"libScePad.sprx"},
         [LIB_VIDEO] = {"libSceVideoOut.sprx"},
         [LIB_HMD2] = {"libSceHmd2.sprx"},
         [LIB_TRACKER] = {"libSceVrTracker2.sprx"},
@@ -177,7 +164,7 @@ static uint64_t find(int lib, const char *name) {
 }
 static const struct { int lib; const char *name; } funcs[] = {
 #define X(ret, lib, name, args) {LIB_##lib, #name},
-    SYSTEM_FUNCS(X) VR_FUNCS(X)
+    SYSTEM_FUNCS(X) EXTRA_FUNCS(X) VR_FUNCS(X)
 #undef X
 };
 /* Fills part of Block.f. Returns how many are missing. */
@@ -186,6 +173,49 @@ static int resolve(uint64_t *to, int from, int n) {
     for (int i = 0; i < n; i++)
         missing += !(to[i] = find(funcs[from + i].lib, funcs[from + i].name));
     return missing;
+}
+
+/* The object that holds the game's pictures for the TV. It is made while the game starts. */
+static bool heap(uint64_t p) { return p > 0x10000 && !(p & 7) && p < 1ull << 47; }
+static uint64_t find_output(void) {
+    static uint8_t o[O_BYTES];
+    uint64_t p = 0, color[3], meta[3], label, before = 0, after = 0;
+    uint32_t w = 0, h = 0, video = 0, target[32];
+    for (int t = 0;; t++) {
+        if (t == 300)
+            return 0;
+        if (t)
+            wait_ms(200);
+        const uint64_t at[3] = {base + RENDERER_AT, 8, 0x28};
+        bool ok = true;
+        p = 0;
+        for (int i = 0; i < 3 && ok; i++)
+            ok = plat_read(pid, p + at[i], &p, 8) && heap(p);
+        if (!ok || !plat_read(pid, p, o, sizeof o))
+            continue;
+        memcpy(&w, o + O_WIDTH, 4);
+        memcpy(&h, o + O_HEIGHT, 4);
+        memcpy(&video, o + O_VIDEO, 4);
+        memcpy(target, o + O_TARGET, sizeof target);
+        memcpy(color, o + O_COLOR, sizeof color);
+        memcpy(meta, o + O_META, sizeof meta);
+        memcpy(&label, o + O_DONE, 8);
+        if (heap(label) && color[0] && color[1] && color[2] && plat_read(pid, label, &before, 8) && before)
+            break;
+    }
+    wait_ms(500);
+    plat_read(pid, label, &after, 8);
+    say("the TV's output: %u x %u, handle 0x%x, frame %llu, and %llu half a second later", w, h, video, (unsigned long long)before, (unsigned long long)after);
+    for (int i = 0; i < 3; i++)
+        say("  picture %d at 0x%llx, compression data at 0x%llx", i, (unsigned long long)color[i], (unsigned long long)meta[i]);
+    for (int i = 0; i < 32; i += 8)
+        say("  registers %x=%08x %x=%08x %x=%08x %x=%08x", target[i], target[i + 1], target[i + 2], target[i + 3], target[i + 4], target[i + 5], target[i + 6], target[i + 7]);
+    const uint32_t info = target[T_INFO * 2 + 1], size = target[T_SIZE * 2 + 1];
+    const uint32_t pw = (size >> 14 & 0x3fff) + 1, ph = (size & 0x3fff) + 1;
+    bool ok = pw >= 1280 && pw <= 3840 && pw * 9 == ph * 16 && ((info >> 2 & 31) == 9 || (info >> 2 & 31) == 10) && after > before && after - before < 200;
+    for (int i = 0; i < 3; i++)
+        ok = ok && !(color[i] & 0xffff) && !(meta[i] & 0xff) && (meta[i] || !(info & INFO_COMPRESSED));
+    return ok ? p : 0;
 }
 
 static uint32_t drain(uint64_t mem, uint32_t from, uint32_t to) {
@@ -211,7 +241,7 @@ static uint32_t drain(uint64_t mem, uint32_t from, uint32_t to) {
 static int wait_for_game(void) {
     if (plat_find(TITLE))
         return end(1, T_CLOSE_FIRST, "the game was already open");
-    plat_notify("re2vr1 v" VERSION ": " T_OPEN_NOW);
+    plat_notify(NAME " v" VERSION ": " T_OPEN_NOW);
     plat_system_log();
     for (int i = 0; i < 9000 && !(pid = plat_find(TITLE)); i++)
         plat_sleep(20);
@@ -228,48 +258,56 @@ static int wait_for_game(void) {
         return end(1, T_FAILED, "the game could not be marked as a PS VR2 title. Nothing was changed.");
     if (!reserve_memory())
         return end(1, T_OTHER_BUILD, "the game's start is not as analysed");
-    plat_notify("re2vr1 v" VERSION ": " T_MARKED);
+    plat_notify(NAME " v" VERSION ": " T_MARKED);
     wait_ms(MENU_WAIT_S * 1000);
     if (plat_find(TITLE) != pid)
-        return end(1, T_GAME_CLOSED, "the game closed before the test");
+        return end(1, T_GAME_CLOSED, "the game closed before the start");
     restore_memory_call();
     return 0;
 }
 
+/* The module works until the game closes; what it says goes into the report. */
 static int follow(uint64_t mem) {
     Block h;
-    uint32_t seen = 0, last_log = 0, last_game = 0;
-    int quiet = 0, idle = 0;
-    for (;;) {
+    uint32_t seen = 0, last_log = 0, last_alive = 0, last_game = 0, shown = 0;
+    int quiet = 0;
+    for (int turn = 0;; turn++) {
         plat_sleep(100);
-        if (!plat_read(pid, mem, &h, sizeof h) || h.magic != B_MAGIC || (idle % 20 == 0 && plat_find(TITLE) != pid))
-            return end(4, T_GAME_CLOSED, "the game closed during the test");
-        idle++;
-        quiet = h.log_len == last_log ? quiet + 1 : 0;
+        if (!plat_read(pid, mem, &h, sizeof h) || h.magic != B_MAGIC || (turn % 20 == 0 && plat_find(TITLE) != pid)) {
+            say("headset frames %u", shown);
+            return shown > 60 ? end(10, T_OK, "the game closed") : end(4, T_GAME_CLOSED, "the game closed before its picture was in the headset");
+        }
+        if (h.log_len != last_log || h.alive != last_alive)
+            quiet = 0;
+        else if (h.game_frames != last_game) /* with the game paused by the system, both stop */
+            quiet++;
         last_log = h.log_len;
+        last_alive = h.alive;
+        last_game = h.game_frames;
         seen = drain(mem, seen, h.log_len);
         plat_system_log();
+        if (shown < 60 && h.vr_frames >= 60)
+            plat_notify(NAME " v" VERSION ": " T_SHOWING);
+        shown = h.vr_frames;
         if (h.state == S_WANT_VR_SYMBOLS) {
             uint64_t f[N_VR];
-            const int missing = resolve(f, N_SYSTEM, N_VR);
+            const int missing = resolve(f, FIRST_VR, N_VR);
             say("headset functions found: %d of %d", N_VR - missing, (int)N_VR);
             uint32_t next = S_VR_SYMBOLS_READY;
             if (missing) { /* the module then stops by itself */
                 next = 1;
                 plat_write(pid, mem + offsetof(Block, stop), &next, 4);
-            } else if (!plat_write(pid, mem + offsetof(Block, f) + N_SYSTEM * 8, f, sizeof f) ||
+            } else if (!plat_write(pid, mem + offsetof(Block, f) + FIRST_VR * 8, f, sizeof f) ||
                        !plat_write(pid, mem + offsetof(Block, state), &next, 4))
                 return end(4, T_FAILED, "could not hand over the headset functions");
-            quiet = 0;
         }
         if (h.state == S_DONE)
             break;
         if (quiet > QUIET_S * 10) { /* a call never came back */
-            say("no news from the module for %d seconds. Game frames in the last tenth of a second: %u", QUIET_S, h.game_frames - last_game);
+            say("no news from the module for %d seconds, with the game running", QUIET_S);
             unhook(mem);
             return end(5, T_STUCK, "the last line above is the last step that finished");
         }
-        last_game = h.game_frames;
     }
     drain(mem, seen, h.log_len);
     const bool back = unhook(mem);
@@ -277,7 +315,7 @@ static int follow(uint64_t mem) {
     if (!back)
         return end(6, T_STUCK, "the hook could not be removed");
     switch (h.result) {
-    case R_SHOWN: return end(10, T_OK, "the headset showed the picture");
+    case R_SHOWN: return end(10, T_OK, "the headset showed the game");
     case R_NOT_VR_APP: return end(11, T_REFUSED, "the libraries do not see the game as a PS VR2 title");
     case R_OUTPUT_REFUSED: return end(12, T_REFUSED, "the system refused the headset's output");
     case R_MEMORY: return end(15, T_MEMORY, "no memory for the headset");
@@ -288,9 +326,9 @@ static int follow(uint64_t mem) {
 
 int main(void) {
     mkdir(plat_dir(), 0777);
-    snprintf(path, sizeof path, "%s/re2vr1.txt", plat_dir());
+    snprintf(path, sizeof path, "%s/" NAME ".txt", plat_dir());
     report = fopen(path, "w");
-    say("re2vr1 " VERSION ", firmware 0x%08x", plat_firmware());
+    say(NAME " " VERSION ", firmware 0x%08x", plat_firmware());
     int r = wait_for_game();
     if (r)
         return r;
@@ -302,6 +340,9 @@ int main(void) {
     if (!base || !same_game())
         return end(2, T_OTHER_BUILD, "not the analysed build");
     say("base 0x%llx", (unsigned long long)base);
+    const uint64_t output = find_output();
+    if (!output)
+        return end(16, T_PICTURE, "the game's picture is not as analysed. The game was not touched.");
     slot = base + SLOT_AT;
     const uint64_t fn = base + UPDATE_AT, cave = base + CAVE_AT;
     if (!plat_read(pid, slot, &v, 8) || v || !plat_peek(pid, fn, head, 8) || memcmp(head, UPDATE_HEAD, 8))
@@ -315,6 +356,7 @@ int main(void) {
     const uint64_t f_mmap = find(LIB_KERNEL, "mmap");
     if (!m || !check || bl > sizeof br || !f_mmap || resolve((uint64_t *)&b->f, 0, N_SYSTEM))
         return end(2, T_FAILED, "a system function is missing. The game was not touched.");
+    resolve((uint64_t *)&b->f + N_SYSTEM, N_SYSTEM, N_EXTRA);
     memcpy(br, bridge, bl);
     const int32_t back = (int32_t)(fn + 8 - (cave + bl)), jump = (int32_t)(cave - (fn + 5));
     memcpy(br + (bridge_back - bridge), &back, 4);
@@ -351,13 +393,14 @@ int main(void) {
     b->magic = B_MAGIC;
     b->entry = image_place(vr_so, m + B_IMAGE, mem + B_IMAGE);
     b->stack_top = mem + B_STACK_END - 64;
-    b->seconds = SHOW_S;
+    b->exe = base;
+    b->output = output;
     if (!plat_write(pid, mem, m, B_USED) || !plat_read(pid, mem, check, B_USED) || memcmp(m, check, B_USED) || !plat_exec(pid, mem, B_USED)) {
         unhook(mem);
         return end(3, T_FAILED, "the module could not be copied. It never ran.");
     }
     say("module at 0x%llx", (unsigned long long)mem);
-    plat_notify("re2vr1 v" VERSION ": " T_STARTING);
+    plat_notify(NAME " v" VERSION ": " T_STARTING);
     if (!set(mem | 1)) {
         unhook(mem);
         return end(3, T_FAILED, "the module could not be started");

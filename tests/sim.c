@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* A pretend game and a pretend headset, to run the real loader and module on a PC.
- * MODE: ok | refused | notvr | nohmd | nomem | missing | stuck | closes | late | only90 | dirty | build | open
+ * MODE: ok | stop | wedge | refused | notvr | nohmd | nomem | missing | stuck | closes | late | only90 | dirty | build |
+ *       open | picture
  * The headset side only accepts the order and the parameters described by the reference projects;
- * anything else is counted as a mistake. It says nothing about what a real console answers. */
+ * anything else is counted as a mistake. It says nothing about what a real console answers.
+ * It also plays the viewer: the screen has to be where it was when the head moves, seen by both eyes at
+ * the same place, and every picture has to be finished when it is shown and until the next one. */
+#include <math.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,17 +15,16 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "game.h"
 #include "plat.h"
 #include "shared.h"
 
-#define TDB_AT 0x6f75be0ull
-#define UPDATE_AT 0x9cab80ull
 #define IS(m) (!strcmp(mode, m))
 static uint8_t *g;
 static const char *mode = "ok";
 static volatile int mistakes, opened, closed_game;
 static volatile unsigned long calls;
-#define CHECK(c) do { if (!(c)) { mistakes++; printf("MISTAKE sim.c:%d: %s\n", __LINE__, #c); } } while (0)
+#define CHECK(c) do { if (!(c)) { if (mistakes++ < 20) printf("MISTAKE sim.c:%d: %s\n", __LINE__, #c); } } while (0)
 
 /* ---- system */
 static int64_t given;          /* direct memory in use by the module */
@@ -51,48 +54,181 @@ static int f_attr_stack(void **a, uint64_t n) { return pthread_attr_setstacksize
 static int f_attr_end(void **a) { pthread_attr_destroy(*a); free(*a); *a = NULL; return 0; }
 static int f_thread(void **t, void **a, void *(*run)(void *), void *arg, const char *name) { CHECK(name[0]); return pthread_create((pthread_t *)t, *a, run, arg); }
 
+/* ---- the game's pictures: three, each with its frame's number in the corners, or 0 while it is drawn */
+#define PW 3840u
+#define PH 2160u
+#define PICTURE_BYTES 0x1fe0000u
+static uint8_t *output, *pictures[3], *meta[3];
+static volatile uint64_t *label;
+static volatile uint32_t *corner(int i, int k) { return (volatile uint32_t *)(void *)(pictures[i] + (k ? PICTURE_BYTES - 4 : 0)); }
+static uint8_t *aligned(uint64_t n, uint64_t al) {
+    uint8_t *r = mmap(NULL, n + al, 3, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    return (uint8_t *)(((uintptr_t)r + al - 1) & ~(al - 1));
+}
+static void put32(unsigned at, uint32_t v) { memcpy(output + at, &v, 4); }
+static void make_output(void) {
+    uint8_t *renderer = calloc(1, 64), *views = calloc(1, 64);
+    output = calloc(1, O_BYTES);
+    label = calloc(1, 8);
+    memcpy(g + RENDERER_AT, &renderer, 8); memcpy(renderer + 8, &views, 8); memcpy(views + 0x28, &output, 8);
+    put32(O_WIDTH, PW); put32(O_HEIGHT, PH); put32(O_VIDEO, 0x4e710200); memcpy(output + O_DONE, &label, 8);
+    /* what the game's own code writes for its picture */
+    static const uint32_t value[16] = {0, 0, 0x10008824, 0, 0x00080208, [14] = 0x03bfc86f, [15] = 0x4506c000};
+    for (unsigned i = 0; i < 16; i++) { put32(O_TARGET + i * 8, 0x318 + i); put32(O_TARGET + i * 8 + 4, value[i] ^ (IS("picture") && i == 14 ? 0x80 : 0)); }
+    for (int i = 0; i < 3; i++) {
+        pictures[i] = aligned(PICTURE_BYTES, 0x10000); meta[i] = aligned(META_BYTES + 0x4300, 0x10000) + 0x4300;
+        memset(meta[i], 0x15, META_BYTES);
+        memcpy(output + O_COLOR + i * 8, &pictures[i], 8); memcpy(output + O_META + i * 8, &meta[i], 8);
+    }
+}
+static bool plain_now(void) { uint32_t v; memcpy(&v, output + O_TARGET + 2 * 8 + 4, 4); return !(v & 1u << 28); }
+static volatile bool written_plain[3];
+/* One frame: the CPU hands it over, the GPU draws it and says so. */
+static void draw_frame(void) {
+    static uint32_t n;
+    put32(O_NEXT, ++n);
+    const int i = (int)(n % 3);
+    const bool plain = plain_now();
+    *corner(i, 0) = 0; *corner(i, 1) = 0;
+    usleep(5000);
+    put32(O_SENT, n);
+    written_plain[i] = plain;
+    *corner(i, 1) = n; *corner(i, 0) = n;
+    __atomic_store_n(label, n, __ATOMIC_SEQ_CST);
+}
+
+/* ---- the viewer's head: looks around; at some point the system changes its idea of where the room is */
+typedef struct { double x, y, z; } V3;
+typedef struct { double x, y, z, w; } Q4;
+static V3 rot(Q4 q, V3 v) {
+    const V3 t = {2 * (q.y * v.z - q.z * v.y), 2 * (q.z * v.x - q.x * v.z), 2 * (q.x * v.y - q.y * v.x)};
+    return (V3){v.x + q.w * t.x + q.y * t.z - q.z * t.y, v.y + q.w * t.y + q.z * t.x - q.x * t.z, v.z + q.w * t.z + q.x * t.y - q.y * t.x};
+}
+static Q4 mul(Q4 a, Q4 b) {
+    return (Q4){a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x, a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+                a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+}
+static volatile int room, worn = 1; /* room: how many times it changed */
+static void head_at(uint64_t us, V3 *p, Q4 *q) {
+    const double t = (double)us / 1e6, yaw = 0.5 * sin(t * 1.3) + room * 1.9, pitch = 0.25 * sin(t * 0.9), roll = 0.1 * sin(t * 0.7);
+    *q = mul(mul((Q4){0, sin(yaw / 2), 0, cos(yaw / 2)}, (Q4){sin(pitch / 2), 0, 0, cos(pitch / 2)}), (Q4){0, 0, sin(roll / 2), cos(roll / 2)});
+    *p = (V3){0.1 + 0.2 * sin(t * 0.8), 1.05 - room, 0.02 + 0.2 * cos(t * 0.6)};
+}
+
 /* ---- headset */
-static struct { int hmd2, hmd, tracker, device, reproj, vr, port, buffers, libs; uint64_t began, last_ended; int submitted; } H;
-static struct { void *layers; uint32_t count, pad; } *shown[3];
+static struct { int hmd2, hmd, tracker, device, reproj, vr, port, buffers, libs, half; uint64_t began, last_ended; int submitted, starts; } H;
+static struct { void *layers; uint32_t count, pad; } *shown[6];
 static int h_sysmodule(unsigned id) { CHECK(id == 0x12a || id == 0x12b); H.libs++; return 0; }
 static int h_user(int *u) { *u = 0x1234; return 0; }
 static int h_init(const void *p) { CHECK(p && !H.hmd2 && H.libs == 2); if (IS("notvr")) return (int)0x8a72001f; H.hmd2 = 1; return 0; }
 static int h_term(void) { CHECK(H.hmd2 && !H.hmd && !H.reproj); H.hmd2 = 0; return 0; }
 static int h_open(int u, int t, int i, const void *p) { CHECK(H.hmd2 && u == 0x1234 && !t && !i && !p); if (IS("nohmd")) return (int)0x809b0001; H.hmd = 1; return 0x77; }
 static int h_close(int h) { CHECK(h == 0x77 && H.hmd && !H.device); H.hmd = 0; return 0; }
-static int h_info(void *p) { uint8_t *b = p; memset(b, 0, 48); b[0] = 1; b[20] = 1; b[21] = 63; return 0; }
-static int h_fov(void *p) { float f[4] = {1.42815f, 1.19175f, 1.31576f, 1.31576f}; memcpy(p, f, 16); return 0; }
-static SizeAlign h_work(void) { return (SizeAlign){1u << 20, 0x10000}; }
+static int h_info(void *p) { uint8_t *b = p; memset(b, 0, 48); b[0] = 1; b[20] = (uint8_t)worn; b[21] = 59; return 0; }
+static int h_fov(void *p) { float f[4] = {1.842f, 0.947f, 1.329f, 1.329f}; memcpy(p, f, 16); return 0; }
+static SizeAlign h_work(void) { return (SizeAlign){0x100828, 0x10000}; }
 static SizeAlign h_display(void) { return (SizeAlign){96u << 20, 0x10000}; }
-static int h_rinit(const void *p, const void *r) { uint64_t m[2]; memcpy(m, p, 16); CHECK(H.hmd && H.device && !r && m[0] && m[1] && m[0] != m[1] && ((uint32_t *)p)[4] == 256 && ((uint32_t *)p)[5] == 0x1f00 && ((uint32_t *)p)[6] == 1); H.reproj = 1; return 0; }
+static int h_rinit(const void *p, const void *r) {
+    uint64_t m[2]; memcpy(m, p, 16); const uint32_t *u = p;
+    CHECK(H.hmd && H.device && !H.reproj && !r && m[0] && m[1] && m[0] != m[1] && u[4] == 256 && u[5] == 0x1f00 && u[6] == 1 && !u[7] && u[12] == 7000 && !u[13]);
+    H.reproj = 1; return 0;
+}
 static int h_rterm(void) { CHECK(H.reproj && !H.vr && !H.port); H.reproj = 0; return 0; }
-static int h_enable(uint64_t m) { CHECK(H.reproj && (m == 0x2000f || m == 0x2000c) && !H.port); if (IS("only90") && m == 0x2000f) return (int)0x80290019; if (IS("stuck")) for (;;) sleep(100); if (IS("refused")) return (int)0x80290019; H.vr = 1; H.began = f_time(); return 0; }
+static int h_enable(uint64_t m) {
+    CHECK(H.reproj && !H.vr && (m == 0x2000f || m == 0x2000c) && !H.port);
+    if (IS("only90") && m == 0x2000f) return (int)0x80290019;
+    if (IS("stuck")) for (;;) sleep(100);
+    if (IS("refused")) return (int)0x80290019;
+    if (IS("wedge") && H.starts == 1) { H.starts++; return (int)0x80290019; } /* once more after the restart */
+    H.vr = 1; H.began = f_time(); H.starts++; return 0;
+}
 static int h_disable(void) { CHECK(H.vr); H.vr = 0; return 0; }
 static int h_config(uint64_t a, uint64_t b, uint64_t c) { CHECK(a == !IS("only90") && !b && !c && H.vr); return 0; }
 static uint64_t open_frame;
 static int h_begin(uint64_t f) {
     CHECK(H.vr && H.buffers && f_time() - H.began > 1900000);
     static int full; if (f == 40 && full++ < 3) return (int)0x8A72001A; /* a full queue now and then */
+    if (IS("wedge") && f == 200 && H.starts == 1) return (int)0x8A72001A; /* and one that stays full */
     CHECK(f == H.last_ended + 1); open_frame = f; return 0;
 }
-static int h_predict(uint64_t f, uint64_t *t) { CHECK(f == open_frame); *t = f_time() + 25000; return 0; }
+static uint64_t predicted;
+static int h_predict(uint64_t f, uint64_t *t) { CHECK(f == open_frame); *t = predicted = f_time() + 25000; return 0; }
+
+/* Where both eyes see a corner of the picture: the closest point of the two rays, and how far apart they pass. */
+static V3 seen_at(const float *e, V3 pos, Q4 turn, V3 head, Q4 look, int right, int top, double *miss) {
+    V3 o[2], d[2];
+    for (int i = 0; i < 2; i++) {
+        const V3 side = rot(look, (V3){(i ? 0.5 : -0.5) * 0.059, 0, 0});
+        o[i] = (V3){head.x + side.x, head.y + side.y, head.z + side.z};
+        d[i] = rot(turn, (V3){right ? e[4 * i + 1] : -e[4 * i], top ? e[4 * i + 2] : -e[4 * i + 3], -1});
+    }
+    (void)pos;
+    const V3 w = {o[0].x - o[1].x, o[0].y - o[1].y, o[0].z - o[1].z};
+#define DOT(a, b) ((a).x * (b).x + (a).y * (b).y + (a).z * (b).z)
+    const double a = DOT(d[0], d[0]), b = DOT(d[0], d[1]), c = DOT(d[1], d[1]), dd = DOT(d[0], w), ee = DOT(d[1], w), den = a * c - b * b;
+    const double s = (b * ee - c * dd) / den, t = (a * ee - b * dd) / den;
+    const V3 p = {o[0].x + s * d[0].x, o[0].y + s * d[0].y, o[0].z + s * d[0].z}, q = {o[1].x + t * d[1].x, o[1].y + t * d[1].y, o[1].z + t * d[1].z};
+    *miss = sqrt((p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y) + (p.z - q.z) * (p.z - q.z));
+    return p;
+}
+static double apart(V3 a, V3 b) { return sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z)); }
+static int placed; /* how many times the screen moved */
+static void look_at_screen(const uint8_t *layer) {
+    static V3 before[2]; static int seen_room, first = 1;
+    float e[8], pf[3], qf[4]; memcpy(e, layer + 0x48, 32); memcpy(pf, layer + 0x68, 12); memcpy(qf, layer + 0x74, 16);
+    V3 head; Q4 look; head_at(predicted, &head, &look);
+    const Q4 turn = {qf[0], qf[1], qf[2], qf[3]};
+    CHECK(fabs(turn.x * turn.x + turn.y * turn.y + turn.z * turn.z + turn.w * turn.w - 1) < 1e-3);
+    CHECK(fabs(pf[0] - head.x) < 1e-3 && fabs(pf[1] - head.y) < 1e-3 && fabs(pf[2] - head.z) < 1e-3);
+    double miss[2];
+    const V3 a = seen_at(e, head, turn, head, look, 0, 1, &miss[0]), b = seen_at(e, head, turn, head, look, 1, 0, &miss[1]);
+    CHECK(miss[0] < 1e-3 && miss[1] < 1e-3);
+    CHECK(fabs(apart(a, b) - 4.2 * sqrt(1 + 81.0 / 256)) < 0.06); /* its diagonal */
+    if (first || apart(a, before[0]) > 0.06 || apart(b, before[1]) > 0.06) { /* it moved: then it is in front of the head */
+        const V3 mid = {(a.x + b.x) / 2 - head.x, 0, (a.z + b.z) / 2 - head.z}, f = rot(look, (V3){0, 0, -1});
+        CHECK((mid.x * f.x + mid.z * f.z) / (sqrt(DOT(mid, mid)) * sqrt(f.x * f.x + f.z * f.z)) > 0.999);
+        placed++; before[0] = a; before[1] = b;
+    } else
+        CHECK(seen_room == room);
+    seen_room = room; first = 0;
+}
+
 static int h_param(uint32_t b, uint64_t f, const void *p, const void *t) {
-    const struct { uint8_t *layer; int n, pad; void *ext; } *q = p; float v[8]; uint64_t w[2]; uint32_t *u = (void *)q->layer;
-    CHECK(b < 3 && f == open_frame && !t && q->n == 1 && !q->ext && u[0] == 0x10 && u[2] == 2048 && u[3] == 1024 && u[10] == 1024 && u[16] == 1024 && u[40] == 1024);
-    memcpy(v, q->layer + 0x48, 32); CHECK(v[0] == v[5] && v[1] == v[4] && v[0] > v[1]);
-    memcpy(v, q->layer + 0x68, 28); CHECK(v[6] > 0.5f && v[6] <= 1.f);
-    memcpy(w, q->layer + 0x88, 16); CHECK(w[0] > f_time() - 100000 && w[1] == f); return 0;
+    const struct { uint8_t *layer; int n, pad; void *ext; } *q = p; uint64_t w[2]; uint32_t *u = (void *)q->layer;
+    CHECK(b < 6 && f == open_frame && !t && q->n == 1 && !q->ext && u[0] == 0x10 && u[2] == PW && u[3] == PH && u[4] == PW && u[5] == PH && u[6] == 0x92 && u[38] == 100);
+    CHECK(u[10] == PW && u[11] == PH && !u[12] && !u[13] && u[14] == PW && u[15] == PH && !u[16] && !u[17] && u[40] == PW && u[41] == PH && u[42] == PW && u[43] == PH);
+    memcpy(w, q->layer + 0x88, 16); CHECK(w[0] == predicted && w[1] == f);
+    look_at_screen(q->layer); return 0;
 }
 static int v_open(int u, int bus, int i, const void *p) { CHECK(u == 0xff && bus == 32 && !i && !p && H.vr); H.port = 1; return 0x99; }
-static int v_close(int h) { CHECK(h == 0x99 && H.port && !H.buffers); H.port = 0; return 0; }
-static void v_attr(void *a, uint64_t f, uint32_t t, uint32_t w, uint32_t h, uint64_t o, uint32_t d, uint64_t c) { CHECK(a && f == 0x8000000000000000ull && !t && w == 2048 && h == 1024 && !o && !d && !c); }
+static int on_show = -1;
+static int v_close(int h) { CHECK(h == 0x99 && H.port); H.port = 0; H.buffers = 0; on_show = -1; return 0; }
+static void v_attr(void *a, uint64_t f, uint32_t t, uint32_t w, uint32_t h, uint64_t o, uint32_t d, uint64_t c) { CHECK(a && f == 0x8000000000000000ull && !t && w == PW && h == PH && !o && !d && !c); }
 static int v_register(int h, int s, int from, void *b, int n, void *a, int cat, void *o) {
-    CHECK(h == 0x99 && !s && !from && n == 3 && a && cat == 0x10 && !o);
-    for (int i = 0; i < n; i++) shown[i] = ((void **)b)[i * 4];
+    CHECK(h == 0x99 && !s && !from && n == 6 && a && cat == 0x10 && !o);
+    for (int i = 0; i < n; i++) {
+        shown[i] = ((void **)b)[i * 4];
+        const uint8_t *l = shown[i]->layers; uint32_t d[8]; memcpy(d, l + 4, 32);
+        const uint64_t c = (uint64_t)(uintptr_t)pictures[i % 3], m = (uint64_t)(uintptr_t)meta[i % 3];
+        /* the words the game's library makes for this picture */
+        const uint32_t want[8] = {(uint32_t)(c >> 8), 0xc3200000u | (uint32_t)(c >> 40), 0x021bc3bf, 0x91b00f2e, 0, 0x00700000, i < 3 ? 0x00690000u | (uint32_t)(m >> 8 & 0xff) << 24 : 0, i < 3 ? (uint32_t)(m >> 16) : 0};
+        CHECK(shown[i]->count == 1 && l[0] == 0x10 && !memcmp(l + 4, l + 0x24, 32) && !memcmp(d, want, 32));
+    }
     H.buffers = 1; return 0;
 }
-static int v_unregister(int h, int s) { static int busy; CHECK(h == 0x99 && !s && H.buffers); if (busy++ < 2) return (int)0x80290009; H.buffers = 0; return 0; }
-static int v_flip(int h, int i, int m, int64_t a) { CHECK(h == 0x99 && i >= 0 && i < 3 && m == 2 && (uint64_t)a == open_frame); H.last_ended = open_frame; H.submitted++; return 0; }
+static int v_unregister(int h, int s) { static int busy; CHECK(h == 0x99 && !s && H.buffers); if (IS("wedge") || busy++ < 2) return (int)0x80290009; H.buffers = 0; return 0; }
+static uint32_t its_number; static int switched, repeats;
+static int v_flip(int h, int i, int m, int64_t a) {
+    CHECK(h == 0x99 && i >= 0 && i < 6 && m == 2 && (uint64_t)a == open_frame);
+    if (on_show >= 0) CHECK(*corner(on_show % 3, 0) == its_number && *corner(on_show % 3, 1) == its_number); /* untouched while it was on show */
+    if (on_show >= 0 && on_show / 3 != i / 3) { switched++; if (i >= 3) for (int k = 0; k < 3; k++) CHECK(meta[k][0] == 0xff && meta[k][META_BYTES - 1] == 0xff && meta[k][META_BYTES] == 0); }
+    const uint32_t n = *corner(i % 3, 0);
+    CHECK(n && n == *corner(i % 3, 1) && n + 2 > *label && n >= its_number);
+    if (i >= 3) CHECK(written_plain[i % 3]);
+    repeats += n == its_number;
+    on_show = i; its_number = n;
+    H.last_ended = open_frame; H.submitted++; return 0;
+}
 static int v_output(int h, uint64_t m, const void *o, const void *r, uint64_t z) { CHECK(h == 0x99 && m == (IS("only90") ? 0x2000cu : 0x2000fu) && !o && !r && !z); return 0; }
 static int v_blank(int h, void *s) { CHECK(h == 0x99); *(uint64_t *)s = f_time() / 8333; return 0; }
 static int t_query(const void *p, void *o) { uint32_t *r = o; CHECK(*(const uint32_t *)p == 0x20); r[1] = 32u << 20; r[2] = 0x10000; return 0; }
@@ -101,9 +237,25 @@ static int t_end(void) { CHECK(H.tracker && !H.device); H.tracker = 0; return 0;
 static int t_register(int t, int h) { CHECK(!t && h == 0x77 && H.tracker); H.device = 1; return 0; }
 static int t_unregister(int h) { CHECK(h == 0x77 && H.device); H.device = 0; return 0; }
 static int t_result(const void *p, void *r) {
-    const uint32_t *u = p; uint64_t t; memcpy(&t, u + 4, 8); CHECK(u[0] == 0x20 && u[1] == 0x77 && t > f_time() - 100000);
-    float pos[3] = {0.1f, -1.25f, 0.02f}, q[4] = {0, 0.0998334f, 0, 0.9950042f}; ((uint32_t *)r)[1] = 1; memcpy((uint8_t *)r + 0x60, pos, 12); memcpy((uint8_t *)r + 0x70, q, 16); return 0;
+    const uint32_t *u = p; uint64_t t; memcpy(&t, u + 4, 8); CHECK(u[0] == 0x20 && u[1] == 0x77 && t == predicted);
+    V3 v; Q4 q; head_at(t, &v, &q);
+    const float f[7] = {(float)v.x, (float)v.y, (float)v.z, (float)q.x, (float)q.y, (float)q.z, (float)q.w};
+    ((uint32_t *)r)[1] = 1; memcpy((uint8_t *)r + 0x60, f, 12); memcpy((uint8_t *)r + 0x70, f + 3, 16); return 0;
 }
+
+/* ---- controller: both sticks for a moment, and later held */
+static int p_handle(int u, int t, int i) { static int early; CHECK(u == 0x1234 && !t && !i); return early++ ? 0x55 : -1; }
+static int p_read(int h, void *d) {
+    static uint64_t from; static int step;
+    CHECK(h == 0x55);
+    const uint64_t t = f_time(); uint32_t b = 0;
+    if (step == 0 && H.submitted > 90) { step = 1; from = t; }
+    if (step == 1) { if (t - from < 150000) b = 6; else step = 2; }
+    if (step == 2 && H.submitted > 150) { step = 3; from = t; }
+    if (step == 3) { if (t - from < 1700000) b = 6 | 0x4000; else step = 4; }
+    memset(d, 0, 0x78); memcpy(d, &b, 4); return 0;
+}
+static int f_protection(void *at, void **from, void **to, int *prot) { *from = (void *)((uintptr_t)at & ~0x3fffull); *to = (uint8_t *)*from + 0x100000; *prot = 0x33; return 0; }
 static const struct { const char *name; void *f; } table[] = {
     {"mmap", f_mmap}, {"sceKernelUsleep", f_sleep}, {"sceKernelGetProcessTime", f_time}, {"sceKernelAvailableDirectMemorySize", f_avail}, {"sceKernelAllocateDirectMemory", f_alloc},
     {"sceKernelMapDirectMemory", f_map}, {"sceKernelReleaseDirectMemory", f_release}, {"sceKernelMunmap", f_munmap}, {"scePthreadAttrInit", f_attr_init}, {"scePthreadAttrSetstacksize", f_attr_stack},
@@ -114,20 +266,8 @@ static const struct { const char *name; void *f; } table[] = {
     {"sceHmd2ReprojectionInitialize", h_rinit}, {"sceHmd2ReprojectionEnableVrMode", h_enable}, {"sceHmd2ReprojectionDisableVrMode", h_disable}, {"sceHmd2ReprojectionBeginFrame", h_begin},
     {"sceHmd2ReprojectionGetPredictedDisplayTime", h_predict}, {"sceHmd2ReprojectionSetParam", h_param}, {"sceHmd2ReprojectionSetRenderConfig", h_config}, {"sceHmd2ReprojectionTerminate", h_rterm},
     {"sceVrTracker2QueryMemory", t_query}, {"sceVrTracker2Initialize", t_init}, {"sceVrTracker2Finalize", t_end}, {"sceVrTracker2RegisterDevice", t_register}, {"sceVrTracker2UnregisterDevice", t_unregister},
-    {"sceVrTracker2GetResult", t_result},
+    {"sceVrTracker2GetResult", t_result}, {"scePadGetHandle", p_handle}, {"scePadReadState", p_read}, {"sceKernelQueryMemoryProtection", f_protection},
 };
-static void save_picture(void) { /* the texture is found through its descriptor, as the console would */
-    const char *to = getenv("PICTURE");
-    if (!to || !shown[0]) return;
-    uint32_t t[8]; memcpy(t, (uint8_t *)shown[0]->layers + 4, 32);
-    const uint8_t *px = (void *)(((uint64_t)(t[1] & 0xff) << 32 | t[0]) << 8);
-    const unsigned w = ((t[1] >> 30) | (t[2] & 0xfff) << 2) + 1, h = (t[2] >> 14) + 1;
-    CHECK(w == 2048 && h == 1024 && !memcmp((uint8_t *)shown[0]->layers + 4, (uint8_t *)shown[0]->layers + 0x24, 32));
-    FILE *f = fopen(to, "wb"); fprintf(f, "P6 %u %u 255\n", w, h);
-    for (unsigned i = 0; i < w * h; i++) fwrite(px + i * 4, 1, 3, f);
-    fclose(f);
-}
-
 /* ---- game */
 static double body(long a, long b, long c, long d, long e, long f, double x, double y) { return (double)(a + b + c + d + e + f) + x + y; }
 static void *loop(void *x) {
@@ -141,9 +281,13 @@ static void *loop(void *x) {
     for (long i = 1;; i++) {
         CHECK(f(1, 2, 3, 4, 5, 6, 1.5, (double)i) == 22.5 + (double)i);
         calls++;
-        if (H.submitted == 30) save_picture();
-        if (IS("closes") && H.submitted > 20) closed_game = 1;
-        usleep(4000);
+        if (output) draw_frame();
+        if (H.submitted > 250 && !room) room = 1; /* the system finds itself elsewhere */
+        if (IS("closes") && H.vr) closed_game = 1;
+        if (IS("ok") && H.submitted > 420) closed_game = 1;
+        if ((IS("wedge") || IS("only90")) && H.submitted > 320) closed_game = 1;
+        if (IS("stop") && H.submitted > 300) { uint64_t m; memcpy(&m, g + SLOT_AT, 8); ((Block *)(uintptr_t)(m & ~0x3fffull))->stop = 1; }
+        usleep(H.submitted > 60 && H.submitted < 64 ? 90000 : 11000); /* a slow moment */
     }
     return NULL;
 }
@@ -158,7 +302,8 @@ static void start_game(void) {
     memcpy(g + 0x2b6d2d1, ask, sizeof ask);
     uint8_t import[12] = {0x48, 0xB8, [10] = 0xFF, [11] = 0xE0}; void *to = f_avail;
     memcpy(import + 2, &to, 8); memcpy(g + 0x5a15c00, import, 12);
-    if (IS("dirty")) g[TDB_AT + 0xE8] = 9;
+    if (IS("dirty")) g[SLOT_AT] = 9;
+    make_output();
     pthread_t p; pthread_create(&p, NULL, loop, NULL);
 }
 int plat_find(const char *t) {
@@ -189,6 +334,7 @@ const char *plat_dir(void) { return getenv("OUT") ? getenv("OUT") : "build/out";
 __attribute__((destructor)) static void summary(void) {
     static const uint8_t head[8] = {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56};
     usleep(400000); const unsigned long c = calls; usleep(50000);
+    printf("SIM shown %d, screen placed %d, read the other way %d, same picture again %d, output started %d\n", H.submitted, placed, switched, repeats, H.starts);
     printf("SIM mistakes %d, game alive %d, code restored %d, direct memory left %lld, headset off %d\n", mistakes, calls > c, g && !memcmp(g + UPDATE_AT, head, 8) && g[0x2b6d2d3] == 0x29 && g[0x2b6d2d5] == 0xEA, (long long)given,
            !(H.hmd2 | H.hmd | H.tracker | H.device | H.reproj | H.vr | H.port | H.buffers));
 }
