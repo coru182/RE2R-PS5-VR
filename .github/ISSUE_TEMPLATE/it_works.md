@@ -6,7 +6,7 @@ labels: feedback
 
 **Setup**
 - Console (PS5 / PS5 Pro) and firmware:
-- Version of the mod:
+- Version and build of the mod:
 - Sense controllers or DualSense:
 
 **How far you played, and as whom**

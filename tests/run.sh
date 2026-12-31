@@ -19,7 +19,7 @@ run() { # mode, exit code, what has to be in the output. kept: what the menu wro
     if [ $ok = 1 ]; then echo "ok    $mode"; else echo "WRONG $mode (exit $code)"; tail -7 "$out/log.txt"; touch build/out/failed; fi
 }
 # closed by the player: at the start, with the sticks and when the room changes, the screen is placed
-run ok 10 "mistakes 0" "for the game it has neither HDR nor 120 Hz$" "HDR off" "the TV -> 0x0: with HDR, picture of kind 2, refreshes of kind 0x3" "EnableVrMode(90 Hz) -> 0x0" "one picture every refresh" "screen placed 3, read the other way 1," "output started 1" "the first picture after [3-6]\." "at most; steps.*" "average.*steps" ", good;" "the player asks for the big screen" "RESULT 10: the game closed" &
+run ok 10 "mistakes 0" "^.notice. re2vr 0.1.0-alpha build [0-9]*: RE2 found" "^.notice. re2vr 0.1.0-alpha build [0-9]*: The headset is starting" "^.notice. re2vr 0.1.0-alpha build [0-9]*: RE2 is in the headset" "^.notice. re2vr 0.1.0-alpha build [0-9]*: RE2 closed. The report is in build/out/ok/re2vr.txt" "for the game it has neither HDR nor 120 Hz$" "HDR off" "the TV -> 0x0: with HDR, picture of kind 2, refreshes of kind 0x3" "EnableVrMode(90 Hz) -> 0x0" "one picture every refresh" "screen placed 3, read the other way 1," "output started 1" "the first picture after [3-6]\." "at most; steps.*" "average.*steps" ", good;" "the player asks for the big screen" "RESULT 10: the game closed" &
 # from inside the game: at the start, with the sticks, when the room changes and when it is put on again, the view is centred
 run inside 10 "mistakes 0" "screen placed [2-5]," "centred 4 times, the screen to the eyes [23] times, head foreseen within 0" "no head from the tracker, [34].... us ahead: 0x8a740001" ": inside the game" ": hidden" ": on the big screen" "the player asks for the inside of the game" "the head of 1 frames before" "the next way of drawing" ", good;" "headset taken off" "a stutter at picture .* after the last change: the game's thread took [45].... us" "stutters inside the game: [12] with its thread busy, . with the GPU busy, . right after a change, . of another kind" "RESULT 10: the game closed" &
 # the buttons of two Sense controllers reach the game as if they were its own
@@ -35,11 +35,13 @@ run slow 10 "mistakes 0" "output started 2" "EnableVrMode(90 Hz) -> 0x0" "Enable
 run off 10 "mistakes 0" "Turn the headset on" "the headset is ready, [23] seconds later" "output started 1" ", good;" &
 # the library of the headset was loaded before it was connected
 run unplugged 10 "mistakes 0" "sceHmd2Open -> 0x8a720007: waiting" "Turn the headset on" "unload libSceVrTracker2 -> 0x0, libSceHmd2 -> 0x0" "output started 1" ", good;" &
-run remade 10 "mistakes 0" "the game has made other pictures" "output started 2" ", good;" &
+# who does not want to be told how it goes: only that it is ready, and what fails
+quiet=618475290625 none="not shown, as the player chose:"
+kept=$quiet run remade 10 "mistakes 0" "^.notice. .*: Ready. Turn the headset on" "$none RE2 found" "$none The headset is starting" "$none RE2 is in the headset" "$none RE2 closed" "the game has made other pictures" "output started 2" ", good;" &
 run closes 4 "mistakes 0" &
 run refused 12 "$clean" "$own" "the TV's output, as usual -> 0x0" "The console did not give the headset" &
 run notvr 11 "$clean" "$own" &
-run nohmd 13 "$clean" "$own" &
+kept=$quiet run nohmd 13 "$clean" "$own" "$none RE2 found" "^.notice. .*: No headset turned on" &
 run nomem 15 "$clean" "$own" &
 run missing 14 "$clean" "$own" &
 run late 15 "$clean" "$own" &

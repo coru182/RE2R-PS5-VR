@@ -2,8 +2,8 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- The menu: a board made with the game's own pieces, rectangles and texts of via.gui, in an interface of ours. It borrows the
 -- file of one of the game's interfaces, with all that is in it hidden. It does not know what its options do.
---   local m = new_menu({ title = , foot = , back = , options = { ... } })    foot: what the buttons do; back: the same, inside of one of its
---                                     options. An option: { label, help = , and
+--   local m = new_menu({ title = , foot = , back = , corner = , options = { ... } })    foot: what the buttons do; back: the same, inside of
+--                                     one of its options; corner: over it, small. An option: { label, help = , and
 --       get = , set = , values = { { value, text }... }                one of a list
 --       get = , set = , low = , high = , by = , unit =                 a number
 --       act = function() end                                           something to do
@@ -169,6 +169,7 @@ function new_menu(o)
         box(x, y, BOARD, h, 0xF0100F0E)
         box(x, y, BOARD, 2, LINE) box(x, low - 2, BOARD, 2, LINE)
         write(title, x + EDGE, y + 32, 46, WHITE)
+        if o.corner then write(o.corner, right, y + 52, 24, GREY, 1) end
         box(x + EDGE, y + 98, BOARD - 2 * EDGE, 1, LINE)
         write(foot, right, low - 44, 24, GREY, 1)
         return x, y, right, low

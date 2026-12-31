@@ -212,7 +212,8 @@ looked like shadows or lights.
   closes it is let go, the game's own reading of the controller (`exe+0xad7280`) finds nothing in it; if the scripts stop, the
   game hears the controller again after 120 readings. If the menu cannot be made, L3 and R3 change the camera, and a
   notification says so.
-- **What the player chooses** goes to the loader as a line of the log with a number, and the loader writes it down.
+- **What the player chooses** goes to the loader as a line of the log with a number, and the loader writes it down. Two of its bits are for the
+  loader itself: the language of the notifications, and whether it only gives the ones of what fails (*Debug messages*). What is not shown is in the report.
 
 Seen on a PS5 Pro with 14.23 (version 7): both first and third person work.
 

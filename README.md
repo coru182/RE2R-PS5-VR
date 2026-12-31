@@ -167,7 +167,7 @@ With the gun in your hand, the grip leaves it there. With nothing, or with one o
 
 ## The menu
 
-Tap **L3 + R3** while you play. Up and down move, left and right change, **Cross** chooses, **Circle** closes. What you choose is kept.
+Tap **L3 + R3** while you play. Up and down move, left and right change, **Cross** chooses, **Circle** closes. What you choose is kept. At the top it says which version and build it is, and so does every notification.
 
 | Page | What is there |
 |---|---|
@@ -178,6 +178,7 @@ Tap **L3 + R3** while you play. Up and down move, left and right change, **Cross
 | **Sense buttons**, **How to reload** | The tables above, in the headset |
 | **Fill the item box** | Things to try. If you save the game afterwards, they stay in it |
 | **Something is wrong?** | Marks the moment in the report, and says how to send it |
+| **Debug messages** | *No*: the notifications only say what fails, or what you ask for |
 | **Language / Idioma** | English or Spanish. The first time, the one of the game |
 
 ## Troubleshooting

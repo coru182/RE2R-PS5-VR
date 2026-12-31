@@ -27,10 +27,9 @@
 #include "relocate.h"
 #include "shared.h"
 #include "text.h"
+#include "version.h"
 
 #define NAME "re2vr"
-#define VERSION "0.1.0-alpha"
-#define BUILD "14"
 #define FIRST_FRAMES 60 /* once the game has drawn these, all that is needed from it is in place */
 #ifndef QUIET_S
 #define QUIET_S 60
@@ -46,6 +45,7 @@ extern const uint8_t bridge[], bridge_end[], bridge_size[], bridge_back[], vr_so
 static FILE *report;
 static char path[200];
 static int pid;
+static bool quiet; /* the player does not want to be told how it goes, see chosen() */
 static uint64_t base, slot;
 
 void say(const char *f, ...) {
@@ -80,14 +80,23 @@ bool fit_to_share(const char *line) {
 }
 static void tell(const char *text) { /* the player */
     char s[600];
-    snprintf(s, sizeof s, NAME " " VERSION ": %s", text);
+    snprintf(s, sizeof s, NAME " " VERSION_AND_BUILD ": %s", text);
     plat_notify(s);
+}
+static void inform(const char *text) { /* the same, with what they can do without */
+    if (quiet)
+        say("not shown, as the player chose: %s", text);
+    else
+        tell(text);
 }
 static int end(int r, const char *text, const char *detail) {
     char s[400];
     say("RESULT %d: %s", r, detail);
-    snprintf(s, sizeof s, NAME " " VERSION ": %s %s", text, report ? path : "");
-    plat_notify(s);
+    snprintf(s, sizeof s, "%s %s", text, report ? path : "");
+    if (r == 10) /* all went well */
+        inform(s);
+    else
+        tell(s);
     if (report)
         fclose(report);
     return r;
@@ -372,9 +381,11 @@ static uint64_t find_output(void) {
 
 /* ---- what the player chose in the menu, for the next time: a number that only the scripts understand, except for the language.
  * A file from before the language was in it is of a version that only had Spanish. */
-static void language(uint64_t kept) {
-    if (kept & 1)
+static void chosen(uint64_t kept) { /* see remember() in core/scene.lua */
+    if (kept & 1) {
         spanish = (kept >> 36 & 3) != 1;
+        quiet = kept >> 39 & 1;
+    }
 }
 static FILE *kept_file(const char *how) {
     char s[200];
@@ -397,7 +408,7 @@ static void keep(const char *number) {
         fprintf(f, "%llu\n", strtoull(number, NULL, 10));
         fclose(f);
     }
-    language(strtoull(number, NULL, 10));
+    chosen(strtoull(number, NULL, 10));
 }
 
 /* ---- what the two parts say: rings that only grow */
@@ -432,8 +443,9 @@ static void drain(Log *l, uint32_t to) {
             if (!strncmp(l->line, "@keep ", 6))
                 keep(l->line + 6);
             else if (l->line[0] == '@') { /* for the player */
-                const struct { const char *what, *text; } known[] = {{"rays", T_RAYS}, {"screen", T_ONLY_SCREEN}, {"headset", T_TURN_ON}, {"slow", T_SLOW}, {"first", T_FIRST}, {"third", T_THIRD}, {"hands", T_HANDS}, {"box", T_BOX}, {"nobox", T_NO_BOX},
-                    {"eject", T_EJECT}, {"release", T_RELEASE}, {"magazine", T_MAGAZINE}, {"slide", T_SLIDE}, {"pump", T_PUMP}, {"shells", T_SHELLS}, {"open", T_OPEN}, {"close", T_CLOSE}, {"marked", T_NOTED}};
+                const struct { const char *what, *text; } known[] = {{"rays", T_RAYS}, {"screen", T_ONLY_SCREEN}, {"headset", T_TURN_ON}, {"slow", T_SLOW}, {"first", T_FIRST}, {"third", T_THIRD}, {"hands", T_HANDS}, {"box", T_BOX}, {"nobox", T_NO_BOX}, {"marked", T_NOTED}};
+                const struct { const char *what, *text; } hints[] = {{"eject", T_EJECT}, {"release", T_RELEASE}, {"magazine", T_MAGAZINE}, {"slide", T_SLIDE}, {"pump", T_PUMP}, {"shells", T_SHELLS}, {"open", T_OPEN}, {"close", T_CLOSE}}; /* what a gun needs */
+                bool hint = false;
                 const char *const ways[] = {T_WAYS};
                 const char *text = l->line + 1;
                 const unsigned way = strncmp(text, "way ", 4) ? 0 : (unsigned)text[4] - '0';
@@ -442,7 +454,15 @@ static void drain(Log *l, uint32_t to) {
                 for (size_t k = 0; k < sizeof known / sizeof *known; k++)
                     if (!strcmp(text, known[k].what))
                         text = known[k].text;
-                tell(text);
+                for (size_t k = 0; k < sizeof hints / sizeof *hints && !hint; k++)
+                    if (!strcmp(text, hints[k].what)) {
+                        text = hints[k].text;
+                        hint = true;
+                    }
+                if (hint)
+                    inform(text);
+                else
+                    tell(text);
             }
         }
         l->seen += n;
@@ -514,7 +534,7 @@ static int wait_for_game(void) {
         return end(1, T_FAILED, "the game could not be marked as a PS VR2 title. Nothing was changed.");
     if (!reserve_memory())
         return end(1, T_OTHER_BUILD, "the game's start is not as analysed");
-    tell(T_MARKED);
+    inform(T_MARKED);
     return 0;
 }
 
@@ -556,7 +576,7 @@ static int follow(uint64_t mem) {
             tell(T_ONLY_SCREEN);
         }
         if (shown < 60 && h.vr_frames >= 60)
-            tell(T_SHOWING);
+            inform(T_SHOWING);
         shown = h.vr_frames;
         if (h.state == S_WANT_VR_SYMBOLS) {
             uint64_t f[N_VR];
@@ -663,7 +683,7 @@ static bool copy_in(uint64_t mem, const uint8_t *m, uint8_t *check) {
 }
 
 int main(void) {
-    language(kept_before());
+    chosen(kept_before());
     if (plat_find(TITLE)) /* the report, if there is one, can be of the mod that is in there: it is left alone */
         return end(1, T_CLOSE_FIRST, "the game was already open");
     mkdir(plat_dir(), 0777);
@@ -672,7 +692,7 @@ int main(void) {
     snprintf(before, sizeof before, "%s/" NAME "_prev.txt", plat_dir());
     rename(path, before); /* the one of the last time: whoever starts again after a crash still has it */
     report = fopen(path, "w");
-    say(NAME " " VERSION ", build " BUILD ", firmware 0x%08x", plat_firmware());
+    say(NAME " " VERSION_AND_BUILD ", firmware 0x%08x", plat_firmware());
     int r = wait_for_game();
     if (r)
         return r;
@@ -758,7 +778,7 @@ int main(void) {
     free(m);
     free(check);
     say("mod at 0x%llx", (unsigned long long)mem);
-    tell(T_STARTING);
+    inform(T_STARTING);
     if (!set(mem | 1)) {
         unhook(mem);
         return end(3, T_FAILED, "the mod could not be started");

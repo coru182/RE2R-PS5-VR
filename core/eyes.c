@@ -20,6 +20,7 @@
 #include "game.h"
 #include "hook.h"
 #include "lauxlib.h"
+#include "version.h"
 
 typedef struct { float x, y, z; } Vec;
 static Arena *A;
@@ -617,6 +618,8 @@ void eyes_open(Arena *a, lua_State *L) {
     }
     lua_pushboolean(L, V->link.spanish != 0);
     lua_setfield(L, -2, "SPANISH");
+    lua_pushstring(L, VERSION_AND_BUILD);
+    lua_setfield(L, -2, "VERSION");
     lua_setglobal(L, "vr");
     bones_open(L);
 }

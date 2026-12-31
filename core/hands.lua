@@ -175,8 +175,7 @@ local function bones(b)
     p.cond, p.equip = comp(b.go, APP .. "survivor.SurvivorCondition"), comp(b.go, APP .. "survivor.Equipment")
     if not p.cond then return nil end
     p.cond, p.equip = p.cond:add_ref(), p.equip and p.equip:add_ref()
-    p.bag = comp(b.go, APP .. "survivor.Inventory")
-    p.bag = p.bag and p.bag:add_ref()
+    p.go = b.go
     local fit = comp(b.go, APP .. "IkArmFit")
     note("arms: %s; %s; all of it hangs from %s; the game's own hand on the gun: %s", said[1], said[2], p.base and name_of(base) or "nothing", fit and tostring(fit:get_field("UpdateTiming")) or "none")
     note("fingers: %d and %d joints; %s", #p.arms[LEFT].digits, #p.arms[RIGHT].digits, p.mirror and string.format("one hand is the other in a mirror, way %d, but for %.1f degrees and %.1f mm", p.mirror.k, p.mirror.turn, 1000 * p.mirror.far) or "one hand is not the other in a mirror")
@@ -235,6 +234,15 @@ function new_hands()
     local function shake(i, strength, ms) if CHOICE.buzz > 0 then vr.shake(i, strength * CHOICE.buzz // 2, ms) end end
     local R = new_reload({ click = function() H.click() end, shake = shake }) -- core/reload.lua
     local holsters = new_holsters({ shake = shake }) -- core/holster.lua
+    local function bag() -- what the character carries. The game can give it to them after everything else
+        if not P.bag and (P.asked or -60) + 60 <= n then
+            P.asked = n
+            local b = P.cond:call("get_Inventory") or comp(P.go, APP .. "survivor.Inventory")
+            P.bag = b and b:add_ref()
+            if not b and not P.told then P.told = true note("the character has no inventory yet") end
+        end
+        return P.bag
+    end
     local function thing(o) -- what is known of something that a hand has
         local go = o:call("get_GameObject")
         return { o = o:add_ref(), go = go:add_ref(), place = go:call("get_Transform"):add_ref(), called = tostring(go:call("get_Name")) }
@@ -890,7 +898,7 @@ function new_hands()
         -- Where the right one puts the guns away: its grip is for that there.
         local spot, gone = room[RIGHT].pos, room[RIGHT].gone
         if not (CHOICE.holster and spot and try("holsters", function()
-            holsters.frame({ v = v, trunk = trunk, palm = v.from + v.face * (v.back * (spot - here.pos)), seen = gone == 0, grip = (S.buttons or 0) & TAKES_OUT ~= 0 and not S.quiet, gun = gun and gun.called, both = H.hold, bag = P.bag, cond = P.cond, dt = dt,
+            holsters.frame({ v = v, trunk = trunk, palm = v.from + v.face * (v.back * (spot - here.pos)), seen = gone == 0, grip = (S.buttons or 0) & TAKES_OUT ~= 0 and not S.quiet, gun = gun and gun.called, both = H.hold, bag = bag(), cond = P.cond, dt = dt,
                 free = not (its or on_gun or is.IsChangeWeapon or loading or P.clip) })
             return true
         end)) then holsters.leave() end

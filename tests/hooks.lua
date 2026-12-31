@@ -30,7 +30,8 @@ re.on_pre_application_entry("BeginRendering", function()
     if frames == 1 then
         by_name()
         log.info("kept from before: " .. kept)
-        log.info("@keep 5")
+        log.info("@keep 549755813889") log.info("@eject") -- who does not want to be told what a gun needs
+        log.info("@keep 5") log.info("@magazine")
     end
     if taps ~= tapped then log.info("both sticks: " .. taps) end
     tapped = taps

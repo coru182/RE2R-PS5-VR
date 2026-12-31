@@ -42,7 +42,7 @@ Para probar todo sin jugar horas, abrí el menú con **L3 + R3** y elegí **Llen
 
 ## Controles
 
-Siguen los de [REFramework](https://github.com/praydog/REFramework), el mod de VR de PC. También están en el menú.
+Siguen los de [REFramework](https://github.com/praydog/REFramework), el mod de VR de PC. También están en el menú, que se abre con **L3 + R3** mientras jugás. Arriba dice qué versión y qué build es, igual que cada aviso. Con **Mensajes de debug** en *No*, los avisos solo dicen lo que falla o lo que pedís.
 
 | Sense | En primera persona |
 |---|---|

@@ -14,6 +14,8 @@ New in it, and not yet confirmed on console:
 - The left hand takes hold of a gun once it rests on it, and not when it goes by to load it
 - *Only by hand*, a new way of reloading: Circle is the button of the magazine, and it falls out
 - The cross of the weapons comes in the middle of where you look, and stays there
+- *Debug messages* in the menu: with *No*, the notifications only say what fails or what you ask for
+- Every notification says which build it is, not only the version. The menu too
 - The free left hand, the one with the knife and the one with the flashlight are turned as the player's: the side of the thumb was measured wrong
 
 Since build 11, confirmed on console:

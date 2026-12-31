@@ -349,7 +349,8 @@ hold() pumps(0.1) check(not shut(), "it is not pumped after it is loaded") frame
 shotgun.room = 1 to_belt() mark() grab() check(since("takes ammunition: there is room for 1"), "for the last one, there are none") put_left(at_gun(shotgun, PORT)) frames(6) put_left(at_gun(shotgun, PORT + cm(12, -22, 0))) frames(4) put_left(at_gun(shotgun, PORT)) frames(6)
 check(shotgun.o.props.BulletNumber == 5 and ways("a shell goes in") == 1, "with room for one: %d in it, %d times", shotgun.o.props.BulletNumber, ways("a shell goes in")) away() check(not shut(), "a shell more, and it has to be pumped") shotgun.room = 2 frames(20)
 -- The hand has to be on it.
-shoot(shotgun) mark() for _, by in ipairs({ 0, -0.03, -0.06, -0.1, -0.06, 0 }) do put_left(at_gun(shotgun, support + V3(0.4, -0.25, by))) frames(3) end check(shut() and not since("pumped"), "it is pumped from afar") hold() pumps(0.1) check(not shut(), "it is not pumped, once more") frames(60)
+shoot(shotgun) mark() for _, by in ipairs({ 0, -0.03, -0.06, -0.1, -0.06, 0 }) do put_left(at_gun(shotgun, support + V3(0.4, -0.25, by))) frames(3) end check(shut() and not since("pumped"), "it is pumped from afar")
+hold() check(sim.doing() & HOLD ~= 0, "the hand is not on it") for k = -7, 7 do put_left(at_gun(shotgun, support + V3(-0.012, -0.01, -0.01) * (7 - math.abs(k)))) frame() end check(shut() and not since("pumped") and not shotgun.pumping, "a hand that goes to a side and comes back pumps it") away() hold() pumps(0.1) check(not shut(), "it is not pumped, once more") frames(60)
 -- A gun that does not listen: it throws its shell anyway.
 shotgun.no_pump = true shoot(shotgun) mark() pumps(0.1) frames(60) check(since("it does not pump by itself") and shotgun.cartridges == 1 and not shut(), "without its own pump: %s", tostring(shotgun.cartridges)) shotgun.no_pump = nil
 -- With one hand: when the other one is not seen, it is pumped by itself. When it is, but somewhere else, it waits.

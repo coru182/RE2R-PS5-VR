@@ -46,6 +46,8 @@ local function put_right(at, turn, k) hand.r, hand.rq = at * 1, turn or Y(0) W.r
 local function squeeze(k) sim.pad(RIGHT_GRIP) frames(k or 3) sim.pad(0) frames(2) end
 
 ---------------------------------------------------------------- the holsters
+-- The character can be there before what they carry.
+away() has(pistol) put_right(HIP) squeeze() check(#bag.asked == 0 and not doing(HOLSTER) and W.said("the character has no inventory yet") and not W.said("ERROR"), "without an inventory, it does something") condition.props.Inventory = new(BAG, {}).at frames(70) check(doing(HOLSTER), "it does not find the inventory") put_right(FRONT) frames(60)
 -- A short gun at the hip of the right hand, and out of there again.
 away() has(pistol) put_right(FRONT) mark() squeeze() check(#bag.asked == 0 and not doing(HOLSTER), "a gun is put away in the air") local was = felt() put_right(HIP, X(-60)) check(doing(HOLSTER) and felt() ~= was, "at the hip, the hand is not told, or its grip is to aim: %d", sim.doing())
 was = felt() frames(100) check(felt() == was, "it is told again and again") squeeze() check(last() == -3 and equipment.props.EquipWeapon == nil and felt() ~= was and since("the right hand puts the wp0000 away at the hip, 0.22 -0.65 -0.05 from the eyes: done"), "the pistol is not put away: %s", tostring(last()))
@@ -53,6 +55,7 @@ squeeze() check(#bag.asked == 1 and since("but the character is busy"), "in the 
 -- Where that is: at a side of the body, from the waist down. Once in, a bit further.
 for _, t in ipairs({ { V3(0.22, -0.42, 0.05), "over the waist" }, { V3(-0.1, -0.65, 0.05), "on the other side, where the ammunition is" }, { V3(0.22, -0.65, -0.25), "ahead" }, { V3(0.55, -0.65, 0), "too far to the side" }, { V3(0.22, -1.1, 0), "at the knees" }, { V3(0.2, -0.3, 0.2), "at the elbow" }, { V3(-0.15, 0, 0.2), "over the other shoulder" },
     { V3(0.2, 0, -0.1), "in front of the face" }, { V3(0.2, 0.35, 0.2), "over the head" } }) do put_right(FRONT) put_right(t[1]) check(not doing(HOLSTER), "%s: it is where a gun is put away", t[2]) end
+put_right(FRONT) mark() squeeze() check(not since("where nothing is put away"), "aiming, it says where that is") put_right(V3(0.3, -0.6, -0.25)) squeeze() check(since("the right hand closes where nothing is put away, 0.30 -0.60 0.25 from the eyes"), "close to the hip, it does not say where")
 put_right(HIP) put_right(V3(0.22, -0.44, 0.05)) check(doing(HOLSTER), "it is out of there with nothing") put_right(V3(0.22, -0.38, 0.05)) check(not doing(HOLSTER), "it does not get out of there")
 -- A grip from before does not count, nor one that goes on.
 put_right(FRONT) sim.pad(RIGHT_GRIP) frames(3) put_right(HIP) local many = #bag.asked frames(20) check(#bag.asked == many, "a closed hand puts it away") sim.pad(0) frames(2) sim.pad(RIGHT_GRIP) frames(3) check(#bag.asked == many + 1, "it does not, after that") condition.props.IsChangeWeapon = false frames(90) check(#bag.asked == many + 1, "it goes on while the grip is pressed") sim.pad(0) settle()
@@ -131,13 +134,14 @@ local function middle() -- of the closed left hand, in the axes of the gun, and 
     local w, p, q = now().wrist, place(magnum) local out = (w[2] * W.FINGERS.L):cross(w[2] * W.THUMB.L)
     return q:inverse() * (w[1] + w[2] * W.FINGERS.L * 0.09 + out * 0.028 - p), W.angle(out, q * V3(0, -1, 0))
 end
-for _, t in ipairs({ { 12, 4 }, { 2, 2 }, { -9, -2 } }) do -- the hand is there, and takes it here: with nothing left it is 8 cm back
+mark() for _, t in ipairs({ { 12, 4 }, { 2, 2 }, { -9, -2 } }) do -- the hand is there, and takes it here: with nothing left it is 8 cm back
     put_left(at_gun(magnum, cm(1, 10, t[1] - 8))) frames(15) check(doing(HOLD), "over the slide, the grip is not for it") grab() frames(12) local at, down = middle() near(at, cm(0, 7, t[2] - 8), "where the hand takes the slide", 3e-3) check(down < 40 and down > 15, "the palm does not look down at it, or it does not lean to the hand of the player: %.0f degrees", down)
     put_left(at_gun(magnum, cm(1, 10, t[1] - 5))) frames(3) near(middle(), cm(0, 7, t[2] - 5), "it goes with the slide", 3e-3) near(drawn(magnum, "_01"), cm(0, 5, 2), "the slide goes with it", 3e-3) put_left(at_gun(magnum, cm(1, 10, t[1] - 8))) frames(3) sim.pad(0) frames(2)
     if not shut() then
         put_left(at_gun(magnum, cm(0, 19, 2))) frames(4) grab() put_left(at_gun(magnum, cm(0, 19, -2))) frames(4) near(drawn(magnum, "_01"), cm(0, 5, 3), "from above, the slide", 3e-3) sim.pad(0) put_left(at_gun(magnum, cm(0, 21, 2))) frames(6) grab() put_left(at_gun(magnum, cm(0, 21, -2))) frames(4) near(drawn(magnum, "_01"), cm(0, 5, 7), "from too far, the slide", 3e-3) sim.pad(0) frames(2)
         for _ = 1, 7 do shoot(magnum) end magnum.o.props.BulletNumber, magnum.room = 0, 7 frames(3) end away()
 end
+check(since("the wp3000: the left hand takes its slide -5.0 cm ahead of its middle, from 1.0 cm to a side and 3.0 over it"), "it does not say from where the hand takes the slide")
 
 ---------------------------------------------------------------- what is not as it was read
 -- The game makes the gun again, with other joints: the parts go on. Without one of them, nothing is moved, and nothing fails.

@@ -13,7 +13,7 @@ Part of the game, character, and what you were doing. If it can be repeated, how
 
 **Setup**
 - Console (PS5 / PS5 Pro) and firmware:
-- Version of the mod (it says it when it starts):
+- Version and build of the mod (every message says it, and so does the menu, at the top):
 - Sense controllers or DualSense:
 - Anything you changed in the menu:
 

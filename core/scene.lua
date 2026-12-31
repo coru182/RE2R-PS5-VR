@@ -20,8 +20,9 @@ local main, second                       -- the game's camera and ours: go, cam,
 -- along where the hand points, not as the character holds it. load: "parts", the gun by its parts, or with the button, and then the game does it;
 -- "manual", only by its parts: the button takes the magazine out; "belt", the left hand takes ammunition from the belt to the gun and that is all;
 -- "button", nothing but it. holster: the guns are put away at the hip and over the shoulder. turn: degrees that the right stick turns at once, 0
--- if it does it little by little. cross: the crosshair is seen. buzz: how much the controllers move, 2 all, 1 half, 0 nothing
-local CHOICE = { first = true, up = 0, front = 0, blend = 1, hands = true, tilt = 0, walk = true, raise = true, torch = false, load = "parts", holster = true, turn = 0, cross = true, buzz = 2, crisp = true }
+-- if it does it little by little. cross: the crosshair is seen. buzz: how much the controllers move, 2 all, 1 half, 0 nothing. messages: the player is told
+-- how it goes and what a gun needs, and not only what fails: it is the loader who does it, see chosen() in src/loader.c
+local CHOICE = { first = true, up = 0, front = 0, blend = 1, hands = true, tilt = 0, walk = true, raise = true, torch = false, load = "parts", holster = true, turn = 0, cross = true, buzz = 2, crisp = true, messages = true }
 __vr = S
 
 ---------------------------------------------------------------- tools
@@ -898,19 +899,19 @@ local function remember() -- for when the game is opened another time: the loade
     end
     log.info("@keep " .. (1 | (c.first and 0 or 2) | c.blend << 2 | (c.up + 64) << 4 | (c.front + 64) << 11 | (c.hands and 0 or 1) << 18 | (c.walk and 0 or 1) << 19 | (c.tilt // 5 & 15) << 20 | (c.raise and 0 or 1) << 24 | (c.torch and 1 or 0) << 25
         | ({ parts = 0, button = 1, belt = 2, manual = 3 })[c.load] << 26 | (S.reads or 0) << 28 | (c.turn // 15 + 1) // 2 << 30 | (c.cross and 0 or 1) << 32 | (2 - c.buzz) << 33 | (c.crisp and 0 or 1) << 35 | (c.spanish and 2 or 1) << 36
-        | (c.holster and 0 or 1) << 38))
+        | (c.holster and 0 or 1) << 38 | (c.messages and 0 or 1) << 39))
 end
 local function remind(v)
     local b, up, front, tilt = v >> 2 & 3, (v >> 4 & 127) - 64, (v >> 11 & 127) - 64, ((v >> 20 & 15 ~ 8) - 8) * 5
     local turn, buzz = ({ [0] = 0, 30, 45 })[v >> 30 & 3], 2 - (v >> 33 & 3)
-    if v & 1 == 0 or v >> 36 & 3 > 2 or v >> 39 ~= 0 or not BLENDS[b] or abs(up) > 30 or abs(front) > 30 or abs(tilt) > 30 or not turn or buzz < 0 then return end
+    if v & 1 == 0 or v >> 36 & 3 > 2 or v >> 40 ~= 0 or not BLENDS[b] or abs(up) > 30 or abs(front) > 30 or abs(tilt) > 30 or not turn or buzz < 0 then return end
     local c = CHOICE
     c.first, c.blend, c.up, c.front, c.hands, c.walk, c.tilt, c.raise, c.torch = v & 2 == 0, b, up, front, v >> 18 & 1 == 0, v >> 19 & 1 == 0, tilt, v >> 24 & 1 == 0, v >> 25 & 1 == 1
     c.load, c.turn, c.cross, c.buzz, S.reads = ({ [0] = "parts", "button", "belt", "manual" })[v >> 26 & 3], turn, v >> 32 & 1 == 0, buzz, v >> 28 & 3
-    c.crisp, c.spanish, c.holster = v >> 35 & 1 == 0, ({ false, true })[v >> 36 & 3], v >> 38 & 1 == 0
-    note("chosen another time: %s, eyes %+d and %+d cm, blend %d, hands %s at %+d degrees, aims %s, walks to %s, flashlight %s, loads by %s, turns %s, crosshair %s, vibration %d, %s, %s", c.first and "first person" or "third person", up, front, b,
+    c.crisp, c.spanish, c.holster, c.messages = v >> 35 & 1 == 0, ({ false, true })[v >> 36 & 3], v >> 38 & 1 == 0, v >> 39 & 1 == 0
+    note("chosen another time: %s, eyes %+d and %+d cm, blend %d, hands %s at %+d degrees, aims %s, walks to %s, flashlight %s, loads by %s, turns %s, crosshair %s, vibration %d, %s, %s, messages %s", c.first and "first person" or "third person", up, front, b,
         c.hands and "of the player" or "of the game", tilt, c.raise and "with the gun up" or "with a button", c.walk and "where the player looks" or "the front", c.torch and "along the hand" or "as it is held", "the " .. c.load,
-        turn == 0 and "little by little" or turn .. " degrees at once", c.cross and "on" or "off", buzz, c.crisp and "sharper than the game" or "as sharp as in the game", c.holster and "guns are put away on the body" or "guns are not put away on the body")
+        turn == 0 and "little by little" or turn .. " degrees at once", c.cross and "on" or "off", buzz, c.crisp and "sharper than the game" or "as sharp as in the game", c.holster and "guns are put away on the body" or "guns are not put away on the body", c.messages and "on" or "only of what fails")
 end
 local function mark() -- the player says that something is wrong: how everything is at that moment, for whoever reads the report
     S.marks = (S.marks or 0) + 1
@@ -1016,6 +1017,9 @@ local function options()
                 { "", T("Issues, New issue: say what happened", "En Issues, New issue: contá qué pasó") },
                 { T("It has", "Tiene"), T("what the mod did, step by step", "lo que hizo el mod, paso a paso") },
                 { T("It does not have", "No tiene"), T("names, accounts or network addresses", "nombres, cuentas ni direcciones de red") } } } }),
+        choice("messages", T("Debug messages", "Mensajes de debug"), T("What the mod says on the screen: how it goes, and what a gun needs to be loaded. With No it only speaks if something fails, or if you ask for it.",
+            "Lo que el mod avisa en pantalla: cómo va, y qué le falta al arma para recargarla. Con No, solo avisa si algo falla o si se lo pedís."),
+            { values = { { true, T("Yes", "Sí") }, { false, "No" } } }),
         choice("spanish", "Language / Idioma", T("Of this menu and of the messages.", "De este menú y de los avisos."), { values = { { false, "English" }, { true, "Español" } } }, function() S.reopen = true end),
     }, T("VR options", "Opciones de VR"), T("Left and right: change     X: choose     O: close", "Izquierda y derecha: cambiar     X: elegir     O: cerrar"), T("Left and right: change     X: choose     O: back", "Izquierda y derecha: cambiar     X: elegir     O: volver")
 end
@@ -1056,7 +1060,7 @@ local function tend_menu(playing, t)
         S.making = with_menu("prepare", function()
             if not menu then
                 local list, title, foot, back = options()
-                menu = new_menu({ title = title, foot = foot, back = back, options = list })
+                menu = new_menu({ title = title, foot = foot, back = back, options = list, corner = vr.VERSION })
             end
             return menu.prepare() == false
         end)

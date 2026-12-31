@@ -31,7 +31,7 @@ function new_holsters(tools)
     local DO = { away = fn(BAG, "unequipSlot(System.Int32)"), out = fn(BAG, "equipSlot(System.Int32)") }
     local numbers                        -- of each type of weapon, the one in its name
     local last, held = {}, nil           -- of each kind, where it is in the inventory and of what type: the last one that the hand had. And the one that it has
-    local since, felt, pressed, told = 0, -AGAIN, true, 0
+    local since, felt, pressed, told, near_misses = 0, -AGAIN, true, 0, 0
 
     local function say(f, ...)
         told = told + 1
@@ -90,7 +90,17 @@ function new_holsters(tools)
         if c.both or not c.bag then p = nil end -- a long gun up to the face is not being put away
         local grip = c.grip and not pressed
         pressed = c.grip
-        if not p then h.at = nil return end
+        if not p then
+            h.at = nil
+            if grip and c.palm and not c.both and near_misses < 20 then -- beside the body, or behind the eyes: maybe the player was looking for one of them
+                local d = c.trunk:inverse() * (c.palm - c.v.at)
+                if d.y < -0.4 or d.z > 0 then
+                    near_misses = near_misses + 1
+                    note("the right hand closes where nothing is put away, %.2f %.2f %.2f from the eyes%s", d.x, d.y, -d.z, c.seen and "" or ", where it was seen last")
+                end
+            end
+            return
+        end
         local has = c.gun and tonumber(c.gun:match("^wp(%d+)"))
         has = has and (short(has) and "short" or "long")
         if h.at ~= p.name then

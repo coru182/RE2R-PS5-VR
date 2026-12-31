@@ -313,6 +313,7 @@ function new_reload(tools)
             if c.pressed then
                 m.grab = { z = p.z, back = m.back, on = p, at = spot, pulled = m.back >= FULLY * pull(g) }
                 shake(LEFT, 90, 25)
+                told(g, "the left hand takes its slide %.1f cm ahead of its middle, from %.1f cm to a side and %.1f over it", 100 * (spot.z + m.back - g.slide.at.z), 100 * (p.x - spot.x), 100 * (p.y - spot.y))
             end
             return true
         end
