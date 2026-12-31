@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* A pretend game and a pretend headset, to run the real loader and module on a PC.
  * MODE: ok | stop | wedge | refused | notvr | nohmd | nomem | missing | stuck | frozen | closes | late | only120 | slow | off |
- *       unplugged | remade | dirty | build | open | picture | inside | hands
+ *       unplugged | remade | dirty | build | open | picture | inside | hands | asks
  * The headset side only accepts the order and the parameters described by the reference projects;
  * anything else is counted as a mistake. It says nothing about what a real console answers.
  * It also plays the viewer: the screen has to be where it was when the head moves, seen by both eyes at
@@ -10,6 +10,8 @@
  * game's clock has to keep the time.
  * inside: the game also says how it draws each picture, as the scripts do, and each eye has to get its
  * half with the head that it was drawn for.
+ * The TV has HDR and 120 Hz, and the game wants both: at 120 Hz it does not get the headset.
+ * asks: one of the places where the game asks about the TV is not as analysed.
  * hands: the player has two Sense controllers. The scripts have to get where they are, with the head of the same moment,
  * and the game their buttons, through its own controller. */
 #define _GNU_SOURCE
@@ -99,13 +101,23 @@ static void make_pictures(void) {
         memcpy(output + O_COLOR + i * 8, &pictures[i], 8); memcpy(output + O_META + i * 8, &meta[i], 8);
     }
 }
+/* The TV: what the game finds out about it at its start and in each frame, by the numbers of its own code. */
+enum { TV = 0x4e710200, TV_USUAL = 1, TV_120HZ = 15 };
+static const struct { uint64_t at; uint32_t is; } tv_question[N_TV_QUESTIONS] = TV_QUESTIONS;
+static bool tv_hdr, tv_quiet; static volatile int tv_now = TV_USUAL;
+static bool tv_yes(uint64_t at, uint8_t answer) { return g[at + 2] == answer; }
+static bool tv_restored(void) { /* the game asks as before */
+    for (int i = 0; i < N_TV_QUESTIONS; i++) if (memcmp(g + tv_question[i].at, &tv_question[i].is, 3) && !(IS("asks") && i == 4)) return false;
+    return true;
+}
+static int v_status(int h, void *s) { const uint32_t is[4] = {2, 2, tv_now == TV_USUAL ? 3 : 13}; CHECK(h == TV); memset(s, 0, 48); memcpy(s, is, sizeof is); return 0; }
 static void make_output(void) {
     uint8_t *renderer = calloc(1, 0x2800), *views = calloc(1, 64), *config = calloc(1, 0x100);
     memcpy(renderer + 0x2448, &config, 8);
     output = calloc(1, O_BYTES);
     label = calloc(1, 8);
     memcpy(g + RENDERER_AT, &renderer, 8); memcpy(renderer + 8, &views, 8); memcpy(views + 0x28, &output, 8);
-    put32(O_WIDTH, PW); put32(O_HEIGHT, PH); put32(O_VIDEO, 0x4e710200); memcpy(output + O_DONE, &label, 8); output[O_SYNC] = 1;
+    put32(O_WIDTH, PW); put32(O_HEIGHT, PH); put32(O_VIDEO, TV); memcpy(output + O_DONE, &label, 8); output[O_SYNC] = 1; output[O_HDR] = tv_hdr;
     /* what the game's own code writes for its picture */
     static const uint32_t value[16] = {0, 0, 0x10008824, 0, 0x00080208, [14] = 0x03bfc86f, [15] = 0x4506c000};
     for (unsigned i = 0; i < 16; i++) { put32(O_TARGET + i * 8, 0x318 + i); put32(O_TARGET + i * 8 + 4, value[i] ^ (IS("picture") && i == 14 ? 0x80 : 0)); }
@@ -203,6 +215,7 @@ static int h_rinit(const void *p, const void *r) {
 static int h_rterm(void) { CHECK(H.reproj && !H.vr && !H.port); H.reproj = 0; return 0; }
 static int h_enable(uint64_t m) {
     CHECK(H.reproj && !H.vr && (m == HZ120 || m == HZ90) && !H.port && h_state() != 2);
+    if (tv_now != TV_USUAL) return (int)0x80290019;
     if (IS("only120") && m == HZ90) return (int)0x80290019;
     if (IS("stuck")) for (;;) sleep(100);
     if (IS("refused")) return (int)0x80290019;
@@ -361,7 +374,11 @@ static int v_flip(int h, int i, int m, int64_t a) {
     on_show = i; its_number = n;
     H.last_ended = open_frame; H.submitted++; H.since++; return 0;
 }
-static int v_output(int h, uint64_t m, const void *o, const void *r, uint64_t z) { CHECK(h == 0x99 && m == H.mode && !o && !r && !z); return 0; }
+static int v_output(int h, uint64_t m, const void *o, const void *r, uint64_t z) {
+    CHECK((h == TV ? m == TV_USUAL && !H.vr && (IS("asks") || IS("refused")) : h == 0x99 && m == H.mode) && !o && !r && !z);
+    if (h == TV) { tv_now = TV_USUAL; tv_quiet = true; }
+    return 0;
+}
 static int v_blank(int h, uint64_t *s) { CHECK(h == 0x99); s[0] = refreshes(f_time()); s[1] = refresh_at(s[0]); return 0; }
 static int t_query(const void *p, void *o) { uint32_t *r = o; CHECK(*(const uint32_t *)p == 0x20); r[1] = 32u << 20; r[2] = 0x10000; return 0; }
 static int t_init(const void *p) { const uint32_t *u = p; uint64_t m; memcpy(&m, u + 8, 8); CHECK(u[0] == 0x48 && u[2] == 700 && u[3] == 700 && u[4] == 0x1f00 && u[6] == 0x1f00 && m && u[10] == 32u << 20 && u[11] == 0x10000); H.tracker = 1; return 0; }
@@ -593,7 +610,7 @@ static const struct { const char *name; void *f; } table[] = {
     {"sceKernelMapDirectMemory", f_map}, {"sceKernelReleaseDirectMemory", f_release}, {"sceKernelMunmap", f_munmap}, {"scePthreadAttrInit", f_attr_init}, {"scePthreadAttrSetstacksize", f_attr_stack},
     {"scePthreadAttrDestroy", f_attr_end}, {"scePthreadCreate", f_thread}, {"sceSysmoduleLoadModule", h_sysmodule}, {"sceSysmoduleUnloadModule", h_unload}, {"sceUserServiceGetInitialUser", h_user}, {"sceVideoOutOpen", v_open},
     {"sceVideoOutClose", v_close}, {"sceVideoOutSetBufferAttribute2", v_attr}, {"sceVideoOutRegisterBuffers2", v_register}, {"sceVideoOutUnregisterBuffers", v_unregister}, {"sceVideoOutSubmitFlip", v_flip},
-    {"sceVideoOutConfigureOutput", v_output}, {"sceVideoOutGetVblankStatus", v_blank}, {"sceHmd2Initialize", h_init}, {"sceHmd2Terminate", h_term}, {"sceHmd2Open", h_open}, {"sceHmd2Close", h_close},
+    {"sceVideoOutConfigureOutput", v_output}, {"sceVideoOutGetOutputStatus", v_status}, {"sceVideoOutGetVblankStatus", v_blank}, {"sceHmd2Initialize", h_init}, {"sceHmd2Terminate", h_term}, {"sceHmd2Open", h_open}, {"sceHmd2Close", h_close},
     {"sceHmd2GetDeviceInformation", h_info}, {"sceHmd2GetFieldOfViewWithoutHandle", h_fov}, {"sceHmd2ReprojectionQueryBufferSizeAlign", h_work}, {"sceHmd2ReprojectionQueryDisplayBufferSizeAlign", h_display},
     {"sceHmd2ReprojectionInitialize", h_rinit}, {"sceHmd2ReprojectionEnableVrMode", h_enable}, {"sceHmd2ReprojectionDisableVrMode", h_disable}, {"sceHmd2ReprojectionBeginFrame", h_begin},
     {"sceHmd2ReprojectionGetPredictedDisplayTime", h_predict}, {"sceHmd2ReprojectionSetParam", h_param}, {"sceHmd2ReprojectionSetRenderConfig", h_config}, {"sceHmd2ReprojectionTerminate", h_rterm},
@@ -615,6 +632,7 @@ static void *loop(void *x) {
     if (!IS("late")) usleep(300000);
     ((int (*)(int64_t, int64_t, uint64_t, int64_t *, uint64_t *))(void *)(g + 0x2b6d2d1))(0, 1ll << 40, 0, &at, &n);
     taken = n;
+    tv_hdr = tv_yes(0x2b6d357, 2) || tv_yes(0x2b6c3fa, 2) || tv_yes(0x2b6fb96, 2);
     usleep(IS("late") ? 0 : 500000);
     make_output(); /* some time later */
     first_frame = f_time();
@@ -632,10 +650,11 @@ static void *loop(void *x) {
         CHECK(!real_bad);
         calls++;
         if (IS("hands")) hands_frame();
+        if (!tv_quiet && (tv_yes(0x2b6d388, 1) || tv_yes(0x2b6c44c, 1) || tv_yes(0x2b6fa80, 1)) && !H.vr && H.starts == 0) tv_now = TV_120HZ;
         if (H.submitted > 250 && !room) room = 1; /* the system finds itself elsewhere */
         if (IS("closes") && H.vr) closed_game = 1;
         if (IS("ok") && H.submitted > 900) closed_game = 1;
-        if ((IS("wedge") || IS("only120") || IS("off") || IS("unplugged")) && H.submitted > 700) closed_game = 1;
+        if ((IS("wedge") || IS("only120") || IS("off") || IS("unplugged") || IS("asks")) && H.submitted > 700) closed_game = 1;
         if (IS("stop") && H.submitted > 200 && own_fps > 50) put_number(APP_MAX_FPS, own_fps = 30); /* the game changes its own limit */
         if (IS("stop") && H.submitted > 700) { uint64_t m; memcpy(&m, g + SLOT_AT, 8); ((Block *)(uintptr_t)((m & ~0x3fffull) + A_VR))->stop = 1; }
         if (IS("remade") && H.submitted > 200 && H.starts == 1 && pictures[0] == held[0]) make_pictures();
@@ -661,6 +680,8 @@ static void start_game(void) {
     memcpy(code + 10, &go, 8); memcpy(g + UPDATE_AT, code, sizeof code);
     static const uint8_t ask[] = {0x50, 0xE8, 0x29, 0x89, 0xEA, 0x02, 0x59, 0xC3};
     memcpy(g + 0x2b6d2d1, ask, sizeof ask);
+    for (int i = 0; !G && i < N_TV_QUESTIONS; i++) memcpy(g + tv_question[i].at, &tv_question[i].is, 3);
+    if (IS("asks")) g[tv_question[4].at] ^= 1;
     uint8_t import[12] = {0x48, 0xB8, [10] = 0xFF, [11] = 0xE0}; void *to = f_avail;
     memcpy(import + 2, &to, 8); memcpy(g + 0x5a15c00, import, 12);
     void *const pad[N_PAD] = {(void *)p_read, (void *)p_info, (void *)p_effect};
@@ -720,6 +741,6 @@ __attribute__((destructor)) static void summary(void) {
     if (app) printf("SIM the game's limits: %s\n", number(APP_MAX_FPS) == own_fps && output && output[O_SYNC] ? "its own" : "the mod's");
     if (insides) { const Link *k = link_now(); printf("SIM inside %d, hidden %d, centred %u times, the screen to the eyes %d times, head foreseen within %.2f degrees, %.2f at most\n", insides, hiddens, k ? k->centre : 0, to_the_eyes, error_sum / (insides > 60 ? insides - 60 : 1), error_max); }
     if (real_calls) printf("SIM functions called %ld times, interfaces drawn %ld %ld %ld, blocks given back twice %ld, the controller quiet %ld times and not %ld, the flashlight on %ld times and not %ld, shots by the hand %ld, and not %ld\nSIM blows of the scripts %ld, and not %ld\n", real_calls, real_drawn[0], real_drawn[1], real_drawn[2], real_again, real_quiet[0], real_quiet[1], real_lit[1], real_lit[0], real_shots[1], real_shots[0], real_blows[1], real_blows[0]);
-    printf("SIM mistakes %d, game alive %d, code restored %d, direct memory left %lld, headset off %d\n", mistakes, calls > c, g && !memcmp(g + UPDATE_AT, head, 8) && !memcmp(g + import_at[0], pad, 16) && real_restored() && g[0x2b6d2d3] == 0x29 && g[0x2b6d2d5] == 0xEA, (long long)given,
+    printf("SIM mistakes %d, game alive %d, code restored %d, direct memory left %lld, headset off %d\n", mistakes, calls > c, g && !memcmp(g + UPDATE_AT, head, 8) && !memcmp(g + import_at[0], pad, 16) && real_restored() && tv_restored() && g[0x2b6d2d3] == 0x29 && g[0x2b6d2d5] == 0xEA, (long long)given,
            !(H.hmd2 | H.hmd | H.tracker | H.device | H.reproj | H.vr | H.port | H.buffers));
 }

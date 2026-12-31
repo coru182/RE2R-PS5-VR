@@ -25,6 +25,12 @@
 #define ASK_FN 0x5a15c00ull   /* that import */
 #define ASK_STUB 0x5a18380ull /* free space after the code */
 
+/* What the game asks the console about the TV: whether it shows HDR, which is so if the answer is 2, and whether it takes 120 Hz, which
+ * is 1. Each comparison with the answer, by its last three bytes: the last one of them is that number. */
+#define TV_QUESTIONS {{0x2b6d357ull, 0x02f183}, {0x2b6c3faull, 0x02f183}, {0x2b6fb96ull, 0x028c7d}, \
+                      {0x2b6d388ull, 0x01f883}, {0x2b6c44cull, 0x01f883}, {0x2b6fa80ull, 0x01f883}}
+enum { N_TV_QUESTIONS = 6, TV_NO_ANSWER = 0x7f }; /* and one that the console never gives */
+
 /* The TV output: *(*(*(exe + RENDERER_AT) + 8) + 0x28) is an object with these fields. */
 #define RENDERER_AT 0x8cf36e0ull
 #define RENDERER_SHARP 0x214c         /* of the renderer, a byte: whether it makes the picture big again with the sharp program when the setting does not say */

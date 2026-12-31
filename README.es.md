@@ -26,18 +26,17 @@ La comisaría siempre estuvo pensada para recorrerla con una linterna en la mano
 - Una PS5 que ya pueda ejecutar payloads ELF. Probado en una PS5 Pro con firmware 14.23.
 - El PlayStation VR2. Los controles Sense son opcionales: sin ellos se apunta con el DualSense.
 - Resident Evil 2 de PS5, `PPSA04288`, en la versión de **80165 tipos**. Con cualquier otra avisa y no toca nada.
-- HDR **apagado** y la salida de video a **60 Hz**, en los ajustes de la consola.
+- Cualquier TV. HDR, 120 Hz y VRR pueden quedar prendidos en la consola. Mientras está el mod, el juego no usa los dos primeros.
 
 ## Cómo se usa
 
 1. Bajá `re2vr.elf` de [Releases](../../releases) o [compilalo](docs/building.md).
-2. Apagá HDR y poné la salida a 60 Hz en Ajustes, Pantalla y video. Solo la primera vez.
-3. **Con el juego cerrado**, mandá `re2vr.elf` a tu cargador de ELF, normalmente en el puerto 9021.
-4. **Cuando lo pida el aviso**, prendé el visor y abrí el juego. Tenés tres minutos.
-5. El visor arranca solo, unos segundos después de las primeras imágenes. **Ponételo** y cargá una partida.
-6. **Prendé los dos Sense** con su botón PS y dejá el DualSense a un lado.
+2. **Con el juego cerrado**, mandá `re2vr.elf` a tu cargador de ELF, normalmente en el puerto 9021.
+3. **Cuando lo pida el aviso**, prendé el visor y abrí el juego. Tenés tres minutos.
+4. El visor arranca solo, unos segundos después de las primeras imágenes. **Ponételo** y cargá una partida.
+5. **Prendé los dos Sense** con su botón PS y dejá el DualSense a un lado.
 
-Los pasos 3 a 6 se repiten cada vez que abrís el juego. Mientras tanto la TV muestra los dos ojos.
+Los pasos 2 a 5 se repiten cada vez que abrís el juego. Mientras tanto la TV muestra los dos ojos.
 
 Para probar todo sin jugar horas, abrí el menú con **L3 + R3** y elegí **Llenar el baúl**: armas, balas, cuchillos, granadas y curas en cualquier baúl.
 
@@ -85,7 +84,7 @@ Apenas pase, abrí el menú, **¿Algo anda mal?**, **Marcar este momento**. Desp
 |---|---|
 | *RE2 ya está abierto* | Cerralo. El payload va primero, desde el menú de la consola |
 | *No es la versión de RE2 analizada* | Solo anda la de 80165 tipos. No se tocó nada |
-| *La consola no le dio el visor al juego* | Apagá HDR, poné la salida a 60 Hz, cerrá el juego y repetí |
+| *La consola no le dio el visor al juego* | Cerrá el juego y repetí una vez. Si vuelve a pasar, apagá HDR y 120 Hz en Ajustes, Pantalla y video, y contalo |
 | *No encontré el visor prendido* | Prendelo antes de abrir el juego |
 | *RE2 no dejó memoria para el visor* | Cerralo y repetí una vez |
 | *No pude apagar el trazado de rayos* | Apagalo en el juego: Opciones, Gráficos |

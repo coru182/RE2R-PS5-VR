@@ -72,6 +72,7 @@ The police station was always meant to be walked through with a flashlight in on
 | Flashlight in the hand | Works on console |
 | Menu, item box filled with things to try | Works on console |
 | Reloading from the belt | Works on console |
+| HDR and 120 Hz left on in the console | HDR: works on console. 120 Hz: new in this release, not yet confirmed |
 | Knife by swinging it | Works on console. It went away in some positions: corrected in this release, not yet confirmed |
 | Reloading part by part | New in this release, not yet confirmed on console |
 | Rocket launchers | They shot at a fixed place: corrected in this release, not yet confirmed |
@@ -91,21 +92,20 @@ The police station was always meant to be walked through with a flashlight in on
 | **Console** | A PS5 that can already run ELF payloads. Tested on a PS5 Pro with firmware 14.23 |
 | **Headset** | PlayStation VR2. The Sense controllers are optional: without them you aim with the DualSense |
 | **Game** | Resident Evil 2, PS5 version, `PPSA04288`, in the build with **80165 types**. With any other one it says so and leaves the game alone |
-| **Screen** | HDR **off** and the output at **60 Hz**, in the console's settings |
+| **Screen** | Any. HDR, 120 Hz and VRR can stay on in the console. While the mod is there, the game does not use the first two |
 
 ## Getting started
 
 1. **Get the payload.** Take `re2vr.elf` from [Releases](../../releases), or [build it](docs/building.md).
-2. **Turn HDR off and set the output to 60 Hz** in the console's settings (Screen and Video). Only the first time.
-3. **With the game closed**, send `re2vr.elf` to your ELF loader, usually on port 9021:
+2. **With the game closed**, send `re2vr.elf` to your ELF loader, usually on port 9021:
    ```sh
    nc -w 3 <console-ip> 9021 < re2vr.elf
    ```
-4. **When the notification asks for it**, turn the headset on and open the game. You have three minutes.
-5. The headset starts by itself a few seconds after the game's first pictures. **Put it on** and load a save.
-6. **Turn both Sense controllers on** with their PS buttons, and leave the DualSense aside.
+3. **When the notification asks for it**, turn the headset on and open the game. You have three minutes.
+4. The headset starts by itself a few seconds after the game's first pictures. **Put it on** and load a save.
+5. **Turn both Sense controllers on** with their PS buttons, and leave the DualSense aside.
 
-Repeat steps 3 to 6 each time you start the game. The TV shows both eyes meanwhile.
+Repeat steps 2 to 5 each time you start the game. The TV shows both eyes meanwhile.
 
 To try things without playing for hours, open the menu with **L3 + R3** and choose **Fill the item box**: guns, ammunition, knives, grenades and medicine, in any item box of the game.
 
@@ -169,7 +169,7 @@ Each run writes `/data/re2vr/re2vr.txt`; the one before stays in `re2vr_prev.txt
 | *RE2 is already open* | Close it. The payload goes first, from the home screen |
 | *This is not the RE2 build that was analysed* | Only the build with 80165 types is supported. Nothing was changed |
 | *RE2 already has another mod loaded* | Close the game and start it with this one alone |
-| *The console did not give the headset to the game* | Turn HDR off and set the output to 60 Hz. Close the game and repeat |
+| *The console did not give the headset to the game* | Close the game and repeat once. If it happens again, turn HDR and 120 Hz off in the console's settings (Screen and Video), and please report it |
 | *No headset turned on* / *Turn the headset on* | Turn it on before opening the game. If it already was, close the game and start again |
 | *RE2 left no memory for the headset* | Close it and repeat once |
 | *Ray tracing could not be turned off* | Turn it off in the game: Options, Graphics |

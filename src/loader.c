@@ -4,7 +4,8 @@
  *  1. Waits for RE2 to be opened and marks it as a PS VR2 title in the kernel's record of the
  *     process. It lasts until the game closes; nothing on disk changes.
  *     At the same moment it makes the game leave memory for the headset: the renderer takes all the
- *     direct memory that is free when it starts, and it is told that there is a little less.
+ *     direct memory that is free when it starts, and it is told that there is a little less. It is also
+ *     told that the TV has neither HDR nor 120 Hz, so that nobody has to turn them off in the console.
  *  2. As soon as the game draws, checks that it is the build that was analysed, by its data, and finds its
  *     picture for the TV.
  *  3. Hooks one per-frame function, which asks for memory and calls the two parts of the mod: the
@@ -29,7 +30,7 @@
 
 #define NAME "re2vr"
 #define VERSION "0.1.0-alpha"
-#define BUILD "12"
+#define BUILD "13"
 #define FIRST_FRAMES 60 /* once the game has drawn these, all that is needed from it is in place */
 #ifndef QUIET_S
 #define QUIET_S 60
@@ -62,7 +63,7 @@ void say(const char *f, ...) {
 /* People share reports. From the system's log only what the headset and the picture say goes in, and nothing that tells who
  * the player is or what they own: names, accounts, serial numbers, the TV. */
 bool fit_to_share(const char *line) {
-    static const char *const about[] = {"[avcontrol]", "dce-layout", "hmd2", "vrtracker2", "[xfd]"};
+    static const char *const about[] = {"[avcontrol]", "dce-layout", "hmd2", "vrtracker2", "[xfd]", "videooutstatus"};
     static const char *const personal[] = {"user", "account", "login", "session", " name", "\"name", "nickname", "displayname", "mail", "token", "device", "serial", "vendor", "product", "model", "monitor", "edid", "ksv", "salt", "telemetry",
                                            "address", "lensseparation"};
     char low[300];
@@ -108,6 +109,30 @@ static void rel32(uint8_t *at, uint64_t next, uint64_t to) {
     const int32_t d = (int32_t)(to - next);
     memcpy(at, &d, 4);
 }
+/* The headset has no HDR: what the game draws for it would be seen with other colours. And at 120 Hz the TV's output is not the usual
+ * one: then the console may not give the headset to a game that was not made for it. The console can have both turned on all the
+ * same: what counts is what this game does with them, and it does nothing when its questions about the TV are compared with an
+ * answer that never comes. They go back as they were when the mod ends before the game. */
+static void plain_tv(bool plain) {
+    static const struct { uint64_t at; uint32_t was; } question[N_TV_QUESTIONS] = TV_QUESTIONS;
+    static bool changed;
+    bool ok = true;
+    if (plain == changed)
+        return;
+    for (int i = 0; plain && i < N_TV_QUESTIONS; i++) {
+        uint32_t is = 0;
+        if (!plat_peek(pid, base + question[i].at, &is, 3) || is != question[i].was) {
+            say("the TV: question %d of the game about it is 0x%x, not 0x%x, left alone: HDR and 120 Hz stay as the console has them", i, is, question[i].was);
+            return;
+        }
+    }
+    for (int i = 0; i < N_TV_QUESTIONS; i++) {
+        const uint8_t answer = plain ? TV_NO_ANSWER : (uint8_t)(question[i].was >> 16);
+        ok = plat_write(pid, base + question[i].at + 2, &answer, 1) && ok;
+    }
+    changed = plain;
+    say("the TV: %s%s", plain ? "for the game it has neither HDR nor 120 Hz" : "the game can use its HDR and its 120 Hz again", ok ? "" : ", but NOT all of it could be written");
+}
 /* Has to happen between the game's start and its renderer's: a race of a few seconds. */
 static bool reserve_memory(void) {
     uint8_t code[5], stub[] = {0x41, 0x50,                   /* push r8 (where the size goes) */
@@ -129,6 +154,7 @@ static bool reserve_memory(void) {
         say("memory: the place to change is not as expected, left alone");
         return false;
     }
+    plain_tv(true); /* it asks right after the memory */
     rel32(stub + 3, base + ASK_STUB + 7, base + ASK_FN);
     memcpy(stub + 12, &less, 4);
     rel32(code + 1, base + ASK_AT + 5, base + ASK_STUB);
@@ -136,6 +162,11 @@ static bool reserve_memory(void) {
         return false;
     say("memory: the game will leave %u MB free (ready after %d ms)", RESERVE >> 20, t * 5);
     return true;
+}
+/* The mod ends without having started, and the game goes on as it was. */
+static int leave(int r, const char *text, const char *detail) {
+    plain_tv(false);
+    return end(r, text, detail);
 }
 /* The renderer asks once, at its start; afterwards the call goes back as it was. */
 static void restore_memory_call(void) {
@@ -240,6 +271,7 @@ static void lend_pad(const volatile uint64_t *give, const Funcs *f) {
  * inside, and then its function. */
 static bool unhook(uint64_t mem) {
     bool ok = true;
+    plain_tv(false);
     for (int i = 0; i < N_PAD; i++)
         if (pad_was[i])
             ok = plat_write(pid, base + pad_at[i], &pad_was[i], 8) && ok;
@@ -654,13 +686,13 @@ int main(void) {
         return end(1, T_GAME_CLOSED, "the game closed before the start");
     restore_memory_call();
     if (!same_game())
-        return end(2, T_OTHER_BUILD, "not the analysed build");
+        return leave(2, T_OTHER_BUILD, "not the analysed build");
     if (!output)
-        return end(16, T_PICTURE, "the game's picture is not as analysed. The game was not touched.");
+        return leave(16, T_PICTURE, "the game's picture is not as analysed. The game was not touched.");
     slot = base + SLOT_AT;
     const uint64_t fn = base + UPDATE_AT, cave = base + CAVE_AT;
     if (!plat_read(pid, slot, &v, 8) || v || !plat_peek(pid, fn, head, 8) || memcmp(head, UPDATE_HEAD, 8))
-        return end(2, T_DIRTY, "the hook's place is already in use");
+        return leave(2, T_DIRTY, "the hook's place is already in use");
 
     /* prepare everything on this side */
     static const uint32_t sizes[] = {32u << 20, 24u << 20};
@@ -671,7 +703,7 @@ int main(void) {
     const char *bad = m && check && f_mmap && bl <= CAVE_ROOM ? build(m, 0, 0, output, hz) : "no memory, or mmap is missing";
     if (bad) {
         say("not possible: %s", bad);
-        return end(2, T_FAILED, "a part is missing. The game was not touched.");
+        return leave(2, T_FAILED, "a part is missing. The game was not touched.");
     }
     memcpy(br, bridge, bl);
     const int32_t back = (int32_t)(fn + 8 - (cave + bl)), jump = (int32_t)(cave - (fn + 5));
@@ -688,11 +720,11 @@ int main(void) {
             memcpy(br + i, &f_mmap, 8), marks += 10, i += 7;
     }
     if (marks != 12)
-        return end(2, T_FAILED, "the bridge is not as expected");
+        return leave(2, T_FAILED, "the bridge is not as expected");
 
     say("hooking the game; clock %.0f MHz", (double)hz / 1e6);
     if (!plat_write(pid, cave, br, bl))
-        return end(3, T_FAILED, "the bridge could not be written");
+        return leave(3, T_FAILED, "the bridge could not be written");
     if (!plat_write(pid, fn, in, 8)) {
         unhook(0);
         return end(3, T_FAILED, "the hook could not be written");

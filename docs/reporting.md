@@ -22,11 +22,11 @@ It is plain text, so you can read it before sending it:
 - The pace of the picture: frames per second, times of the graphics chip, each stutter with what took long
 - Which camera, menu and guns were in use, what the hands took and let go of, how each gun was loaded, each shot with where it left from
 - What is chosen in the menu of the mod
-- The distance between the lenses of the headset, and the lines of the console's own log that are about the headset and its video output
+- The distance between the lenses of the headset, what the console sends to the TV (size, refresh rate, HDR or not), and the lines of the console's own log that are about the headset and the video output
 
 ## What it does not have
 
-No names, accounts, e-mail addresses, network addresses or serial numbers. From the log of the console, only the lines about the headset pass, and among those, none that mentions a user, a device number or the TV. The filter is `fit_to_share` in [`src/loader.c`](../src/loader.c), and the tests cover it.
+No names, accounts, e-mail addresses, network addresses or serial numbers. From the log of the console, only the lines about the headset and the video output pass, and among those, none that mentions a user, a device number or which TV it is. The filter is `fit_to_share` in [`src/loader.c`](../src/loader.c), and the tests cover it.
 
 Please do not attach game files.
 

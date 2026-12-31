@@ -12,6 +12,7 @@
 #define LIB_HEAD 0x12bu
 #define MODE_120HZ 0x2000Full
 #define MODE_90HZ 0x2000Cull
+#define MODE_USUAL 1ull    /* what the TV gets from a game that asks for nothing in particular */
 #define SETTLE_US 2000000u /* the headset's link retrains after VR mode starts; earlier flips wedge its queue */
 #define LEAD_US 7000u      /* how early the system starts its last correction before each refresh: its maximum */
 #define MOST 8             /* pictures */
@@ -155,6 +156,17 @@ bool headset_open(void) {
     return true;
 }
 
+/* What the console sends to the TV: it goes into the report, because the headset can depend on it. */
+static void tell_of_tv(void) {
+    struct { uint32_t size, range; uint64_t hz, flags, r[6]; } s;
+    memset(&s, 0, sizeof s);
+    if (!F->sceVideoOutGetOutputStatus)
+        return;
+    const int rc = F->sceVideoOutGetOutputStatus(picture_output(), &s);
+    say("the TV -> 0x%x: %s, picture of kind %d, refreshes of kind 0x%X, flags 0x%X", (unsigned)rc, s.range == 2 ? "with HDR" : s.range == 1 ? "without HDR" : "HDR not known",
+        (int)s.size, s.hz, s.flags);
+}
+
 bool headset_start(const uint32_t (*textures)[2][8], int n, uint32_t w, uint32_t h, bool slow) {
     const SizeAlign work = F->sceHmd2ReprojectionQueryBufferSizeAlign(), display = F->sceHmd2ReprojectionQueryDisplayBufferSizeAlign();
     if (!work.size || !display.size || work.size > 1ull << 30 || display.size > 1ull << 30 || n > MOST)
@@ -181,10 +193,15 @@ bool headset_start(const uint32_t (*textures)[2][8], int n, uint32_t w, uint32_t
 
     bool at_90hz = false;
     rc = -1;
+    tell_of_tv();
     for (int i = 0; i < 9 && rc && wait_ready() && !B->stop; i++) { /* the system can still be moving the headset out of its own screen */
         if (i) {
             B->alive++;
             F->sceKernelUsleep(2000000);
+        }
+        if (i == 3) { /* neither way: it can be for what the game has asked for the TV */
+            say("the TV's output, as usual -> 0x%x", (unsigned)F->sceVideoOutConfigureOutput(picture_output(), MODE_USUAL, NULL, NULL, 0));
+            tell_of_tv();
         }
         at_90hz = slow == (i % 3 == 2);
         rc = F->sceHmd2ReprojectionEnableVrMode(at_90hz ? MODE_90HZ : MODE_120HZ);

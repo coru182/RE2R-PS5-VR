@@ -116,6 +116,7 @@ float pace_longest(void);      /* microseconds: what the game's thread needed fo
 extern uint32_t picture_w, picture_h;
 bool picture_open(void);
 void picture_texture(uint32_t out[8], int i, bool compressed);
+int picture_output(void);    /* the game's handle of the TV */
 uint32_t picture_done(void); /* number of the last frame that is finished */
 uint32_t picture_next(void); /* the one the game is building */
 uint32_t picture_sent(void); /* the last one it gave to the GPU */

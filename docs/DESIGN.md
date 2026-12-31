@@ -17,7 +17,7 @@ without the PS4 compatibility layer AstroBotVR2 needs.
 
 - VIVR on a flat PS5 title: `EnableVrMode` answered `0x80290019` with the attribute set, until the output service was
   patched. One of its checks concerns a TV output that is not in the default format; that title ran at 120 Hz with HDR.
-  Whether RE2 at 60 Hz without HDR passes is not known.
+  RE2 passes without that patch: see stage 1.
 - `libSceVideoOut` keeps its own copy of the attribute, so it is better set before the game opens its output.
 
 ## What RE2 itself offers (static analysis of the analysed build)
@@ -44,6 +44,17 @@ nothing on disk changes) and starts a module in the game that brings the headset
 
 - Setting the attribute at the game's start is enough (`0x40044` to `0x40444`, record at `proc+0x460`). `EnableVrMode` at
   120 Hz answers 0 **without patching the output service**, with HDR off and the TV at 60 Hz.
+- **HDR and 120 Hz can stay on in the console.** In later runs the console's log shows HDR on, before and while the headset
+  was (`RGB2100_PQ` at 59.94 Hz, with VRR), and `EnableVrMode` answered 0 at the first try; the game drew without HDR. What
+  is left is a game that changes the output itself: with 120 Hz on, RE2 can ask for it
+  (`sceVideoOutConfigureOutput(handle, 0xf)`), as the title in VIVR's notes did, and with HDR on it can draw HDR, which the
+  headset would show with wrong colours: its compositor works in sRGB. So RE2 does not get to know that the TV has them. It
+  asks in six places, `sceVideoOutGetOutputStatus` for HDR and `sceVideoOutIsOutputSupported` for 120 Hz: at the renderer's
+  start (`exe+0x2b6d349`, `exe+0x2b6d383`), for its options (`exe+0x2b6c3d0`, `exe+0x2b6c430`) and in the frame in which one
+  of them changes (`exe+0x2b6fb88`, `exe+0x2b6fa7b`). It compares each answer with a number, one byte of its code, which the
+  loader changes for one that is never answered, before the renderer starts. The game then does what it does with a TV that
+  has neither. If the headset is refused in spite of it, the module sets the TV's output to the usual mode, as the game does
+  when 120 Hz is turned off, and tries again. The bytes go back if the mod ends before the game. 120 Hz: not yet seen on a console.
 - RE2 leaves **0 MB** of direct memory: its renderer asks how much is free when it starts (`exe+0x2b6d2d2`) and takes
   everything. The loader changes that call before the renderer starts, so that the game sees 256 MB less, and puts it
   back later. The game runs as usual. The headset needs 129 MB, 32 of them for the tracker.

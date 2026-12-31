@@ -19,12 +19,14 @@ run() { # mode, exit code, what has to be in the output. kept: what the menu wro
     if [ $ok = 1 ]; then echo "ok    $mode"; else echo "WRONG $mode (exit $code)"; tail -7 "$out/log.txt"; touch build/out/failed; fi
 }
 # closed by the player: at the start, with the sticks and when the room changes, the screen is placed
-run ok 10 "mistakes 0" "EnableVrMode(90 Hz) -> 0x0" "one picture every refresh" "screen placed 3, read the other way 1," "output started 1" "the first picture after [3-6]\." "at most; steps.*" "average.*steps" ", good;" "the player asks for the big screen" "RESULT 10: the game closed" &
+run ok 10 "mistakes 0" "for the game it has neither HDR nor 120 Hz$" "HDR off" "the TV -> 0x0: with HDR, picture of kind 2, refreshes of kind 0x3" "EnableVrMode(90 Hz) -> 0x0" "one picture every refresh" "screen placed 3, read the other way 1," "output started 1" "the first picture after [3-6]\." "at most; steps.*" "average.*steps" ", good;" "the player asks for the big screen" "RESULT 10: the game closed" &
 # from inside the game: at the start, with the sticks, when the room changes and when it is put on again, the view is centred
 run inside 10 "mistakes 0" "screen placed [2-5]," "centred 4 times, the screen to the eyes [23] times, head foreseen within 0" "no head from the tracker, [34].... us ahead: 0x8a740001" ": inside the game" ": hidden" ": on the big screen" "the player asks for the inside of the game" "the head of 1 frames before" "the next way of drawing" ", good;" "headset taken off" "a stutter at picture .* after the last change: the game's thread took [45].... us" "stutters inside the game: [12] with its thread busy, . with the GPU busy, . right after a change, . of another kind" "RESULT 10: the game closed" &
 # the buttons of two Sense controllers reach the game as if they were its own
 run hands 10 "$back" "headset off 1" "the Sense controllers did all their steps" "the buttons of the Sense controllers go to the game" "register the right one -> 0x8a740009" "the headset does not see the left Sense" "$own" "RESULT 10: the headset showed the game" &
-run stop 10 "$back" "headset off 1" ", good;" "$own" "RESULT 10: the headset showed the game" &
+run stop 10 "$back" "headset off 1" ", good;" "$own" "the game can use its HDR and its 120 Hz again$" "RESULT 10: the headset showed the game" &
+# the game asks about the TV in another way: it goes to 120 Hz, and the module puts the output as usual
+run asks 10 "mistakes 0" "question 4 of the game about it is .*, left alone" "HDR ON" "EnableVrMode(120 Hz) -> 0x80290019" "the TV's output, as usual -> 0x0" "output started 1" ", good;" "RESULT 10: the game closed" &
 run wedge 10 "mistakes 0" "output started 3" ", good;" "RESULT 10: the game closed" &
 # the headset does not take 90 Hz, and it says something of itself that is not known
 run only120 10 "mistakes 0" "output started 1" "still not ready -> 0x0, status 1" "one picture every two refreshes" ", good;" &
@@ -35,7 +37,7 @@ run off 10 "mistakes 0" "Turn the headset on" "the headset is ready, [23] second
 run unplugged 10 "mistakes 0" "sceHmd2Open -> 0x8a720007: waiting" "Turn the headset on" "unload libSceVrTracker2 -> 0x0, libSceHmd2 -> 0x0" "output started 1" ", good;" &
 run remade 10 "mistakes 0" "the game has made other pictures" "output started 2" ", good;" &
 run closes 4 "mistakes 0" &
-run refused 12 "$clean" "$own" &
+run refused 12 "$clean" "$own" "the TV's output, as usual -> 0x0" "The console did not give the headset" &
 run notvr 11 "$clean" "$own" &
 run nohmd 13 "$clean" "$own" &
 run nomem 15 "$clean" "$own" &

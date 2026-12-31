@@ -4,12 +4,13 @@ The version is the one that `re2vr.elf` shows when it starts. The builds before 
 
 ## 0.1.0-alpha
 
-Build 12, the first public version. What is new in it is not yet confirmed on console.
+Build 13, the first public version. What is new in it is not yet confirmed on console.
 
 - **Reloading part by part**, each kind of gun in its own way: take the magazine out, take another one from your belt, pull the slide; load shells one by one and pump after each shot; open, fill and close what opens. The parts, how far they go and their sounds come from the game's own animations. The two ways of before are still in the menu
 - Rocket launchers shoot where they point. They shot at one fixed place
 - The left hand no longer spins while a shotgun is pumped
 - The knife no longer goes away when a hand is lost for a moment or the grip slips
+- HDR and 120 Hz can stay on in the console: while the mod is there, the game does not use them
 - Turning at once, 30 or 45 degrees with each push
 - Crosshair on or off, strength of the vibration, and a sharper picture (the contrast adaptive sharpening that the game's renderer already has)
 - The menu has groups, a page on how to reload each kind of gun, and is in English or Spanish, as the game is or as you choose. One file for both

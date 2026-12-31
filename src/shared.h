@@ -146,6 +146,7 @@ typedef struct { uint64_t size, align; } SizeAlign;
 /* The module does without these if they are not there. */
 #define EXTRA_FUNCS(X)                                                                                          \
     X(int, SYSMODULE, sceSysmoduleUnloadModule, (unsigned id))                                                  \
+    X(int, VIDEO, sceVideoOutGetOutputStatus, (int handle, void *status))                                       \
     X(int, PAD, scePadGetHandle, (int user, int type, int index))                                               \
     X(int, PAD, scePadReadState, (int handle, void *data))                                                      \
     X(int, PAD, scePadGetControllerInformation, (int handle, void *info))                                       \

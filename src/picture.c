@@ -50,6 +50,7 @@ void picture_texture(uint32_t t[8], int i, bool compressed) {
     }
 }
 
+int picture_output(void) { return FIELD(int, O_VIDEO); }
 uint32_t picture_done(void) { return (uint32_t)*(volatile uint64_t *)(uintptr_t)FIELD(uint64_t, O_DONE); }
 uint32_t picture_next(void) { return FIELD(uint32_t, O_NEXT); }
 uint32_t picture_sent(void) { return FIELD(uint32_t, O_SENT); }

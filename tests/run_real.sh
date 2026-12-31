@@ -8,7 +8,7 @@ run() { # name, program, what has to be in the output
     GAME=$GAME MODE=stop OUT=$out timeout 60 "$program" > "$out/log.txt" 2>&1
     code=$?; ok=1
     [ $code -eq 10 ] || ok=0
-    for text in "$@" "frame stages: attached" "the scripts left the scene as it was" "mistakes 0, game alive 1, code restored 1"; do grep -q "$text" "$out/log.txt" || ok=0; done
+    for text in "$@" "for the game it has neither HDR nor 120 Hz$" "frame stages: attached" "the scripts left the scene as it was" "mistakes 0, game alive 1, code restored 1"; do grep -q "$text" "$out/log.txt" || ok=0; done
     grep -q "ERROR" "$out/log.txt" && ok=0
     [ "$name" != hooks ] || [ "$(cat "$out/menu.txt")" = 5 ] || ok=0 # what the player chose
     if [ $ok = 1 ]; then echo "ok    $name"; else echo "WRONG $name (exit $code)"; tail -6 "$out/log.txt"; touch build/out-real/failed; fi

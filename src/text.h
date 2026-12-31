@@ -71,8 +71,8 @@ static bool spanish; /* what the player reads: see language() in loader.c */
     "RE2 se cerro. El informe quedo en")
 #define T_STOPPED SAYS("It stopped without a picture. The reason is in", \
     "Se detuvo sin imagen. El motivo esta en")
-#define T_REFUSED SAYS("The console did not give the headset to the game. Check that HDR is off and the TV at 60 Hz. Report:", \
-    "La consola no le dio el visor al juego. Fijate que HDR este apagado y la TV a 60 Hz, y pasame")
+#define T_REFUSED SAYS("The console did not give the headset to the game. Close RE2 and repeat once. If it happens again, turn HDR and 120 Hz off in the console. Report:", \
+    "La consola no le dio el visor al juego. Cerra RE2 y repeti una vez. Si vuelve a pasar, apaga HDR y 120 Hz en la consola y pasame")
 #define T_HEADSET SAYS("No headset turned on. Turn it on before opening RE2. Details in", \
     "No encontre el visor prendido. Prendelo antes de abrir RE2. El detalle esta en")
 #define T_MEMORY SAYS("RE2 left no memory for the headset. Close it and repeat once. Report:", \
