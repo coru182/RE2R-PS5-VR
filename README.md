@@ -5,9 +5,8 @@ head and your hands.
 
 > **Early work.** RE2 has been played from inside in the headset on a console, in 3D, in first and in third person, at 90
 > frames per second, one for each refresh. The view goes wherever the head does: it turns, leans and crouches with you.
-> With the PS VR2 Sense controllers, the character's arms, the gun and the flashlight go with your hands. That was seen on a
-> console with version 8, where the gun was held on its side and did not shoot; version 9 is the fix, with the buttons of
-> REFramework, and has not run on a console yet.
+> With the PS VR2 Sense controllers, the character's arms, the gun and the flashlight go with your hands, and it shoots. On a
+> console, version 9 did not shoot where the gun pointed; version 10 is the fix, and has not run on one yet.
 
 ## Plan
 
@@ -17,7 +16,7 @@ head and your hands.
 | 2 | The game's own picture on a large virtual screen | works on a console |
 | 3 | One view per eye, and the head moving the camera | works on a console, at 90 frames per second |
 | 4 | First person and a menu | works on a console |
-| 5 | PS VR2 Sense controllers: hands, aiming, walking around the room | the hands work on a console; the rest in version 9, not on a console yet |
+| 5 | PS VR2 Sense controllers: hands, aiming, walking around the room | the hands, the gun and the buttons work on a console; shots that go where the gun points in version 10, not on a console yet |
 | 6 | Reloading by hand, knife swings, comfort options | |
 
 The reasoning and the open questions are in [docs/DESIGN.md](docs/DESIGN.md).
@@ -27,7 +26,7 @@ The reasoning and the open questions are in [docs/DESIGN.md](docs/DESIGN.md).
 While you play, `re2vr.elf` puts you inside RE2, behind the eyes of the character: each eye has its own camera and your head
 moves both. When something grabs the character, you see it from outside until it gets free. In third person you are behind
 the character, where the game has its camera. Menus, maps, films and loading go on a screen about four metres wide, three
-metres away, that hangs in the room.
+metres away, that hangs in the room, where you are looking when it comes.
 The TV shows both eyes side by side meanwhile. Only the build `PPSA04288` with 80165 types is accepted. Turn HDR off and
 set the console to 60 Hz first.
 
@@ -49,13 +48,16 @@ set the console to 60 Hz first.
 RE2 asks for a DualSense when it starts. Once you are playing, turn both Sense controllers on with their PS buttons and leave the
 other one aside. In first person:
 
-- The arms go where your hands are. The gun shoots where you point it, and the reticle is on what it is going to hit.
+- The arms go where your hands are. The shots leave from the gun that you see and go where it points, and the reticle is on what it
+  is going to hit.
 - The gun is always ready: pull the trigger and the character aims and shoots. Raised to your eyes, it aims by itself, with the
   reticle on; that can be turned off in the menu.
 - Bring your left hand to the gun and it takes hold of it. The first time with each gun, the character aims for a moment to do so. A
   long gun then points from one hand to the other. To let go, take the hand away; with the left grip pressed, it stays on.
-- The flashlight goes on by itself where it is dark, as in the game, and a tap of the left trigger turns it on or off. In the
-  left hand, it lights where that hand points. Otherwise the light goes where you look.
+- The flashlight goes on by itself where it is dark, as in the game, and a tap of the left trigger turns it on or off. The
+  character holds it as in REFramework, with the light on the side of the little finger: raise your fist, as if you were about to
+  knock on a door, and it lights ahead. In the menu you can have it along your hand instead: it lights where the controller points.
+  When it is not in the hand, the light goes where you look.
 - Take a step in your room, and the character walks after you, up to the walls. The left stick walks to where you look.
 - The knife, throws, grabs and whatever the game does with its arms in a scene are still the game's. While it reloads, the left hand
   is the game's too.
@@ -93,11 +95,17 @@ next time, in `/data/re2vr/menu.txt`.
 | Hands | yours, or the game's |
 | Gun angle | how much higher or lower than your hand the gun points, if it does not feel right |
 | Aim | by raising the gun to your eyes, or only with the button |
+| Flashlight | as the character holds it, or along your hand |
 | Walk towards | where you look, or the front |
 | Smoothing | how much of the frames before stays in each one: normal, little or none. Less of it leaves less of a trail, and rougher edges |
 | Picture | inside the game, or on the big screen |
 | Centre the view | what you are looking at becomes the front |
+| Fill the item box | guns, ammunition, knives, grenades and medicine to try, in the item box of the game, which all of its boxes share |
 | Sense buttons | what each one does |
+
+Filling the item box does not take anything out of it, and does not add again what is there or what you carry. If you save the
+game afterwards, those things stay in it, except for the guns that the game gives as a prize for finishing it: if you have not
+won them, it takes them away the next time that it loads.
 
 ### Ways of drawing
 

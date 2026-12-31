@@ -3,7 +3,7 @@
 -- picture: the left one is its own, the right one is ours, and both go where the player's eyes are: where the eyes of the
 -- character are, or behind, where the game has its camera. In menus, maps, films and fades there is one camera, as always,
 -- and the headset shows it on a big screen. The player chooses in a menu (core/menu.lua), and with the Sense controllers has the
--- hands of the character (core/hands.lua).
+-- hands of the character (core/hands.lua). From the menu, too, the item box gets things to try (core/box.lua).
 -- A line of the log that starts with @ is for the player: the loader turns it into a notification.
 local APP, RENDER = "app.ropeway.", "via.render."
 local CALM, HIDE_IN, HIDE_OUT, HIDE_WAY, HIDE_EYES = 6, 12, 5, 20, 7 -- frames: with nothing going on before going in, and hidden after going in, out, to another way of drawing and to other eyes
@@ -16,8 +16,9 @@ local n = 0                              -- frames
 local S = { calm = 0, hide = 0, blink = 0, way = 1, split = false, off = false, fails = 0, wait = 0, every = 11111, gpu = 0, short = 0, far = 0, twice = 0 }
 local main, second                       -- the game's camera and ours: go, cam, out, joint
 -- What the player chooses. up and front: of the eyes, in centimetres. blend: one of BLENDS. hands: the player's, not the game's. tilt: of
--- what they hold, in degrees. walk: to where the player looks
-local CHOICE = { first = true, up = 0, front = 0, blend = 1, hands = true, tilt = 0, walk = true, raise = true }
+-- what they hold, in degrees. walk: to where the player looks. raise: the character aims when the gun goes up. torch: the flashlight goes
+-- along where the hand points, not as the character holds it
+local CHOICE = { first = true, up = 0, front = 0, blend = 1, hands = true, tilt = 0, walk = true, raise = true, torch = false }
 __vr = S
 
 ---------------------------------------------------------------- tools
@@ -848,14 +849,14 @@ end
 ---------------------------------------------------------------- the menu: both sticks pressed and let go
 local function remember() -- for when the game is opened another time: the loader writes it down
     local c = CHOICE
-    log.info("@keep " .. (1 | (c.first and 0 or 2) | c.blend << 2 | (c.up + 64) << 4 | (c.front + 64) << 11 | (c.hands and 0 or 1) << 18 | (c.walk and 0 or 1) << 19 | (c.tilt // 5 & 15) << 20 | (c.raise and 0 or 1) << 24))
+    log.info("@keep " .. (1 | (c.first and 0 or 2) | c.blend << 2 | (c.up + 64) << 4 | (c.front + 64) << 11 | (c.hands and 0 or 1) << 18 | (c.walk and 0 or 1) << 19 | (c.tilt // 5 & 15) << 20 | (c.raise and 0 or 1) << 24 | (c.torch and 1 or 0) << 25))
 end
 local function remind(v)
     local b, up, front, tilt = v >> 2 & 3, (v >> 4 & 127) - 64, (v >> 11 & 127) - 64, ((v >> 20 & 15 ~ 8) - 8) * 5
-    if v & 1 == 0 or v >> 25 ~= 0 or not BLENDS[b] or abs(up) > 30 or abs(front) > 30 or abs(tilt) > 30 then return end
-    CHOICE.first, CHOICE.blend, CHOICE.up, CHOICE.front, CHOICE.hands, CHOICE.walk, CHOICE.tilt, CHOICE.raise = v & 2 == 0, b, up, front, v >> 18 & 1 == 0, v >> 19 & 1 == 0, tilt, v >> 24 & 1 == 0
-    note("chosen another time: %s, eyes %+d and %+d cm, blend %d, hands %s at %+d degrees, aims %s, walks to %s", CHOICE.first and "first person" or "third person", up, front, b, CHOICE.hands and "of the player" or "of the game", tilt,
-        CHOICE.raise and "with the gun up" or "with a button", CHOICE.walk and "where the player looks" or "the front")
+    if v & 1 == 0 or v >> 26 ~= 0 or not BLENDS[b] or abs(up) > 30 or abs(front) > 30 or abs(tilt) > 30 then return end
+    CHOICE.first, CHOICE.blend, CHOICE.up, CHOICE.front, CHOICE.hands, CHOICE.walk, CHOICE.tilt, CHOICE.raise, CHOICE.torch = v & 2 == 0, b, up, front, v >> 18 & 1 == 0, v >> 19 & 1 == 0, tilt, v >> 24 & 1 == 0, v >> 25 & 1 == 1
+    note("chosen another time: %s, eyes %+d and %+d cm, blend %d, hands %s at %+d degrees, aims %s, walks to %s, flashlight %s", CHOICE.first and "first person" or "third person", up, front, b, CHOICE.hands and "of the player" or "of the game", tilt,
+        CHOICE.raise and "with the gun up" or "with a button", CHOICE.walk and "where the player looks" or "the front", CHOICE.torch and "along the hand" or "as it is held")
 end
 local function options()
     local function T(en, es) return vr.SPANISH and es or en end
@@ -882,6 +883,9 @@ local function options()
         choice("tilt", T("Gun angle", "Ángulo del arma"), T("Higher or lower than where your hand points, for the gun to be where you feel it.", "Más arriba o más abajo que tu mano, para que el arma quede donde la sentís."), { low = -30, high = 30, by = 5, unit = T(" degrees", " grados") }),
         choice("raise", T("Aim", "Apuntar"), T("By yourself: with the gun in front of your eyes the character aims, without any button. It walks slowly while it does.", "Al levantarla: con el arma a la altura de los ojos el personaje apunta sin tocar nada. Mientras apunta, camina despacio."),
             { values = { { true, T("Raising the gun", "Al levantar el arma") }, { false, T("With the button", "Con el botón") } } }),
+        choice("torch", T("Flashlight", "Linterna"), T("As the character does: the light comes out on the side of your little finger. Along your hand: it goes where you point.",
+            "Como la agarra el personaje: la luz sale por el lado del meñique. Con tu mano: alumbra hacia donde apuntás."),
+            { values = { { false, T("As the character does", "Como el personaje") }, { true, T("Along your hand", "Con tu mano") } } }),
         choice("walk", T("Walk towards", "Caminar hacia"), T("First person with the Sense controllers: to where the left stick forwards takes you.", "En primera persona con los Sense: a dónde te lleva el stick izquierdo hacia adelante."),
             { values = { { true, T("Where you look", "Donde mirás") }, { false, T("The front", "El frente") } } }),
         choice("blend", T("Smoothing", "Suavizado"), T("How much of the pictures before stays in each one. Less of it leaves less of a trail, and rougher edges.", "Cuánto queda de los cuadros anteriores en cada uno. Con menos hay menos rastro, y bordes más serruchados."),
@@ -889,6 +893,8 @@ local function options()
         { T("Picture", "Imagen"), help = T("Inside the game, or on a big screen in front of you.", "Adentro del juego, o en una pantalla grande adelante tuyo."),
             values = { { true, T("Inside the game", "Adentro del juego") }, { false, T("Big screen", "Pantalla grande") } }, get = function() return S.inside end, set = function(v) S.inside = v vr.inside(v) end },
         { T("Centre the view", "Centrar la vista"), help = T("What you are looking at now becomes the front.", "Lo que estás mirando ahora pasa a ser el frente."), act = vr.recentre },
+        { T("Fill the item box", "Llenar el baúl"), help = T("X: guns, ammunition, knives, grenades and medicine to try. Open any item box to take them. If you save the game, they stay in it.",
+            "X: armas, balas, cuchillos, granadas y curas para probar. Abrí cualquier baúl para sacarlas. Si guardás la partida, quedan ahí."), act = function() log.info(try("item box", fill_box) and "@box" or "@nobox") end },
         { T("Sense buttons", "Botones de los Sense"), help = T("X: what each one does while you play in first person with your hands.", "X: qué hace cada uno mientras jugás en primera persona con tus manos."), page = {
             { T("Right trigger", "Gatillo derecho"), T("Shoot: the character aims by itself", "Disparar: el personaje apunta solo") },
             { T("Right grip", "Grip derecho"), T("Aim", "Apuntar") },

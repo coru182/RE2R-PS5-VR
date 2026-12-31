@@ -240,7 +240,7 @@ static void release(void *c, uint64_t o) {
 static bool readable(void *c, uint64_t a, size_t n) { (void)c; (void)n; return a > 0x10000; }
 
 /* ---- the functions that core/eyes.c takes over: the game's own ones, and calls to them */
-enum { N_TAKEN = 8 };
+enum { N_TAKEN = 10 };
 static HookSlot slots[N_TAKEN];
 static int n_slots;
 static struct { uint32_t outputs, type; uint8_t overlay, depth, tone; int times; } drawn;
@@ -331,9 +331,47 @@ static int l_dark(lua_State *L) { /* dark(address of the character, what the gam
     lua_pushboolean(L, ((uint64_t(*)(void *, const void *))(uintptr_t)slots[7].entry)(&is_dark, (void *)(uintptr_t)luaL_checkinteger(L, 1)) & 1);
     return 1;
 }
+/* From where a gun shoots and to where, as the game has it: the same for both functions. */
+static float game_aim[16];
+static uint32_t game_kind;
+static float *game_fire(float *m, void *context, const uint8_t *gun, uint32_t kind) {
+    problems += context != (void *)game_aim || !gun;
+    game_kind = kind;
+    memcpy(m, game_aim, 64);
+    return m;
+}
+static float *game_muzzle(float *m, void *context, const uint8_t *gun) {
+    problems += context != (void *)game_aim || !gun;
+    memcpy(m, game_aim, 64);
+    return m;
+}
+/* What fires the gun asks from one place of the game's code: here, from the end of this. */
+float *execute_fire(uint64_t entry, float *m, void *context, const uint8_t *gun, uint32_t kind);
+extern const char fire_back[];
+__asm__(".text\n.globl execute_fire, fire_back\nexecute_fire:\n push %rbp\n mov %rdi, %rax\n mov %rsi, %rdi\n mov %rdx, %rsi\n mov %rcx, %rdx\n mov %r8d, %ecx\n call *%rax\nfire_back:\n pop %rbp\n ret\n");
+static int l_aim(lua_State *L) { /* aim(address of the gun, place and turn as the game has it, for what: "shot", "look" or "stream", kind) -> place, and where its x, y and z go */
+    const float *p = recore_to_vec(L, 2), *q = recore_to_vec(L, 3);
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    const float m[16] = {1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y), 0, 2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x), 0,
+                         2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y), 0, p[0], p[1], p[2], 1};
+    const char *const what = luaL_checkstring(L, 4);
+    const uint8_t *const gun = (const uint8_t *)(uintptr_t)luaL_checkinteger(L, 1);
+    const uint32_t kind = (uint32_t)luaL_optinteger(L, 5, 3);
+    float out[16] = {0};
+    memcpy(game_aim, m, 64);
+    game_kind = kind;
+    float *const r = *what == 's' && what[1] == 'h' ? execute_fire(slots[8].entry, out, game_aim, gun, kind)
+                   : *what == 'l' ? ((float *(*)(float *, void *, const uint8_t *, uint32_t))(uintptr_t)slots[8].entry)(out, game_aim, gun, kind)
+                                  : ((float *(*)(float *, void *, const uint8_t *))(uintptr_t)slots[9].entry)(out, game_aim, gun);
+    problems += r != out || game_kind != kind || out[3] != 0 || out[7] != 0 || out[11] != 0 || out[15] != 1;
+    recore_push_vec(L, 3, out + 12);
+    for (int i = 0; i < 12; i += 4)
+        recore_push_vec(L, 3, out + i);
+    return 4;
+}
 HookSlot *hooks_own(uint64_t fn, void *entry) {
-    void *const real[N_TAKEN] = {(void *)game_projection, (void *)game_draw, (void *)game_matrix, (void *)game_mirror, (void *)game_scene, (void *)game_give_back, (void *)game_input, (void *)game_dark};
-    static const uint64_t at[N_TAKEN] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT, F_GIVE_BACK_AT, F_INPUT_AT, F_DARK_AT};
+    void *const real[N_TAKEN] = {(void *)game_projection, (void *)game_draw, (void *)game_matrix, (void *)game_mirror, (void *)game_scene, (void *)game_give_back, (void *)game_input, (void *)game_dark, (void *)game_fire, (void *)game_muzzle};
+    static const uint64_t at[N_TAKEN] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT, F_GIVE_BACK_AT, F_INPUT_AT, F_DARK_AT, F_FIRE_AT, F_MUZZLE_AT};
     HookSlot *s = &slots[n_slots];
     if (n_slots == N_TAKEN || fn != at[n_slots])
         problems++;
@@ -537,6 +575,10 @@ static int l_next(lua_State *L) { /* the next frame, and its number */
     lua_pushinteger(L, n);
     return 1;
 }
+static int l_wait(lua_State *L) { /* wait(microseconds), with nothing going on */
+    time_now += (uint64_t)luaL_checkinteger(L, 1);
+    return 0;
+}
 static int l_fire(lua_State *L) {
     lua_pushinteger(L, recore_fire(core, luaL_checkstring(L, 1)));
     return 1;
@@ -592,6 +634,7 @@ int main(int c, char **v) {
     V = (Block *)(void *)((uint8_t *)A + A_VR);
     V->output = (uintptr_t)output;
     V->f.sceKernelGetProcessTime = clock_us;
+    A->base = (uintptr_t)fire_back - FIRE_FROM;
     static const float fov[4] = {1.842f, 0.947f, 1.329f, 1.329f};
     memcpy(V->link.fov, fov, sizeof fov);
     V->link.gap = 0.06f;
@@ -608,7 +651,7 @@ int main(int c, char **v) {
     L0 = recore_lua(core);
     static const luaL_Reg f[] = {{"make", l_make}, {"refs", l_refs}, {"poke", l_poke}, {"poke4", l_poke4}, {"pokef", l_pokef}, {"peek4", l_peek4}, {"hooks", l_hooks}, {"projection", l_projection}, {"mirror", l_mirror},
                                  {"draw", l_draw}, {"headset", l_headset}, {"shot", l_shot_of}, {"next_frame", l_next}, {"fire", l_fire}, {"eyes_done", l_done}, {"loud", l_loud}, {"load_script", l_load},
-                                 {"stats", l_stats}, {"now_ms", l_time}, {"pace", l_pace}, {"slow", l_slow}, {"give_back", l_give_back}, {"scene", l_scene}, {"programs", l_programs}, {"dark", l_dark}, {"input", l_input}, {"pad", l_pad}, {"kept", l_kept}, {"stopped", l_stopped}, {"hands", l_hands}, {"doing", l_doing}, {NULL, NULL}};
+                                 {"stats", l_stats}, {"now_ms", l_time}, {"pace", l_pace}, {"slow", l_slow}, {"give_back", l_give_back}, {"scene", l_scene}, {"programs", l_programs}, {"dark", l_dark}, {"input", l_input}, {"aim", l_aim}, {"wait", l_wait}, {"pad", l_pad}, {"kept", l_kept}, {"stopped", l_stopped}, {"hands", l_hands}, {"doing", l_doing}, {NULL, NULL}};
     luaL_newlib(L0, f);
     lua_setglobal(L0, "sim");
     lua_register(L0, "__cost", l_cost);

@@ -11,12 +11,13 @@
 static Vec centre, seat;
 static Quat turn = {0, 0, 0, 1};
 
-void screen_place(const Pose *head, bool with_pitch) {
+void screen_place(const Pose *head, float slack) {
     const Vec ahead = turned(head->turn, (Vec){0, 0, -1}), up = turned(head->turn, (Vec){0, 1, 0});
     const float flat = root(ahead.x * ahead.x + ahead.z * ahead.z);
     /* looking at the floor or the ceiling, the top of the head tells where the front is */
     const Vec front = flat > 0.3f ? ahead : scale(up, ahead.y < 0 ? 1 : -1);
-    turn = facing(angle(-front.x, -front.z), with_pitch ? angle(ahead.y, flat) : 0);
+    const float pitch = angle(ahead.y, flat);
+    turn = facing(angle(-front.x, -front.z), pitch > slack ? pitch - slack : pitch < -slack ? pitch + slack : 0);
     seat = head->pos;
     centre = add(seat, turned(turn, (Vec){0, 0, -DISTANCE}));
 }

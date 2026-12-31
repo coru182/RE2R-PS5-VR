@@ -166,7 +166,7 @@ static Q4 mul(Q4 a, Q4 b) {
 }
 static volatile int room, worn = 1; /* room: how many times it changed */
 static void head_at(uint64_t us, V3 *p, Q4 *q) {
-    const double t = (double)us / 1e6, yaw = 0.5 * sin(t * 1.3) + room * 1.9, pitch = 0.25 * sin(t * 0.9), roll = 0.1 * sin(t * 0.7);
+    const double t = (double)us / 1e6, yaw = 0.5 * sin(t * 1.3) + room * 1.9, pitch = (IS("inside") ? 0.5 : 0.25) * sin(t * 0.9), roll = 0.1 * sin(t * 0.7);
     *q = mul(mul((Q4){0, sin(yaw / 2), 0, cos(yaw / 2)}, (Q4){sin(pitch / 2), 0, 0, cos(pitch / 2)}), (Q4){0, 0, sin(roll / 2), cos(roll / 2)});
     *p = (V3){0.1 + 0.2 * sin(t * 0.8), 1.05 - room, 0.02 + 0.2 * cos(t * 0.6)};
 }
@@ -240,11 +240,12 @@ static V3 seen_at(const float *e, V3 pos, Q4 turn, V3 head, Q4 look, int right, 
     return p;
 }
 static double apart(V3 a, V3 b) { return sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z)); }
-static int placed; /* how many times the screen moved */
+static int placed, insides, to_the_eyes; /* how many times the screen moved, and how many it came after the inside of the game */
 static void look_at_screen(const uint8_t *layer) {
-    static V3 before[2]; static int seen_room, first = 1, last_seen;
-    const bool returned = IS("inside") && H.submitted != last_seen + 1; /* back from inside: it can have been placed long ago */
-    last_seen = H.submitted;
+    static V3 before[2]; static int seen_room, first = 1, last_seen, insides_then;
+    const bool returned = IS("inside") && H.submitted != last_seen + 1; /* not seen for a while: it can have been placed long ago */
+    const bool back = insides != insides_then;                          /* from inside: now it is where the player looks */
+    last_seen = H.submitted; insides_then = insides;
     float e[8], pf[3], qf[4]; memcpy(e, layer + 0x48, 32); memcpy(pf, layer + 0x68, 12); memcpy(qf, layer + 0x74, 16);
     V3 head; Q4 look; head_at(predicted, &head, &look);
     const Q4 turn = {qf[0], qf[1], qf[2], qf[3]};
@@ -254,9 +255,15 @@ static void look_at_screen(const uint8_t *layer) {
     const V3 a = seen_at(e, head, turn, head, look, 0, 1, &miss[0]), b = seen_at(e, head, turn, head, look, 1, 0, &miss[1]);
     CHECK(miss[0] < 1e-3 && miss[1] < 1e-3);
     CHECK(fabs(apart(a, b) - 4.2 * sqrt(1 + 81.0 / 256)) < 0.06); /* its diagonal */
-    if (first || apart(a, before[0]) > 0.06 || apart(b, before[1]) > 0.06) { /* it moved: then it is in front of the head */
-        const V3 mid = {(a.x + b.x) / 2 - head.x, 0, (a.z + b.z) / 2 - head.z}, f = rot(look, (V3){0, 0, -1});
-        CHECK(returned || (mid.x * f.x + mid.z * f.z) / (sqrt(DOT(mid, mid)) * sqrt(f.x * f.x + f.z * f.z)) > 0.999);
+    const V3 mid = {(a.x + b.x) / 2 - head.x, 0, (a.z + b.z) / 2 - head.z}, f = rot(look, (V3){0, 0, -1});
+    const bool ahead = (mid.x * f.x + mid.z * f.z) / (sqrt(DOT(mid, mid)) * sqrt(f.x * f.x + f.z * f.z)) > 0.999;
+    if (back) { /* up or down only as far as the player looks more than 15 degrees that way */
+        const double up = atan2((a.y + b.y) / 2 - head.y, sqrt(DOT(mid, mid))), eyes = atan2(f.y, sqrt(f.x * f.x + f.z * f.z)), most = 15 * M_PI / 180;
+        CHECK(ahead && fabs(up - (eyes > most ? eyes - most : eyes < -most ? eyes + most : 0)) < 0.01);
+        to_the_eyes++;
+    }
+    if (first || back || apart(a, before[0]) > 0.06 || apart(b, before[1]) > 0.06) { /* it moved: then it is in front of the head */
+        CHECK(returned || ahead);
         placed++; before[0] = a; before[1] = b;
     } else
         CHECK(returned || seen_room == room);
@@ -264,7 +271,7 @@ static void look_at_screen(const uint8_t *layer) {
 }
 
 /* The picture that is about to be shown, from inside the game: its halves, its projection and its head. */
-static int insides, hiddens; static volatile int behind; static double error_sum, error_max;
+static int hiddens; static volatile int behind; static double error_sum, error_max;
 static bool same_head(const Shot *s, const uint8_t *layer) { return !memcmp(layer + 0x68, s->pos, 12) && !memcmp(layer + 0x74, s->turn, 16) && !memcmp(layer + 0x48, s->edges, 32); }
 static bool look_inside(uint32_t b, const uint8_t *layer) {
     static int settled;
@@ -667,8 +674,8 @@ __attribute__((destructor)) static void summary(void) {
     if (all > 100) printf("SIM pictures seen one after another: %d of %d, %s; handed over %.0f us from the best moment on average, %.0f at most; steps of the same length: %d of %d\n", on_time, all,
                           on_time > all * 0.9 && fabs(off_sum / all) < 1500 && same_steps > steps * 0.9 ? "good" : "BAD", off_sum / all, off_most, same_steps, steps);
     if (app) printf("SIM the game's limits: %s\n", number(APP_MAX_FPS) == own_fps && output && output[O_SYNC] ? "its own" : "the mod's");
-    if (insides) { const Link *k = link_now(); printf("SIM inside %d, hidden %d, centred %u times, head foreseen within %.2f degrees, %.2f at most\n", insides, hiddens, k ? k->centre : 0, error_sum / (insides > 60 ? insides - 60 : 1), error_max); }
-    if (real_calls) printf("SIM functions called %ld times, interfaces drawn %ld %ld %ld, blocks given back twice %ld, the controller quiet %ld times and not %ld, the flashlight on %ld times and not %ld\n", real_calls, real_drawn[0], real_drawn[1], real_drawn[2], real_again, real_quiet[0], real_quiet[1], real_lit[1], real_lit[0]);
+    if (insides) { const Link *k = link_now(); printf("SIM inside %d, hidden %d, centred %u times, the screen to the eyes %d times, head foreseen within %.2f degrees, %.2f at most\n", insides, hiddens, k ? k->centre : 0, to_the_eyes, error_sum / (insides > 60 ? insides - 60 : 1), error_max); }
+    if (real_calls) printf("SIM functions called %ld times, interfaces drawn %ld %ld %ld, blocks given back twice %ld, the controller quiet %ld times and not %ld, the flashlight on %ld times and not %ld, shots by the hand %ld, and not %ld\n", real_calls, real_drawn[0], real_drawn[1], real_drawn[2], real_again, real_quiet[0], real_quiet[1], real_lit[1], real_lit[0], real_shots[1], real_shots[0]);
     printf("SIM mistakes %d, game alive %d, code restored %d, direct memory left %lld, headset off %d\n", mistakes, calls > c, g && !memcmp(g + UPDATE_AT, head, 8) && !memcmp(g + import_at[0], pad, 16) && real_restored() && g[0x2b6d2d3] == 0x29 && g[0x2b6d2d5] == 0xEA, (long long)given,
            !(H.hmd2 | H.hmd | H.tracker | H.device | H.reproj | H.vr | H.port | H.buffers));
 }

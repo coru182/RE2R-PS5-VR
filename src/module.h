@@ -124,7 +124,9 @@ bool picture_plain(void);     /* whether all of them are plain by now. To be ask
 bool picture_moved(void);     /* the game has made others: picture_open again */
 
 /* ---- screen.c */
-void screen_place(const Pose *head, bool with_pitch); /* in front of the head */
-bool screen_lost(const Pose *head);                  /* whether it has to be placed again */
+/* in front of the head, to whichever side it looks. slack: how far up or down it can look, in radians, before the screen goes there too */
+#define LEVEL 2.0f
+void screen_place(const Pose *head, float slack);
+bool screen_lost(const Pose *head); /* whether it has to be placed again */
 void screen_view(View *v, const Pose *head);
 #endif

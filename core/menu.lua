@@ -18,7 +18,7 @@ local UP, RIGHT, DOWN, LEFT, CIRCLE, CROSS = 0x10, 0x20, 0x40, 0x80, 0x2000, 0x4
 local WAYS = UP | RIGHT | DOWN | LEFT
 local FIRST, NEXT = 0.38, 0.09          -- seconds: held, before it repeats and between repeats
 local WHITE, SOFT, GREY, LINE = 0xFFFFFFFF, 0xFFD0D0D0, 0xFF989898, 0x60FFFFFF -- alpha, blue, green, red
-local BOARD, ROW, EDGE, THIN = 1040, 60, 44, 48 -- pixels, of 1920 x 1080. THIN: a row of a page
+local BOARD, ROW, EDGE, THIN = 1040, 56, 44, 48 -- pixels, of 1920 x 1080. THIN: a row of a page
 local DONORS = { "GUI_RemainingBullet", "GUI_Reticle", "GUI_CombatIcon", "GUI_Shortcut" }
 local KIND = { box = "via.gui.Rect", text = "via.gui.Text" }
 -- The width of each letter, from the space to the tilde, in hundredths of its size: measured on the console with the game's font.
@@ -187,11 +187,11 @@ function new_menu(o)
                 box(x + EDGE - 16, top + 2, BOARD - 2 * EDGE + 32, ROW - 4, 0x50A8A8A8)
                 box(x + EDGE - 16, top + 2, 4, ROW - 4, WHITE)
             end
-            write(e[1], x + EDGE, top + 14, 32, on and WHITE or SOFT)
+            write(e[1], x + EDGE, top + 12, 32, on and WHITE or SOFT)
             if e.get then
                 local v = value(e)
                 if on then v = "<  " .. v .. "  >" end
-                write(v, right, top + 14, 32, on and WHITE or SOFT, 1)
+                write(v, right, top + 12, 32, on and WHITE or SOFT, 1)
             end
         end
         box(x + EDGE, low - 146, BOARD - 2 * EDGE, 1, LINE)

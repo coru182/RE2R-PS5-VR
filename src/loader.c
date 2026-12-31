@@ -28,7 +28,7 @@
 #include "text.h"
 
 #define NAME "re2vr"
-#define VERSION "9"
+#define VERSION "10"
 #define FIRST_FRAMES 60 /* once the game has drawn these, all that is needed from it is in place */
 #ifndef QUIET_S
 #define QUIET_S 60
@@ -371,7 +371,7 @@ static void drain(Log *l, uint32_t to) {
             if (!strncmp(l->line, "@keep ", 6))
                 keep(l->line + 6);
             else if (l->line[0] == '@') { /* for the player */
-                static const struct { const char *what, *text; } known[] = {{"rays", T_RAYS}, {"screen", T_ONLY_SCREEN}, {"headset", T_TURN_ON}, {"slow", T_SLOW}, {"first", T_FIRST}, {"third", T_THIRD}, {"hands", T_HANDS}};
+                static const struct { const char *what, *text; } known[] = {{"rays", T_RAYS}, {"screen", T_ONLY_SCREEN}, {"headset", T_TURN_ON}, {"slow", T_SLOW}, {"first", T_FIRST}, {"third", T_THIRD}, {"hands", T_HANDS}, {"box", T_BOX}, {"nobox", T_NO_BOX}};
                 static const char *const ways[] = {T_WAYS};
                 const char *text = l->line + 1;
                 const unsigned way = strncmp(text, "way ", 4) ? 0 : (unsigned)text[4] - '0';

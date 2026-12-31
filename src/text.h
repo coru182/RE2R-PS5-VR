@@ -14,6 +14,8 @@
 #define T_FIRST "Primera persona. No pude abrir el menu: L3 y R3 juntos cambian de camara."
 #define T_THIRD "Tercera persona. No pude abrir el menu: L3 y R3 juntos cambian de camara."
 #define T_HANDS "Los brazos no funcionan con tus manos: siguen los del juego. El motivo esta en el informe."
+#define T_BOX "El baul tiene armas, balas y curas para probar. Abri cualquiera."
+#define T_NO_BOX "No pude llenar el baul. El motivo esta en el informe."
 #define T_WAYS "modo 1 de 4: 90 cuadros", "modo 2 de 4: 90 cuadros, sin mezclarlos entre si", "modo 3 de 4: 90 cuadros, como dibuja RE2 en la TV", \
     "modo 4 de 4: 60 cuadros, como la version 5. El visor se apaga un momento"
 #define T_CRASHED "RE2 se cayo. El detalle esta en"
@@ -42,6 +44,8 @@
 #define T_FIRST "First person. The menu could not be opened: L3 and R3 together change the camera."
 #define T_THIRD "Third person. The menu could not be opened: L3 and R3 together change the camera."
 #define T_HANDS "The arms do not go with your hands: they stay as the game has them. The reason is in the report."
+#define T_BOX "The item box has guns, ammunition and medicine to try. Open any of them."
+#define T_NO_BOX "The item box could not be filled. The reason is in the report."
 #define T_WAYS "way 1 of 4: 90 frames", "way 2 of 4: 90 frames, not blended with each other", "way 3 of 4: 90 frames, drawn as RE2 does for the TV", \
     "way 4 of 4: 60 frames, as in version 5. The headset turns off for a moment"
 #define T_CRASHED "RE2 crashed. The details are in"

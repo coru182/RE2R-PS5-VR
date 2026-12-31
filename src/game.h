@@ -119,6 +119,12 @@ enum {
 enum { N_PAD = 3 };
 /* Whether it is so dark where a character is that it wants its flashlight: SurvivorCondition.get_InLightArea (context, condition). */
 #define F_DARK_AT 0x17e94f0ull
+/* From where a gun shoots, and to where: Gun.getFireMatrix (result, context, gun, FireBulletParam's kind of shot), and what it and what
+ * comes out in a stream go by: Gun.get_MuzzleJointWorldMatrix (result, context, gun). Both give a via.mat4: its axes, with the shot along
+ * the third one, and its place. */
+#define F_FIRE_AT 0x19a2e00ull
+#define F_MUZZLE_AT 0x40f0b0ull
+#define FIRE_FROM 0x19a292full /* where the first one returns to when it is for the bullet itself, in Gun.executeFire */
 enum {
     GUI_OBJECT = 0x10,    /* via.gui.GUI: its GameObject */
     GUI_TARGET = 0x40,    /* the texture it is drawn on, if any */

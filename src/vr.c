@@ -12,6 +12,7 @@
 #define OFF_US 4000000u     /* taken off for this long, the TV gets its whole picture back */
 #define TELL_US 2000u       /* the scripts get the head's pose this often */
 #define NEAR_US 20000u      /* how far ahead it is asked for, if the tracker does not go as far as it should */
+#define GLANCE 0.26f        /* radians up or down that the player can look when the big screen comes, before it goes there too */
 
 /* Both sticks pressed: let go soon, or held, alone or with one of these. */
 enum { TAPPED = 1, HELD, HELD_L1, HELD_R1, HELD_SQUARE };
@@ -181,7 +182,7 @@ static void times_say(void) {
 enum { OVER, TROUBLE, OTHERS, OTHER_PACE };
 static uint64_t vr_frame_number;
 static void centre(const Pose *head) {
-    screen_place(head, true);
+    screen_place(head, 0);
     B->link.centre++;
 }
 static int behind; /* in case the game draws a picture with the cameras of an earlier frame: the player can try 1 and 2 */
@@ -193,6 +194,7 @@ static int show(bool slow) {
     Pose head = {{0, 0, 0}, {0, 0, 0, 1}};
     bool have_pose = false, worn = false;
     static uint32_t recentred;
+    static bool was_inside; /* since the big screen was last seen */
     float off_sum = 0, off_most = 0; /* between the head that a picture was drawn for and the one that sees it */
     int samples = 0;
     int why = OVER;
@@ -293,7 +295,7 @@ static int show(bool slow) {
             tracked++;
             const bool anew = !have_pose || (place_at && t > place_at) || jumped(&p, &head);
             if (anew || screen_lost(&p)) {
-                screen_place(&p, false);
+                screen_place(&p, LEVEL);
                 places++;
                 place_at = 0;
                 if (anew) {
@@ -311,14 +313,21 @@ static int show(bool slow) {
         if (how == SHOW_INSIDE) {
             inside_view(&v, &shot);
             inside++;
+            was_inside = true;
             const float off = turned_from(&head.turn, shot.turn);
             off_sum += off;
             if (off > off_most)
                 off_most = off;
             if (display > shot.built && display - shot.built < 200000)
                 ahead_us += ((float)(display - shot.built) - ahead_us) * 0.05f;
-        } else
+        } else {
+            if (how == SHOW_SCREEN && was_inside) { /* a menu, the map or a film: where the player is looking. What is the front in the game stays */
+                screen_place(&head, GLANCE);
+                places++;
+                was_inside = false;
+            }
             screen_view(&v, &head);
+        }
         if (how == SHOW_NOTHING)
             for (int i = 0; i < 8; i++)
                 v.edges[i / 4][i % 4] = 0.0001f;

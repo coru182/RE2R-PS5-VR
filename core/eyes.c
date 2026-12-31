@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* Eight functions of the game are taken over. Seven do nothing new until a script asks for it:
+/* Ten functions of the game are taken over. Nine do nothing new until a script asks for it:
  *   the projection of a camera      each eye sees more towards its own side, which a camera cannot do
  *   the reflection in a mirror      the same, for what the camera sees in it
  *   the matrices of a scene         the same, where the game goes without it: to blend each frame with the ones before
@@ -7,6 +7,8 @@
  *   the place of an interface       where: on a panel that covers what the game's own camera sees
  *   what the controller says        nothing, while the player is in the menu
  *   whether it is dark              the player wants the flashlight, or not
+ *   from where a gun shoots         out of the one in the player's hand, and to where it points. Two of them: for what flies and for what
+ *                                   comes out in a stream
  * The first five between the start of BeginRendering and the end of EndRendering only: outside of that the game
  * finds everything as it left it. The ones of the interfaces are called from several threads.
  * The last one, which gives a block of video memory back, only leaves out what would crash the game. */
@@ -22,7 +24,7 @@
 typedef struct { float x, y, z; } Vec;
 static Arena *A;
 static Block *V;
-enum { PROJECTION, GUI_DRAW, GUI_MATRIX, MIRROR, SCENE, GIVE_BACK, INPUT, DARK, N_TAKEN };
+enum { PROJECTION, GUI_DRAW, GUI_MATRIX, MIRROR, SCENE, GIVE_BACK, INPUT, DARK, FIRE, MUZZLE, N_TAKEN };
 static HookSlot *taken[N_TAKEN];
 static volatile bool on;
 
@@ -187,6 +189,39 @@ static uint64_t dark(void *context, const void *who) {
     return want < 0 || V->f.sceKernelGetProcessTime() - lamp.at > FORGET_US ? r : (uint64_t)want;
 }
 
+/* ---- the gun. The game takes a shot long before it puts the gun in the hand of that frame, and until then the gun can be where the
+ * character has it, not where the player does: the shot leaves from where the gun was last seen. */
+static struct Aim { uint64_t gun, at; float m[16]; } aims[2]; /* the scripts write one while the game can be reading the other */
+static volatile uint32_t n_aims;                              /* how many times they have: the last one is n_aims & 1 */
+static struct { volatile uint32_t times; uint32_t kind, ours; float was[16], is[16]; } fired; /* the last shot: as the game had it, and as it went */
+static bool by_the_hand(float *m, const uint8_t *gun) {
+    const struct Aim *const a = &aims[__atomic_load_n(&n_aims, __ATOMIC_ACQUIRE) & 1];
+    if ((uintptr_t)gun != a->gun || V->f.sceKernelGetProcessTime() - a->at > FORGET_US)
+        return false;
+    memcpy(m, a->m, 64);
+    return true;
+}
+static float *fire(float *m, void *context, const uint8_t *gun, uint32_t kind) {
+    const uint64_t from = (uintptr_t)__builtin_return_address(0);
+    m = ((float *(*)(float *, void *, const uint8_t *, uint32_t))(uintptr_t)taken[FIRE]->tramp)(m, context, gun, kind);
+    const bool told = from == A->base + FIRE_FROM;
+    if (told)
+        memcpy(fired.was, m, 64);
+    const bool ours = by_the_hand(m, gun);
+    if (told) {
+        memcpy(fired.is, m, 64);
+        fired.kind = kind;
+        fired.ours = ours;
+        __atomic_fetch_add(&fired.times, 1, __ATOMIC_RELEASE);
+    }
+    return m;
+}
+static float *muzzle(float *m, void *context, const uint8_t *gun) {
+    m = ((float *(*)(float *, void *, const uint8_t *))(uintptr_t)taken[MUZZLE]->tramp)(m, context, gun);
+    by_the_hand(m, gun);
+    return m;
+}
+
 /* ---- interfaces */
 enum { GUI_LEAVE, GUI_HIDE, GUI_PANEL, GUI_THING, GUI_AIM, GUI_MENU, N_HOW }; /* the last four are on a panel: in front of the player, over what the game's camera sees, where the gun points, and the menu's */
 enum { N_GUIS = 512, N_NEW = 64 };
@@ -278,8 +313,8 @@ static const float *vec(lua_State *L, int i) {
     return v;
 }
 static int l_attach(lua_State *L) { /* takes the functions over; true once all of them are, and whether the one of the scenes is */
-    static const uint64_t at[N_TAKEN] = {[PROJECTION] = F_PROJECTION_AT, [GUI_DRAW] = F_GUI_DRAW_AT, [GUI_MATRIX] = F_GUI_MATRIX_AT, [MIRROR] = F_MIRROR_AT, [SCENE] = F_SCENE_AT, [GIVE_BACK] = F_GIVE_BACK_AT, [INPUT] = F_INPUT_AT, [DARK] = F_DARK_AT};
-    void *const mine[N_TAKEN] = {[PROJECTION] = (void *)projection, [GUI_DRAW] = (void *)draw_gui, [GUI_MATRIX] = (void *)gui_matrix, [MIRROR] = (void *)mirror, [SCENE] = (void *)scene, [GIVE_BACK] = (void *)give_back, [INPUT] = (void *)input, [DARK] = (void *)dark};
+    static const uint64_t at[N_TAKEN] = {[PROJECTION] = F_PROJECTION_AT, [GUI_DRAW] = F_GUI_DRAW_AT, [GUI_MATRIX] = F_GUI_MATRIX_AT, [MIRROR] = F_MIRROR_AT, [SCENE] = F_SCENE_AT, [GIVE_BACK] = F_GIVE_BACK_AT, [INPUT] = F_INPUT_AT, [DARK] = F_DARK_AT, [FIRE] = F_FIRE_AT, [MUZZLE] = F_MUZZLE_AT};
+    void *const mine[N_TAKEN] = {[PROJECTION] = (void *)projection, [GUI_DRAW] = (void *)draw_gui, [GUI_MATRIX] = (void *)gui_matrix, [MIRROR] = (void *)mirror, [SCENE] = (void *)scene, [GIVE_BACK] = (void *)give_back, [INPUT] = (void *)input, [DARK] = (void *)dark, [FIRE] = (void *)fire, [MUZZLE] = (void *)muzzle};
     bool ok = true;
     for (int i = 0; i < N_TAKEN; i++) {
         if (!taken[i])
@@ -474,6 +509,37 @@ static Vec turned(const float *q, Vec v) {
     const Vec t = {2 * (q[1] * v.z - q[2] * v.y), 2 * (q[2] * v.x - q[0] * v.z), 2 * (q[0] * v.y - q[1] * v.x)};
     return (Vec){v.x + q[3] * t.x + q[1] * t.z - q[2] * t.y, v.y + q[3] * t.y + q[2] * t.x - q[0] * t.z, v.z + q[3] * t.z + q[0] * t.y - q[1] * t.x};
 }
+static int l_muzzle(lua_State *L) { /* muzzle(address of the gun, place, turn) of where its shots come out, which go along its third axis, in every frame. Without them, as the game says */
+    const uint32_t n = n_aims + 1;
+    struct Aim *const a = &aims[n & 1];
+    if (lua_isnoneornil(L, 1)) {
+        a->gun = 0;
+    } else {
+        const float *p = vec(L, 2), *q = vec(L, 3);
+        const Vec axes[] = {turned(q, (Vec){1, 0, 0}), turned(q, (Vec){0, 1, 0}), turned(q, (Vec){0, 0, 1})};
+        for (int i = 0; i < 3; i++) {
+            memcpy(a->m + 4 * i, &axes[i], 12);
+            a->m[4 * i + 3] = 0;
+        }
+        memcpy(a->m + 12, p, 12);
+        a->m[15] = 1;
+        a->at = V->f.sceKernelGetProcessTime();
+        a->gun = (uint64_t)luaL_checkinteger(L, 1);
+    }
+    __atomic_store_n(&n_aims, n, __ATOMIC_RELEASE);
+    return 0;
+}
+/* shots() -> how many, and of the last one: its kind, whether it went by the hand, its place and its front as the game had them, and as they were */
+static int l_shots(lua_State *L) {
+    lua_pushinteger(L, __atomic_load_n(&fired.times, __ATOMIC_ACQUIRE));
+    lua_pushinteger(L, fired.kind);
+    lua_pushboolean(L, (int)fired.ours);
+    recore_push_vec(L, 3, fired.was + 12);
+    recore_push_vec(L, 3, fired.was + 8);
+    recore_push_vec(L, 3, fired.is + 12);
+    recore_push_vec(L, 3, fired.is + 8);
+    return 7;
+}
 /* panel(which, place, turn, half width, half height): from where it is seen, and the tangents of all that it covers */
 static int l_panel(lua_State *L) {
     const lua_Integer which = luaL_checkinteger(L, 1) - GUI_PANEL;
@@ -536,7 +602,7 @@ static int l_frames(lua_State *L) { /* being built, finished */
 }
 void eyes_open(Arena *a, lua_State *L) {
     static const luaL_Reg f[] = {{"attach", l_attach}, {"asks", l_asks}, {"lens", l_lens}, {"pose", l_pose}, {"shot", l_shot}, {"eyes", l_eyes}, {"panel", l_panel},
-                                 {"new_gui", l_new_gui}, {"gui", l_gui}, {"far", l_far}, {"forget", l_forget}, {"frames", l_frames}, {"drawn", l_drawn}, {"slow", l_slow}, {"twice", l_twice}, {"pad", l_pad}, {"recentre", l_recentre}, {"inside", l_inside}, {"doing", l_doing}, {"shake", l_shake}, {"lamp", l_lamp}, {NULL, NULL}};
+                                 {"new_gui", l_new_gui}, {"gui", l_gui}, {"far", l_far}, {"forget", l_forget}, {"frames", l_frames}, {"drawn", l_drawn}, {"slow", l_slow}, {"twice", l_twice}, {"pad", l_pad}, {"recentre", l_recentre}, {"inside", l_inside}, {"doing", l_doing}, {"shake", l_shake}, {"lamp", l_lamp}, {"muzzle", l_muzzle}, {"shots", l_shots}, {NULL, NULL}};
     static const struct { const char *name; int v; } names[] = {{"SCREEN", SHOW_SCREEN}, {"INSIDE", SHOW_INSIDE}, {"NOTHING", SHOW_NOTHING}, {"LEAVE", GUI_LEAVE}, {"HIDE", GUI_HIDE}, {"PANEL", GUI_PANEL}, {"THING", GUI_THING}, {"AIM", GUI_AIM}, {"MENU", GUI_MENU},
         {"DO_PLAY", DO_PLAY}, {"DO_HANDS", DO_HANDS}, {"DO_HOLD", DO_HOLD}, {"DO_GUN", DO_GUN}, {"DO_AIM", DO_AIM}, {"DO_READY", DO_READY}};
     A = a;

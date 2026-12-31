@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* HOOKS (build/sim-hooks, with tests/hooks.lua as its scene): the eight functions of core/eyes.c are taken over for real
+/* HOOKS (build/sim-hooks, with tests/hooks.lua as its scene): the ten functions of core/eyes.c are taken over for real
  * and called from several threads while the loader writes the jumps, while the scripts use them and while it all goes back.
  * GAME=directory: with the executable's segments (seg<address>.bin, from a copy that is already decrypted) and
  * tdb_viva.bin, a copy of its type database taken on a console, the script core starts in the simulator with the
@@ -38,8 +38,8 @@ static void e_locals(void *c) { (void)c; if (within != 1) real_bad++; }
 /* ---- HOOKS */
 #define CAMERA 0x123400000000ull
 #define WRONG(c) do { if (!(c)) { if (real_bad++ < 10) printf("WRONG real.h:%d: %s\n", __LINE__, #c); } } while (0)
-enum { N_REAL = 8 };
-static const uint64_t real_at[N_REAL] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT, F_GIVE_BACK_AT, F_INPUT_AT, F_DARK_AT};
+enum { N_REAL = 10 };
+static const uint64_t real_at[N_REAL] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT, F_GIVE_BACK_AT, F_INPUT_AT, F_DARK_AT, F_FIRE_AT, F_MUZZLE_AT};
 static uint8_t real_head[N_REAL][8];
 static uint64_t real_gui[3]; /* a panel, a hidden one and one on a texture */
 static volatile long real_drawn[3], real_calls;
@@ -178,7 +178,27 @@ static void real_flashlight(bool ours) {
     WRONG(!(dark(real_ctx, (void *)(uintptr_t)(SOMEBODY + 0x800)) & 1) && (ours || !on));
     if (ours) real_lit[on]++;
 }
+/* The gun: its shot, asked for by the game's own call for the ones that hit something, and where it comes out. The gun that the scripts
+ * speak of goes by the hand, and any other one as the game says. */
+#define GUN (CAMERA + 0x3200)
+#define NO_MUZZLE_AT (0x8cf5df0 + 0x40) /* what the game gives for a gun without a muzzle, as these are */
+static const float real_muzzle[16] = {0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 7, 8, 9, 1};
+static long real_shots[2];
+static void real_shot(bool ours) {
+    typedef float *(*Fire)(float *, void *, void *, uint32_t);
+    const Fire shot = (Fire)(uintptr_t)(addr(G) + FIRE_FROM + 5), fire = (Fire)(uintptr_t)(addr(G) + F_FIRE_AT);
+    float *(*const muzzle)(float *, void *, void *) = (float *(*)(float *, void *, void *))(uintptr_t)(addr(G) + F_MUZZLE_AT);
+    for (int i = 0; i < 6; i++) {
+        void *const gun = (void *)(uintptr_t)(GUN + (i & 1 ? 0x200 : 0));
+        float m[16];
+        WRONG((i > 3 ? muzzle(m, real_ctx, gun) : i > 1 || !ours ? fire(m, real_ctx, gun, 4) : shot(m, real_ctx, gun, 4)) == m);
+        const bool hand = near(m[12], 1) && near(m[13], 2) && near(m[14], 3) && near(m[8], 0.96) && near(m[9], 0) && near(m[10], 0.28) && near(m[0], 0.28) && near(m[2], -0.96) && near(m[5], 1) && m[3] == 0 && m[15] == 1;
+        WRONG(hand ? !(i & 1) : !memcmp(m, real_muzzle, 64));
+        if (ours && !(i & 1)) real_shots[hand]++;
+    }
+}
 static void real_call(bool eyes) {
+    real_shot(false);
     for (int k = 0; k < 24; k++) real_scene(k % 3, k / 3 & 1, k / 6 & 1, k < 12, eyes);
     float m[16], out[36];
     for (int i = 0; i < 3; i++) { /* the third camera is nobody's */
@@ -204,6 +224,7 @@ static void real_drawing_time(void) { /* between the scripts' BeginRendering and
     real_memory(true);
     real_controller();
     real_flashlight(true);
+    real_shot(true);
     pthread_t t[3];
     for (int i = 0; i < 3; i++) pthread_create(&t[i], NULL, real_drawer, NULL);
     for (int i = 0; i < 3; i++) ((void (*)(uint64_t, void *))(uintptr_t)(addr(G) + F_GUI_DRAW_AT))(real_gui[i], (void *)77);
@@ -241,6 +262,9 @@ static void real_functions(void) {
     what_it_does[0xd0 / 8] = (uint64_t)(uintptr_t)e_not_the_player; somebody[2] = addr(what_it_does);
     for (int i = 0; i < 2; i++) { const uint64_t kind = addr(somebody + 4); memcpy(c + 0x3000 + i * 0x800, &kind, 8); }
     real_flashlight(false);
+    /* a way into the game's call for a shot, and out after it: sub rsp, 8; jmp to it; add rsp, 8; ret */
+    static const uint8_t out_and_in[] = {0x48, 0x83, 0xC4, 8, 0xC3, 0x48, 0x83, 0xEC, 8, 0xEB, (uint8_t)-16};
+    memcpy(G + FIRE_FROM, out_and_in, sizeof out_and_in); memcpy(G + NO_MUZZLE_AT, real_muzzle, 64);
     for (int i = 0; i < 3; i++) { uint8_t *k = c + i * 0x1000; memcpy(k + 0x10, &v, 8); memcpy(k + 0x30, lens, 8); memcpy(k + 0x38, lens + 2, 4); k[0x40] = 1; memcpy(k + 0x44, lens + 3, 4); }
     /* the drawing keeps its first eight bytes; then it is ours */
     static const uint8_t undo[5] = {0x41, 0x5E, 0x41, 0x5F, 0x5D}; void *draw = (void *)e_draw;

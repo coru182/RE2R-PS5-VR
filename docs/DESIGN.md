@@ -104,7 +104,8 @@ going to be, and the scripts say how each picture was drawn.
   covers what the game's own camera sees, so that each thing stays on what it points at. The function that draws an
   interface (`exe+0x22d8800`) and the one that places it (`exe+0x22d90a0`) are taken over. The reticle goes as far as
   what it points at. The ones that cover the whole screen are hidden.
-- **Out to the big screen** in menus, maps, films, fades and loading, and back in by itself. A few hidden pictures cover
+- **Out to the big screen** in menus, maps, films, fades and loading, and back in by itself. Each time, the screen comes where the
+  player is looking, up or down only as far as the head goes beyond 15 degrees, and stays there. A few hidden pictures cover
   each change.
 - **Turned off:** ray tracing (two cameras and the game crashes), volumetric light (wrong with these projections),
   motion blur, depth of field, film grain, lens distortion, chromatic aberration, lens flares and dark corners.
@@ -227,29 +228,43 @@ Seen on a PS5 Pro with 14.23 (version 7): both first and third person work.
   the hand on its side.
 - **The body** hangs from the joint `COG`. It goes under the player's head, up to 80 cm to the sides, 20 up and 40 down, and its
   chest goes after the head when it turns more than 40 degrees, or slowly.
-- **The gun.** The game has four ways of deciding where a bullet goes (`FireBulletParam.FireBulletType`): from the camera, which is
+- **The gun.** The game has five ways of deciding where a bullet goes (`FireBulletParam.FireBulletType`): from the camera, which is
   the usual one, or along the muzzle (3), which is the one while the gun is in the player's hand. The muzzle is set to the joint of the
   flash, `vfx_muzzle1`, whose z is the barrel. How each gun sits in the hand is measured while it is held, and the hand is
   turned so that the barrel, and not the fingers, goes where the controller points. Its top is the side that is up when the game aims
   with it; until that is seen, the one closest to the thumb. The reticle is at the distance of what the game says that the gun
   points at (`LaserSightTipPosition`).
+- **The shot.** That was not enough: with version 9 the bullets went anywhere. The game takes the shot (`Gun.executeFire`) before it
+  puts the gun in the hand of that frame, when the gun is still where the character has it. What says where the shot leaves from and
+  where it goes is one function, `Gun.getFireMatrix` (`exe+0x19a2e00`), and for flames and sparks `get_MuzzleJointWorldMatrix`
+  (`exe+0x40f0b0`). Both are taken over: for the gun in the player's hand, they give its muzzle as it was last seen. The scripts say it
+  in every frame, and it is forgotten after half a second. The report says, for each of the first 40 shots, how far that was from what
+  the game had.
 - **Two hands.** Where the left hand goes on each gun, and how its fingers are, is learnt from the game when it aims. If the
   player brings that hand to a gun that has not been aimed yet, the character aims for that. From then on the hand takes the gun
   within 18 cm of that place, aiming or not, and lets go at 27, or at 60 with its grip pressed. Guns whose grip for the left hand
   is more than 20 cm ahead go from one hand to the other.
 - **Aiming.** With the gun less than 28 cm under the eyes and along the look, the character aims, as if the button was pressed.
-- **The flashlight.** Out of which side of its model the light comes is found once: the one away from the hand. The light itself is an object
+- **The flashlight.** Out of which side of its model the light comes is found once: the one away from the hand. It is the side of the
+  little finger, and the hand is left as it is, as REFramework does. Version 9 turned the hand for the light to go ahead, and nobody
+  holds one like that. For those who want it to go where the controller points, the flashlight can lie on the fist instead, and
+  the hand stays the same. The light itself is an object
   of its own that the game points at the centre of its camera, so it is put back on the flashlight at the end. RE2 has no button for it: it
   takes it out where a function says that it is dark (`SurvivorCondition.get_InLightArea`, `exe+0x17e94f0`). What the player asks for goes in
   there, so the game does the rest as always, and it is forgotten when the place changes.
+- **The item box** (`core/box.lua`). All of the game's boxes show the same list of 400 places, the one that is saved
+  (`ItemLockerManager`, `gameSaveData`). The menu can put things in its empty places with the game's own functions: how full a gun
+  is and what it takes also come from the game. The guns that are a prize go in as the game itself would put them, and when it loads
+  it takes out the ones that the player has not won.
 - **Around the room.** When the head is more than 15 cm away from the character, the character takes steps of up to 2 cm in each frame
   after it. The walls of the game stop it as always. What it has walked is no longer the head's, so the view does not notice.
 - **When the arms are the game's:** blows, throws, grabs, films, a hand that is not seen for half a second, and the left one while the gun
   is reloaded. Each change takes eight frames.
 - **If it fails** five times, the arms stay the game's, a notification says so and the rest goes on.
 
-Seen on a PS5 Pro with 14.23 (version 8): the system lends the Sense controllers to the game next to its DualSense, the tracker follows
-them, and the arms end where the hands are.
+Seen on a PS5 Pro with 14.23. Version 8: the system lends the Sense controllers to the game next to its DualSense, the tracker follows
+them, and the arms end where the hands are. Version 9: the gun is upright and shoots, the left hand takes it by itself, and the
+flashlight has its button. The shots did not go where the gun pointed, and menus came where the front of the room was.
 
 ## A block of video memory, given back twice
 
@@ -263,7 +278,8 @@ Exit codes: 10 it was shown; 8 the game crashed; 11 the libraries do not see a P
 
 ## Open questions, in order
 
-1. **Whether it shoots**, and whether the first shot leaves soon enough when the character was not aiming.
+1. **Whether the shots go where the gun points**, with every kind of gun, and what happens when it goes through a wall: the shot would
+   leave from behind it.
 2. **Whether the hands feel right**: the angle of the gun, where the palm is, the elbows, and the skin of the wrists. The report says how
    each gun and the flashlight are held, and how far the arms and the gun end from where they had to.
 3. **Whether the character walks** when only its place changes a little in each frame, and what the enemies make of it.
