@@ -28,7 +28,7 @@
 #include "text.h"
 
 #define NAME "re2vr"
-#define VERSION "8"
+#define VERSION "9"
 #define FIRST_FRAMES 60 /* once the game has drawn these, all that is needed from it is in place */
 #ifndef QUIET_S
 #define QUIET_S 60
@@ -186,32 +186,38 @@ static void serve_hooks(uint64_t mem, uint32_t count) {
     }
 }
 
-/* What the game reads of its controller goes through the module, once the player has a Sense controller. The game calls both
+/* What the game reads of its controller goes through the module, once the player has a Sense controller. The game calls these
  * functions through a table with their addresses: only those change. */
-static const uint64_t pad_at[2] = PAD_IMPORTS;
-static uint64_t pad_was[2];
+static const uint64_t pad_at[N_PAD] = PAD_IMPORTS;
+static uint64_t pad_was[N_PAD];
 static bool pad_told;
-static void lend_pad(const uint64_t give[2], const uint64_t is[2]) {
-    uint64_t v[2] = {0};
+static void lend_pad(const volatile uint64_t *give, const Funcs *f) {
+    const uint64_t is[N_PAD] = {(uintptr_t)f->scePadReadState, (uintptr_t)f->scePadGetControllerInformation, (uintptr_t)f->scePadGetTriggerEffectState};
+    uint64_t v[N_PAD] = {0};
     if (pad_told)
         return;
     pad_told = true;
-    for (int i = 0; i < 2; i++)
+    for (int i = 0; i < N_PAD; i++)
         if (!plat_read(pid, base + pad_at[i], &v[i], 8) || !v[i] || v[i] != is[i]) {
-            say("the game's controller: the place to change has 0x%llx, not 0x%llx, left alone: the buttons of the Sense controllers will do nothing", (unsigned long long)v[i], (unsigned long long)is[i]);
-            return;
+            say("the game's controller: place %d to change has 0x%llx, not 0x%llx, left alone: %s", i, (unsigned long long)v[i], (unsigned long long)is[i],
+                i < 2 ? "the buttons of the Sense controllers will do nothing" : "the game can refuse to shoot with them");
+            if (i < 2)
+                return;
+            v[i] = 0;
         }
-    for (int i = 0; i < 2; i++)
-        if (plat_write(pid, base + pad_at[i], &give[i], 8))
+    for (int i = 0; i < N_PAD; i++) {
+        const uint64_t ours = give[i];
+        if (v[i] && ours && plat_write(pid, base + pad_at[i], &ours, 8))
             pad_was[i] = v[i];
-    say("the buttons of the Sense controllers %s", pad_was[0] && pad_was[1] ? "go to the game" : "could NOT be added");
+    }
+    say("the buttons of the Sense controllers %s%s", pad_was[0] && pad_was[1] ? "go to the game" : "could NOT be added", pad_was[2] ? ", and how far their triggers are" : "");
 }
 
 /* Everything goes back: first the functions the core took over, then the bridge idles so that nobody is
  * inside, and then its function. */
 static bool unhook(uint64_t mem) {
     bool ok = true;
-    for (int i = 0; i < 2; i++)
+    for (int i = 0; i < N_PAD; i++)
         if (pad_was[i])
             ok = plat_write(pid, base + pad_at[i], &pad_was[i], 8) && ok;
     for (uint32_t i = 0; i < n_taken; i++)
@@ -476,7 +482,7 @@ static int follow(uint64_t mem) {
         last_game = h.game_frames;
         serve_hooks(mem, a.hooks);
         if (h.give[0])
-            lend_pad((const uint64_t[2]){h.give[0], h.give[1]}, (const uint64_t[2]){(uintptr_t)h.f.scePadReadState, (uintptr_t)h.f.scePadGetControllerInformation});
+            lend_pad(h.give, &h.f);
         drain(&vr_log, h.log_len);
         drain(&core_log, a.log_len);
         plat_system_log();

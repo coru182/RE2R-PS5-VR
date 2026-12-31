@@ -414,6 +414,7 @@ static int p_open(int u, int t, int i, const void *p) {
 #define DS_L2 0x100u
 #define DS_R2 0x200u
 #define DS_CROSS 0x4000u
+#define DS_CIRCLE 0x2000u
 #define DS_SQUARE 0x8000u
 #define DS_TRIANGLE 0x1000u
 #define DS_PAD 0x100000u
@@ -421,26 +422,46 @@ struct Side { uint32_t b; uint8_t x, y, trigger; };
 #define STILL_ {0, 128, 128, 0}
 static const struct Step {
     const char *what; int ms, tap; struct Side s[2]; uint32_t doing; int yaw; uint32_t want; uint8_t stick[4], trigger[2]; int own; /* of its own controller: 1 it is asleep, 2 it is in use too */
+    int late, lamps; /* late: after how many ms the character has the gun up. lamps: times that the flashlight is asked for */
 } steps[] = {
-    {"nothing", 500, 0, {STILL_, STILL_}, 0, 0, 0, {128, 128, 128, 128}, {0, 0}, 0},
-    {"a menu", 300, 0, {{DS_L1 | DS_SQUARE | DS_L2, 200, 90, 200}, {DS_R1 | DS_CROSS | 8 | DS_R2, 30, 128, 100}}, 0, 0, DS_L1 | DS_SQUARE | DS_L2 | DS_R1 | DS_CROSS | 8, {200, 90, 30, 128}, {200, 100}, 0},
-    {"nothing", 200, 0, {STILL_, STILL_}, 0, 0, 0, {128, 128, 128, 128}, {0, 0}, 0},
-    {"aims", 300, 0, {STILL_, {DS_R1, 128, 128, 0}}, DO_PLAY, 0, DS_L2, {128, 128, 128, 128}, {255, 0}, 0},
-    {"shoots", 300, 0, {STILL_, {DS_R1, 128, 200, 255}}, DO_PLAY, 0, DS_L2 | DS_R2, {128, 128, 128, 200}, {255, 255}, 0},
-    {"another weapon", 300, 0, {STILL_, {4, 100, 10, 0}}, DO_PLAY, 0, 0x10, {128, 128, 128, 128}, {0, 0}, 0},
-    {"it lets go", 300, 1, {STILL_, STILL_}, DO_PLAY, 0, 0, {128, 128, 128, 128}, {0, 0}, 0},
-    {"R1", 400, 1, {STILL_, {4, 128, 128, 0}}, DO_PLAY, 0, DS_R1, {128, 128, 128, 128}, {0, 0}, 0},
-    {"pause", 400, 1, {STILL_, {8, 128, 128, 0}}, DO_PLAY, 0, 8, {128, 128, 128, 128}, {0, 0}, 0},
-    {"the map", 700, 0, {STILL_, {8, 128, 128, 0}}, DO_PLAY, 0, DS_PAD, {128, 128, 128, 128}, {0, 0}, 0},
-    {"the map is open", 300, 0, {STILL_, {8, 128, 128, 0}}, 0, 0, 0, {128, 128, 128, 128}, {0, 0}, 0},
-    {"walks where it looks", 300, 0, {{DS_L1, 128, 0, 0}, {0, 255, 0, 0}}, DO_PLAY | DO_HANDS | DO_HOLD | DO_WALK, 90, 0, {0, 128, 255, 128}, {0, 0}, 0},
-    {"and at half", 300, 0, {{DS_L1, 128, 64, 0}, STILL_}, DO_PLAY | DO_HANDS | DO_WALK, -90, DS_L1, {192, 128, 128, 128}, {0, 0}, 0},
-    {"both kinds", 300, 0, {{0, 128, 0, 0}, {DS_CROSS, 128, 128, 0}}, DO_PLAY, 0, DS_CROSS | DS_TRIANGLE, {128, 0, 255, 128}, {90, 0}, 2},
-    {"its own is asleep", 500, 0, {STILL_, {DS_CROSS, 128, 128, 0}}, DO_PLAY, 0, DS_CROSS, {128, 128, 128, 128}, {0, 0}, 1},
-    {"and with the head turned", 300, 0, {{0, 0, 128, 0}, STILL_}, DO_PLAY | DO_WALK, 180, 0, {255, 128, 128, 128}, {0, 0}, 1},
-    {"both sticks", 400, 1, {{2, 128, 128, 0}, {4, 128, 128, 0}}, DO_PLAY, 0, 2, {128, 128, 128, 128}, {0, 0}, 0},
-    {"the scripts are gone", 900, 0, {STILL_, {DS_R1, 128, 128, 0}}, ~0u, 0, 0, {128, 128, 128, 128}, {0, 0}, 0}, /* it was held to aim: not for what comes after */
-    {"with the system", 300, 0, {STILL_, {DS_CROSS | 0x80000000u, 0, 0, 255}}, 0, 0, 0, {128, 128, 128, 128}, {0, 0}, 0},
+    {"nothing", 500, 0, {STILL_, STILL_}, 0, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"a menu", 300, 0, {{DS_L1 | DS_SQUARE | DS_L2, 200, 90, 200}, {DS_R1 | DS_CROSS | 8 | DS_R2, 30, 128, 100}}, 0, 0, DS_L1 | DS_SQUARE | DS_L2 | DS_R1 | DS_CROSS | 8, {200, 90, 30, 128}, {200, 100}, 0, 0, 0},
+    {"nothing", 200, 0, {STILL_, STILL_}, 0, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"aims", 300, 0, {STILL_, {DS_R1, 128, 128, 0}}, DO_PLAY, 0, DS_L2, {128, 128, 128, 128}, {255, 0}, 0, 0, 0},
+    {"shoots", 300, 0, {STILL_, {DS_R1, 128, 200, 255}}, DO_PLAY, 0, DS_L2 | DS_R2, {128, 128, 128, 200}, {255, 255}, 0, 0, 0},
+    {"another weapon", 300, 0, {STILL_, {4, 100, 10, 0}}, DO_PLAY, 0, 0x10, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"it lets go", 300, 1, {STILL_, STILL_}, DO_PLAY, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"R1", 400, 1, {STILL_, {4, 128, 128, 0}}, DO_PLAY, 0, DS_R1, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"pause", 400, 1, {STILL_, {8, 128, 128, 0}}, DO_PLAY, 0, 8, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"the map", 700, 0, {STILL_, {8, 128, 128, 0}}, DO_PLAY, 0, DS_PAD, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"the map is open", 300, 0, {STILL_, {8, 128, 128, 0}}, 0, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"walks where it looks", 300, 0, {{DS_L1, 128, 0, 0}, {0, 255, 0, 0}}, DO_PLAY | DO_HANDS | DO_HOLD | DO_WALK, 90, 0, {0, 128, 255, 128}, {0, 0}, 0, 0, 0},
+    {"and at half, with the hand away from the gun", 300, 0, {{DS_L1, 128, 64, 0}, STILL_}, DO_PLAY | DO_HANDS | DO_WALK, -90, 0, {192, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"it lets go of the grip", 200, 0, {STILL_, STILL_}, DO_PLAY | DO_HANDS | DO_WALK, -90, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"something to throw", 300, 0, {{DS_L1, 128, 64, 0}, STILL_}, DO_PLAY | DO_HANDS | DO_WALK, -90, DS_L1, {192, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"both kinds", 300, 0, {{0, 128, 0, 0}, {DS_CROSS, 128, 128, 0}}, DO_PLAY, 0, DS_CROSS | DS_TRIANGLE, {128, 0, 255, 128}, {90, 0}, 2, 0, 0},
+    {"with its hands", 300, 0, {STILL_, {DS_R1, 128, 0, 0}}, DO_PLAY | DO_HANDS | DO_GUN, 0, DS_L2, {128, 128, 128, 128}, {255, 0}, 0, 0, 0},
+    {"it lets go of it", 300, 0, {STILL_, STILL_}, DO_PLAY | DO_HANDS | DO_GUN, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"it holds it as if it aimed", 300, 0, {STILL_, STILL_}, DO_PLAY | DO_HANDS | DO_GUN | DO_AIM, 0, DS_L2, {128, 128, 128, 128}, {255, 0}, 0, 0, 0},
+    {"reloads", 300, 0, {STILL_, {DS_CIRCLE, 128, 128, 0}}, DO_PLAY | DO_HANDS | DO_GUN, 0, DS_SQUARE, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"the flashlight", 400, 1, {{0, 128, 128, 250}, STILL_}, DO_PLAY | DO_HANDS | DO_GUN, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 1},
+    {"the weapon of the left", 300, 0, {{0, 20, 100, 250}, STILL_}, DO_PLAY | DO_HANDS | DO_GUN, 0, 0x80, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"it did not ask for light", 300, 0, {{0, 128, 60, 0}, STILL_}, DO_PLAY | DO_HANDS | DO_GUN, 0, 0, {128, 60, 128, 128}, {0, 0}, 0, 0, 0},
+    {"the left trigger for long", 900, 0, {{0, 128, 60, 250}, STILL_}, DO_PLAY | DO_HANDS | DO_GUN, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"nor then", 300, 0, {STILL_, STILL_}, DO_PLAY | DO_HANDS | DO_GUN, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"half of the trigger", 300, 0, {STILL_, {0, 128, 128, 60}}, DO_PLAY | DO_HANDS | DO_GUN, 0, DS_L2, {128, 128, 128, 128}, {255, 60}, 0, 0, 0},
+    {"it goes on aiming", 1700, 0, {STILL_, STILL_}, DO_PLAY | DO_HANDS | DO_GUN, 0, DS_L2, {128, 128, 128, 128}, {255, 0}, 0, 0, 0},
+    {"and no longer", 700, 0, {STILL_, STILL_}, DO_PLAY | DO_HANDS | DO_GUN, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"a quick shot", 700, 1, {STILL_, {0, 128, 128, 255}}, DO_PLAY | DO_HANDS | DO_GUN, 0, DS_L2 | DS_R2, {128, 128, 128, 128}, {255, 0}, 0, 350, 0},
+    {"another, with the gun up", 400, 1, {STILL_, {0, 128, 128, 255}}, DO_PLAY | DO_HANDS | DO_GUN | DO_READY, 0, DS_L2 | DS_R2, {128, 128, 128, 128}, {255, 0}, 0, 0, 0},
+    {"something to throw, with the gun up", 300, 0, {{DS_L1, 128, 128, 0}, STILL_}, DO_PLAY | DO_HANDS | DO_GUN | DO_AIM | DO_READY, 0, DS_L1, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"it throws it", 300, 0, {{DS_L1, 128, 128, 0}, {0, 128, 128, 255}}, DO_PLAY | DO_HANDS | DO_GUN | DO_AIM | DO_READY, 0, DS_L1 | DS_R2, {128, 128, 128, 128}, {0, 255}, 0, 0, 0},
+    {"the knife", 300, 0, {STILL_, {0, 128, 128, 255}}, DO_PLAY | DO_HANDS, 0, DS_R2, {128, 128, 128, 128}, {0, 255}, 0, 0, 0},
+    {"its own is asleep", 500, 0, {STILL_, {DS_CROSS, 128, 128, 0}}, DO_PLAY, 0, DS_CROSS, {128, 128, 128, 128}, {0, 0}, 1, 0, 0},
+    {"and with the head turned", 300, 0, {{0, 0, 128, 0}, STILL_}, DO_PLAY | DO_WALK, 180, 0, {255, 128, 128, 128}, {0, 0}, 1, 0, 0},
+    {"both sticks", 400, 1, {{2, 128, 128, 0}, {4, 128, 128, 0}}, DO_PLAY, 0, 2, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"the scripts are gone", 900, 0, {STILL_, {DS_R1, 128, 128, 0}}, ~0u, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0}, /* it was held to aim: not for what comes after */
+    {"with the system", 300, 0, {STILL_, {DS_CROSS | 0x80000000u, 0, 0, 255}}, 0, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
 };
 enum { N_STEPS = sizeof steps / sizeof *steps };
 static volatile int step_now; static volatile uint64_t step_at;
@@ -476,12 +497,13 @@ static int p_read(int h, void *d) {
     if (step == 4 && t - from > 300000) { if (t - from < 2000000) b = 6; else step = 5; }
     memcpy(d, &b, 4); return 0;
 }
-static const uint64_t import_at[2] = PAD_IMPORTS;
+static int p_effect(int h, uint32_t *s) { CHECK(h == 0x55); s[0] = 1; s[1] = 3; return 0; } /* nobody touches it: both wait */
+static const uint64_t import_at[N_PAD] = PAD_IMPORTS;
 /* The game reads its controller, once per frame, the way its own code does. */
 static void hands_frame(void) {
-    static uint32_t ever; static int said, lost; static uint32_t taps;
-    uint8_t info[0x1c], d[0x78]; int (*info_of)(int, void *), (*read)(int, void *);
-    memcpy(&read, g + import_at[0], 8); memcpy(&info_of, g + import_at[1], 8);
+    static uint32_t ever; static int said, lost; static uint32_t taps, lamps;
+    uint8_t info[0x1c], d[0x78]; int (*info_of)(int, void *), (*read)(int, void *), (*effect)(int, uint32_t *); uint32_t real[2];
+    memcpy(&read, g + import_at[0], 8); memcpy(&info_of, g + import_at[1], 8); memcpy(&effect, g + import_at[2], 8);
     Link *k = link_now(); const uint64_t t = f_time();
     memset(info, 0xee, sizeof info); memset(d, 0xee, sizeof d);
     info_of(0x55, info); if (info[0xc]) { CHECK(!read(0x55, d)); CHECK(d[0x4c] && info[5] == 7); }
@@ -490,9 +512,13 @@ static void hands_frame(void) {
     CHECK(info[0xc]);
     const struct Step *s = &steps[step_now];
     uint32_t b, a; float head[3], hand[2][3], turn[7]; uint32_t seen; memcpy(&b, d, 4);
-    if (s->doing != ~0u) { k->doing = s->doing; k->walk[0] = (float)sin(s->yaw * M_PI / 180); k->walk[1] = (float)cos(s->yaw * M_PI / 180); k->did = t; }
+    const uint64_t in = t - step_at;
+    if (s->doing != ~0u) { k->doing = s->doing | (s->late && in > (uint64_t)s->late * 1000 ? DO_READY : 0); k->walk[0] = (float)sin(s->yaw * M_PI / 180); k->walk[1] = (float)cos(s->yaw * M_PI / 180); k->did = t; }
     k->listen = 1;
     ever |= b;
+    CHECK(!effect(0x55, real)); CHECK(real[0] == 1 && real[1] == (b & DS_R2 ? 5 : 3)); /* the game does not shoot before that one gives way */
+    if (s->late && in > 60000 && in < (uint64_t)s->late * 1000) CHECK(b == s->want); /* the finger is not there any more, and the shot still has to leave */
+    if (s->late && in > (uint64_t)s->late * 1000 + 150000) CHECK(b == DS_L2);
     /* where they are: in front of the head, both of the same moment */
     do { while ((a = __atomic_load_n(&k->lock, __ATOMIC_ACQUIRE)) & 1) ; memcpy(head, k->pos, 12); memcpy(turn, k->turn, 16); for (int i = 0; i < 2; i++) memcpy(hand[i], k->hand[i].pos, 12); seen = k->seen; memcpy(turn + 4, k->hand[0].turn + 1, 12); __atomic_thread_fence(__ATOMIC_ACQUIRE); } while (k->lock != a);
     for (int i = 0; i < 2; i++) if (seen >> i & 1) {
@@ -504,14 +530,15 @@ static void hands_frame(void) {
     if (step_now == 1) sense[0].unseen = 1;
     if (step_now == 2) sense[0].unseen = 0;
     if (step_now == 3 && !k->shake[1]) k->shake[1] = 1u << 24 | 60u << 8 | 200;
-    const uint64_t in = t - step_at;
     const bool good = s->tap ? ever == s->want : b == s->want && !memcmp(d + 4, s->stick, 4) && !memcmp(d + 8, s->trigger, 2);
     if (!good && in > (uint64_t)s->ms * 1000 - (s->tap ? 0 : 100000)) {
         CHECK(!"what the game sees of the controllers");
         if (said++ < 20) printf("  %s: buttons %x, all of them %x, want %x; sticks %d %d %d %d, triggers %d %d\n", s->what, b, ever, s->want, d[4], d[5], d[6], d[7], d[8], d[9]);
     }
     if (in <= (uint64_t)s->ms * 1000) return;
-    if (step_now == 16) CHECK(k->taps == taps + 1);
+    if (!strcmp(s->what, "both sticks")) CHECK(k->taps == taps + 1);
+    if (k->lamp != lamps + (uint32_t)s->lamps) { CHECK(!"the flashlight"); printf("  %s: asked for %d times\n", s->what, (int)(k->lamp - lamps)); }
+    lamps = k->lamp;
     if (step_now == 2) sense[1].gone = 1; /* the system closes it: it has to be found again */
     if (step_now == 2) { step_at = 0; }
     else step_at = t;
@@ -534,7 +561,7 @@ static const struct { const char *name; void *f; } table[] = {
     {"sceHmd2ReprojectionInitialize", h_rinit}, {"sceHmd2ReprojectionEnableVrMode", h_enable}, {"sceHmd2ReprojectionDisableVrMode", h_disable}, {"sceHmd2ReprojectionBeginFrame", h_begin},
     {"sceHmd2ReprojectionGetPredictedDisplayTime", h_predict}, {"sceHmd2ReprojectionSetParam", h_param}, {"sceHmd2ReprojectionSetRenderConfig", h_config}, {"sceHmd2ReprojectionTerminate", h_rterm},
     {"sceVrTracker2QueryMemory", t_query}, {"sceVrTracker2Initialize", t_init}, {"sceVrTracker2Finalize", t_end}, {"sceVrTracker2RegisterDevice", t_register}, {"sceVrTracker2UnregisterDevice", t_unregister},
-    {"sceVrTracker2GetResult", t_result}, {"scePadGetHandle", p_handle}, {"scePadReadState", p_read}, {"sceKernelQueryMemoryProtection", f_protection},
+    {"sceVrTracker2GetResult", t_result}, {"scePadGetHandle", p_handle}, {"scePadGetTriggerEffectState", p_effect}, {"scePadReadState", p_read}, {"sceKernelQueryMemoryProtection", f_protection},
     {"scePadGetControllerInformation", p_info}, {"scePadOpen", p_open}, {"scePadVrControllerReadState", s_read}, {"scePadVrControllerSetVibrationMode", s_mode}, {"scePadVrControllerSetVibration", s_shake},
 };
 /* ---- game */
@@ -595,8 +622,8 @@ static void start_game(void) {
     memcpy(g + 0x2b6d2d1, ask, sizeof ask);
     uint8_t import[12] = {0x48, 0xB8, [10] = 0xFF, [11] = 0xE0}; void *to = f_avail;
     memcpy(import + 2, &to, 8); memcpy(g + 0x5a15c00, import, 12);
-    void *const pad[2] = {(void *)p_read, (void *)p_info};
-    for (int i = 0; i < 2; i++) memcpy(g + import_at[i], &pad[i], 8);
+    void *const pad[N_PAD] = {(void *)p_read, (void *)p_info, (void *)p_effect};
+    for (int i = 0; i < N_PAD; i++) memcpy(g + import_at[i], &pad[i], 8);
     if (IS("dirty")) g[SLOT_AT] = 9;
     if (G) memcpy(&app, g + G_APP_AT, 8);
     else { app = calloc(1, 0x1000); memcpy(g + G_APP_AT, &app, 8); }
@@ -641,7 +668,7 @@ __attribute__((destructor)) static void summary(void) {
                           on_time > all * 0.9 && fabs(off_sum / all) < 1500 && same_steps > steps * 0.9 ? "good" : "BAD", off_sum / all, off_most, same_steps, steps);
     if (app) printf("SIM the game's limits: %s\n", number(APP_MAX_FPS) == own_fps && output && output[O_SYNC] ? "its own" : "the mod's");
     if (insides) { const Link *k = link_now(); printf("SIM inside %d, hidden %d, centred %u times, head foreseen within %.2f degrees, %.2f at most\n", insides, hiddens, k ? k->centre : 0, error_sum / (insides > 60 ? insides - 60 : 1), error_max); }
-    if (real_calls) printf("SIM functions called %ld times, interfaces drawn %ld %ld %ld, blocks given back twice %ld, the controller quiet %ld times and not %ld\n", real_calls, real_drawn[0], real_drawn[1], real_drawn[2], real_again, real_quiet[0], real_quiet[1]);
+    if (real_calls) printf("SIM functions called %ld times, interfaces drawn %ld %ld %ld, blocks given back twice %ld, the controller quiet %ld times and not %ld, the flashlight on %ld times and not %ld\n", real_calls, real_drawn[0], real_drawn[1], real_drawn[2], real_again, real_quiet[0], real_quiet[1], real_lit[1], real_lit[0]);
     printf("SIM mistakes %d, game alive %d, code restored %d, direct memory left %lld, headset off %d\n", mistakes, calls > c, g && !memcmp(g + UPDATE_AT, head, 8) && !memcmp(g + import_at[0], pad, 16) && real_restored() && g[0x2b6d2d3] == 0x29 && g[0x2b6d2d5] == 0xEA, (long long)given,
            !(H.hmd2 | H.hmd | H.tracker | H.device | H.reproj | H.vr | H.port | H.buffers));
 }

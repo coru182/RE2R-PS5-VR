@@ -113,8 +113,12 @@ enum {
     PAD_STICKS = 0x1a0,   /* both sticks, as they are and corrected, and both triggers: floats */
     PAD_END = 0x1e8,
 };
-/* Where the game keeps the addresses of two functions of libScePad: scePadReadState and scePadGetControllerInformation. */
-#define PAD_IMPORTS {0x6790110ull, 0x6790118ull}
+/* Where the game keeps the addresses of three functions of libScePad: scePadReadState, scePadGetControllerInformation and
+ * scePadGetTriggerEffectState. */
+#define PAD_IMPORTS {0x6790110ull, 0x6790118ull, 0x6790158ull}
+enum { N_PAD = 3 };
+/* Whether it is so dark where a character is that it wants its flashlight: SurvivorCondition.get_InLightArea (context, condition). */
+#define F_DARK_AT 0x17e94f0ull
 enum {
     GUI_OBJECT = 0x10,    /* via.gui.GUI: its GameObject */
     GUI_TARGET = 0x40,    /* the texture it is drawn on, if any */

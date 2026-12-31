@@ -212,31 +212,44 @@ Seen on a PS5 Pro with 14.23 (version 7): both first and third person work.
 - **Their buttons.** The game reads its controller through two addresses in its table of imports, `scePadReadState` and
   `scePadGetControllerInformation`. Once there is a Sense controller, both go through the module, which adds what the Sense ones
   say. So everything in the game that listens to a DualSense listens to them too, and it goes on when that one falls asleep. The
-  scripts say in every frame whether the player plays, has the gun and walks to where they look; if they stop, it is
-  forgotten after half a second.
+  scripts say in every frame what the player is doing (`DO_*` in `src/shared.h`); if they stop, it is forgotten after half a second.
+- **To shoot.** The order to shoot asks for more than the button: the right trigger of the DualSense has to have gone through the
+  resistance that the game gives it (`hikako.AdaptiveTriggerManager.IsRightAnalogAttacked`). Nobody pulls that one, so version 8
+  aimed and never shot. A third address, `scePadGetTriggerEffectState`, answers now that it has, while the trigger of
+  the Sense is pulled. The pull also aims first, and if it is let go before the gun is up, the shot waits for it, up to 0.7 s.
 - **When the arms move** (`core/hands.lua`). The game puts the gun and the flashlight in the hands in `LateUpdateBehavior`, or as
   the last thing of its joints (`UpdateJointExpression`). So the arms go to the player's hands before both, and everything that
   hangs from them follows. After `EndRendering` the joints go back to what they were: the game never sees its character moved.
 - **An arm** (`core/bones.c`) is two lengths and an elbow. Where the elbow points comes from the turn of the hand and from the chest,
   what it bends around from how the character is made, or from how its animations bend it, and the forearm takes half of the
   turn of the hand. Which way the fingers and the thumb point is measured in the skeleton, so nothing depends on the axes of
-  one character.
+  one character. It is measured in the knuckles: the fingers are made bent, and version 8, which looked at their tips, turned
+  the hand on its side.
 - **The body** hangs from the joint `COG`. It goes under the player's head, up to 80 cm to the sides, 20 up and 40 down, and its
   chest goes after the head when it turns more than 40 degrees, or slowly.
 - **The gun.** The game has four ways of deciding where a bullet goes (`FireBulletParam.FireBulletType`): from the camera, which is
   the usual one, or along the muzzle (3), which is the one while the gun is in the player's hand. The muzzle is set to the joint of the
   flash, `vfx_muzzle1`, whose z is the barrel. How each gun sits in the hand is measured while it is held, and the hand is
-  turned so that the barrel, and not the fingers, goes where the controller points. The reticle is at the distance of what the
-  game says that the gun points at (`LaserSightTipPosition`).
-- **Two hands.** While aiming, the left hand takes the gun within 12 cm of where the game would have it, and lets go at 20. Guns whose
-  grip for the left hand is more than 20 cm ahead go from one hand to the other.
+  turned so that the barrel, and not the fingers, goes where the controller points. Its top is the side that is up when the game aims
+  with it; until that is seen, the one closest to the thumb. The reticle is at the distance of what the game says that the gun
+  points at (`LaserSightTipPosition`).
+- **Two hands.** Where the left hand goes on each gun, and how its fingers are, is learnt from the game when it aims. If the
+  player brings that hand to a gun that has not been aimed yet, the character aims for that. From then on the hand takes the gun
+  within 18 cm of that place, aiming or not, and lets go at 27, or at 60 with its grip pressed. Guns whose grip for the left hand
+  is more than 20 cm ahead go from one hand to the other.
+- **Aiming.** With the gun less than 28 cm under the eyes and along the look, the character aims, as if the button was pressed.
 - **The flashlight.** Out of which side of its model the light comes is found once: the one away from the hand. The light itself is an object
-  of its own that the game points at the centre of its camera, so it is put back on the flashlight at the end.
+  of its own that the game points at the centre of its camera, so it is put back on the flashlight at the end. RE2 has no button for it: it
+  takes it out where a function says that it is dark (`SurvivorCondition.get_InLightArea`, `exe+0x17e94f0`). What the player asks for goes in
+  there, so the game does the rest as always, and it is forgotten when the place changes.
 - **Around the room.** When the head is more than 15 cm away from the character, the character takes steps of up to 2 cm in each frame
   after it. The walls of the game stop it as always. What it has walked is no longer the head's, so the view does not notice.
 - **When the arms are the game's:** blows, throws, grabs, films, a hand that is not seen for half a second, and the left one while the gun
   is reloaded. Each change takes eight frames.
 - **If it fails** five times, the arms stay the game's, a notification says so and the rest goes on.
+
+Seen on a PS5 Pro with 14.23 (version 8): the system lends the Sense controllers to the game next to its DualSense, the tracker follows
+them, and the arms end where the hands are.
 
 ## A block of video memory, given back twice
 
@@ -250,7 +263,7 @@ Exit codes: 10 it was shown; 8 the game crashed; 11 the libraries do not see a P
 
 ## Open questions, in order
 
-1. **Whether the system lends the Sense controllers** to a title that was not made for the headset, next to its DualSense.
+1. **Whether it shoots**, and whether the first shot leaves soon enough when the character was not aiming.
 2. **Whether the hands feel right**: the angle of the gun, where the palm is, the elbows, and the skin of the wrists. The report says how
    each gun and the flashlight are held, and how far the arms and the gun end from where they had to.
 3. **Whether the character walks** when only its place changes a little in each frame, and what the enemies make of it.

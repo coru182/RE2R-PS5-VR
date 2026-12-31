@@ -20,9 +20,13 @@
 #define OPTIONS 0x8u
 #define L2 0x100u
 #define R2 0x200u
+#define CIRCLE 0x2000u
 #define TOUCHPAD 0x100000u
 #define SENSE_BUTTONS (0xf000u | L1 | R1 | L3 | R3 | OPTIONS)
-enum { PULLED = 140, LET_GO = 102, FAR = 64 }; /* a trigger, of 255; and a stick, of 128 */
+enum { PULLED = 140, LET_GO = 102, TOUCHED = 38, FAR = 64, FARTHER = 88 }; /* a trigger, of 255; and a stick, of 128: the right one and the left one */
+#define AIMS_US 2000000u         /* how long the character goes on aiming after the last shot, if nothing else asks for it */
+#define WAITS_US 700000u         /* how long a shot waits for the character to have the gun up */
+enum { PAST = 5 };               /* of the resistance of a trigger: it has given way */
 enum { STATE_BYTES = 0x68, STATE_TRIGGER = 8, STATE_ON = 0x40, PAD_BYTES = 0x50, PAD_ON = 0x4c, INFO_BYTES = 0x1c, INFO_ON = 0xc };
 
 static struct {
@@ -87,6 +91,18 @@ static int state(int handle, uint8_t *d) {
     d[PAD_ON] = 1;
     return 0;
 }
+/* RE2 shoots only once the right trigger of the DualSense has gone through the resistance that the game gives it. With the Sense
+ * controllers nobody pulls that one: here it goes with the shot. */
+static volatile uint32_t resisted[2]; /* the last one that was changed, plus one, and how many: for the report */
+static int resistance(int handle, uint32_t *s) {
+    const int rc = F->scePadGetTriggerEffectState(handle, s);
+    if (handle == own && !rc && fresh(now()) && s[1] && s[1] != PAST && out.buttons & R2) {
+        resisted[0] = s[1] + 1;
+        resisted[1]++;
+        s[1] = PAST;
+    }
+    return rc;
+}
 static int information(int handle, uint8_t *info) { /* with its controller asleep, the game would stop reading: it goes on with what it was told the last time */
     static uint8_t kept[INFO_BYTES];
     static volatile bool good;
@@ -103,32 +119,57 @@ static int information(int handle, uint8_t *info) { /* with its controller aslee
     return rc;
 }
 
-/* ---- what each button does: what its name says, but these controllers have no cross of directions and no touchpad.
- *   the right stick, pressed and pushed   the four directions: the weapons
- * And while the player plays, the right hand has the gun:
- *   the right grip                        aims, as the left trigger does
+/* ---- what each button does. In a menu, what its name says; but these controllers have no cross of directions and no touchpad:
+ *   the right stick, pressed and pushed   the four directions
+ * While the player plays, the right hand has the gun:
+ *   the right grip                        aims, as the left trigger of the other controller does
  *   the right stick, pressed and let go   R1: another kind of bullets
  *   Options, held                         the touchpad: the map
- *   the left grip                         L1, unless that hand is on the gun */
+ *   the left grip                         L1, unless that hand is on the gun or going for it
+ * And with the hands of the player, as in REFramework, the VR mod of the PC:
+ *   the right trigger                     shoots; if the character was not aiming, it does first
+ *   Circle                                reloads, as Square does
+ *   the left trigger, held                the left stick is the four directions: the weapons
+ *   the left trigger, pressed and let go  the flashlight */
+static uint32_t direction(int x, int y, int far) {
+    const int ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
+    return (ax > ay ? ax : ay) < far ? 0 : ax > ay ? (x < 0 ? LEFT_ : RIGHT_) : y < 0 ? UP : DOWN;
+}
+static bool shot_waits(uint64_t t, bool pull, uint32_t doing) { /* the trigger was let go, but the gun is not up yet, or the game has not seen it */
+    static uint64_t since, ready;
+    static bool was;
+    if (pull && !was) {
+        since = t;
+        ready = 0;
+    }
+    was = pull;
+    if (!since)
+        return false;
+    if (doing & DO_READY && !ready)
+        ready = t;
+    if (t - since > WAITS_US || (ready && t - ready > TAP_US) || !(doing & DO_GUN))
+        since = 0;
+    return since != 0;
+}
 static void give(uint64_t t) {
     static bool playing;
     static uint32_t old, tapped; /* held since before the game went from a menu to playing, or back: it was for the other one */
-    static uint64_t stick_at, options_at, tapped_at;
-    static bool stick_used, pulled[2];
+    static uint64_t stick_at, options_at, tapped_at, lamp_at, shot_at;
+    static bool stick_used, lamp_used, holds, pulled[2], pulls[2]; /* holds: the left grip was pressed for the gun, and goes on being for that until it is let go */
     const uint32_t doing = t - B->link.did < SILENT_US ? B->link.doing : 0;
     uint32_t raw = side[LEFT].buttons | side[RIGHT].buttons, b;
-    uint8_t rx = side[RIGHT].x, ry = side[RIGHT].y, trigger[2] = {side[LEFT].trigger, side[RIGHT].trigger};
+    uint8_t lx = side[LEFT].x, ly = side[LEFT].y, rx = side[RIGHT].x, ry = side[RIGHT].y, trigger[2] = {side[LEFT].trigger, side[RIGHT].trigger};
+    bool waits = false;
     if (playing != ((doing & DO_PLAY) != 0)) {
         playing = !playing;
         old = raw & ~(playing ? L1 | R1 : 0);
-        stick_at = options_at = tapped_at = 0;
+        stick_at = options_at = tapped_at = lamp_at = shot_at = 0;
     }
     old &= raw;
     raw &= ~old;
     b = raw;
     if (raw & R3) {
-        const int x = rx - STILL, y = ry - STILL, ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
-        const uint32_t way = (ax > ay ? ax : ay) < FAR ? 0 : ax > ay ? (x < 0 ? LEFT_ : RIGHT_) : y < 0 ? UP : DOWN;
+        const uint32_t way = direction(rx - STILL, ry - STILL, FAR);
         if (!stick_at) {
             stick_at = t;
             stick_used = false;
@@ -143,10 +184,13 @@ static void give(uint64_t t) {
         }
         stick_at = 0;
     }
+    for (int i = 0; i < 2; i++) /* the bits that the controllers have for these are on as soon as a finger touches them */
+        pulls[i] = trigger[i] > (pulls[i] ? LET_GO : PULLED);
     if (playing) {
-        b &= ~(R1 | R3 | OPTIONS | (doing & DO_HOLD ? L1 : 0));
-        if (raw & R1)
-            trigger[LEFT] = 255;
+        holds = raw & L1 && (holds || doing & DO_HOLD);
+        b &= ~(R1 | R3 | OPTIONS | (holds ? L1 : 0));
+        const uint32_t gun = b & L1 ? 0 : doing & (DO_GUN | DO_AIM | DO_READY); /* with something to throw in the other hand, the trigger is for that */
+        bool aims = raw & R1 || gun & DO_AIM;
         if (raw & OPTIONS) {
             if (!options_at)
                 options_at = t;
@@ -161,16 +205,42 @@ static void give(uint64_t t) {
         }
         if (tapped_at && t - tapped_at < TAP_US)
             b |= tapped;
-        if (doing & DO_HANDS) /* the head looks up and down */
-            ry = STILL;
+        if (doing & DO_HANDS) {
+            ry = STILL; /* the head looks up and down */
+            if (raw & CIRCLE)
+                b = (b & ~CIRCLE) | SQUARE;
+            if (pulls[LEFT]) {
+                const uint32_t way = direction(lx - STILL, ly - STILL, FARTHER);
+                if (!lamp_at) {
+                    lamp_at = t;
+                    lamp_used = false;
+                }
+                lamp_used = lamp_used || way;
+                b |= way;
+                lx = ly = STILL;
+            } else if (lamp_at) {
+                if (!lamp_used && t - lamp_at < 2 * LONG_US)
+                    B->link.lamp++;
+                lamp_at = 0;
+            }
+            trigger[LEFT] = 0;
+            waits = shot_waits(t, pulls[RIGHT], gun);
+            if (gun & DO_GUN && (trigger[RIGHT] > TOUCHED || waits))
+                shot_at = t;
+            aims = aims || (shot_at && gun & DO_GUN && t - shot_at < AIMS_US);
+            if (waits)
+                trigger[RIGHT] = 255;
+        }
+        if (aims)
+            trigger[LEFT] = 255;
     }
-    for (int i = 0; i < 2; i++) { /* the bits that the controllers have for these are on as soon as a finger touches them */
+    for (int i = 0; i < 2; i++) {
         pulled[i] = trigger[i] > (pulled[i] ? LET_GO : PULLED);
         b |= pulled[i] ? (i ? R2 : L2) : 0;
     }
     out.buttons = b;
-    out.stick[0] = side[LEFT].x;
-    out.stick[1] = side[LEFT].y;
+    out.stick[0] = lx;
+    out.stick[1] = ly;
     out.stick[2] = rx;
     out.stick[3] = ry;
     out.trigger[0] = trigger[0];
@@ -257,8 +327,21 @@ void hands_read(uint64_t t) {
     }
     B->link.hands = on;
     give(t);
+    static uint32_t gave, last;
+    static int told;
+    if (out.buttons != gave && told < 100) {
+        told++;
+        say("  to the game: buttons %x, triggers %d %d, as it is doing %x", (unsigned)out.buttons, out.trigger[0], out.trigger[1], (unsigned)B->link.doing);
+    }
+    gave = out.buttons;
+    if (resisted[1] != last) {
+        if (!last)
+            say("  the game waits for the real trigger to give way: it was at %d", (int)resisted[0] - 1);
+        last = resisted[1];
+    }
     if (on && !B->give[0]) { /* the loader takes it from here */
         B->give[1] = (uintptr_t)information;
+        B->give[2] = F->scePadGetTriggerEffectState ? (uintptr_t)resistance : 0;
         __atomic_store_n(&B->give[0], (uintptr_t)state, __ATOMIC_RELEASE);
     }
     if (t - looked > LOOK_US) {
@@ -296,6 +379,8 @@ void hands_say(void) {
         followed[i].asked = followed[i].asked != 0;
         followed[i].seen = 0;
     }
+    if (resisted[1])
+        say("  the real trigger was in the way %d times", (int)resisted[1]);
 }
 uint32_t hands_add(uint8_t sticks[4]) {
     for (int i = 0; i < 2; i++) {

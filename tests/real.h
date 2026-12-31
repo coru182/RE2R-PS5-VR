@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* HOOKS (build/sim-hooks, with tests/hooks.lua as its scene): the seven functions of core/eyes.c are taken over for real
+/* HOOKS (build/sim-hooks, with tests/hooks.lua as its scene): the eight functions of core/eyes.c are taken over for real
  * and called from several threads while the loader writes the jumps, while the scripts use them and while it all goes back.
  * GAME=directory: with the executable's segments (seg<address>.bin, from a copy that is already decrypted) and
  * tdb_viva.bin, a copy of its type database taken on a console, the script core starts in the simulator with the
@@ -38,8 +38,8 @@ static void e_locals(void *c) { (void)c; if (within != 1) real_bad++; }
 /* ---- HOOKS */
 #define CAMERA 0x123400000000ull
 #define WRONG(c) do { if (!(c)) { if (real_bad++ < 10) printf("WRONG real.h:%d: %s\n", __LINE__, #c); } } while (0)
-enum { N_REAL = 7 };
-static const uint64_t real_at[N_REAL] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT, F_GIVE_BACK_AT, F_INPUT_AT};
+enum { N_REAL = 8 };
+static const uint64_t real_at[N_REAL] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT, F_GIVE_BACK_AT, F_INPUT_AT, F_DARK_AT};
 static uint8_t real_head[N_REAL][8];
 static uint64_t real_gui[3]; /* a panel, a hidden one and one on a texture */
 static volatile long real_drawn[3], real_calls;
@@ -167,6 +167,17 @@ static void real_controller(void) {
     WRONG(heard == 130 || heard == 10);
     real_quiet[heard == 130]++;
 }
+/* The flashlight: what the game would do with the one of a character is no, as this one is not of the player's kind. While the scripts say
+ * what the player wants, it is that. */
+#define SOMEBODY (CAMERA + 0x3000)
+static long real_lit[2];
+static uint32_t e_not_the_player(void *context, void *o) { WRONG(context == real_ctx && (addr(o) == SOMEBODY || addr(o) == SOMEBODY + 0x800)); return 0; }
+static void real_flashlight(bool ours) {
+    uint64_t (*const dark)(void *, const void *) = (uint64_t (*)(void *, const void *))(uintptr_t)(addr(G) + F_DARK_AT);
+    const bool on = dark(real_ctx, (void *)(uintptr_t)SOMEBODY) & 1;
+    WRONG(!(dark(real_ctx, (void *)(uintptr_t)(SOMEBODY + 0x800)) & 1) && (ours || !on));
+    if (ours) real_lit[on]++;
+}
 static void real_call(bool eyes) {
     for (int k = 0; k < 24; k++) real_scene(k % 3, k / 3 & 1, k / 6 & 1, k < 12, eyes);
     float m[16], out[36];
@@ -192,6 +203,7 @@ static void real_drawing_time(void) { /* between the scripts' BeginRendering and
     if (++since < 10 || !said_now()) return;
     real_memory(true);
     real_controller();
+    real_flashlight(true);
     pthread_t t[3];
     for (int i = 0; i < 3; i++) pthread_create(&t[i], NULL, real_drawer, NULL);
     for (int i = 0; i < 3; i++) ((void (*)(uint64_t, void *))(uintptr_t)(addr(G) + F_GUI_DRAW_AT))(real_gui[i], (void *)77);
@@ -225,6 +237,10 @@ static void real_functions(void) {
     object[3] = addr(transform); transform[0xd0 / 8] = addr(joints); joints[3] = 1ull << 32; joints[4] = addr(joints + 8);
     memcpy(G + 0x110, &v, 8); /* the mirror: only its object is used */
     static const float lens[] = {0.05f, 900, 50, 1.5f};
+    static uint64_t somebody[8], what_it_does[0x20]; /* its kind, and what those can do: the function that says which one it is */
+    what_it_does[0xd0 / 8] = (uint64_t)(uintptr_t)e_not_the_player; somebody[2] = addr(what_it_does);
+    for (int i = 0; i < 2; i++) { const uint64_t kind = addr(somebody + 4); memcpy(c + 0x3000 + i * 0x800, &kind, 8); }
+    real_flashlight(false);
     for (int i = 0; i < 3; i++) { uint8_t *k = c + i * 0x1000; memcpy(k + 0x10, &v, 8); memcpy(k + 0x30, lens, 8); memcpy(k + 0x38, lens + 2, 4); k[0x40] = 1; memcpy(k + 0x44, lens + 3, 4); }
     /* the drawing keeps its first eight bytes; then it is ours */
     static const uint8_t undo[5] = {0x41, 0x5E, 0x41, 0x5F, 0x5D}; void *draw = (void *)e_draw;

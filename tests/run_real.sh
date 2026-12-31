@@ -14,6 +14,6 @@ run() { # name, program, what has to be in the output
     if [ $ok = 1 ]; then echo "ok    $name"; else echo "WRONG $name (exit $code)"; tail -6 "$out/log.txt"; touch build/out-real/failed; fi
 }
 run scene build/sim "ready to go inside the game" "scene script loaded" "now: the game is starting" &
-run hooks build/sim-hooks "function 3 at 0x28f15a0, used by 1: taken over" "function 4 at 0x29516e0, used by 1: taken over" "function 5 at 0x2b87140, used by .: taken over" "function 6 at 0xad7280, used by .: taken over" "kept from before: 77" "both sticks: 1" "given back twice 1..: 0x.*, from" "functions called .*quiet [1-9][0-9]* times and not [1-9]" "interface 2" &
+run hooks build/sim-hooks "function 3 at 0x28f15a0, used by 1: taken over" "function 4 at 0x29516e0, used by 1: taken over" "function 5 at 0x2b87140, used by .: taken over" "function 6 at 0xad7280, used by .: taken over" "function 7 at 0x17e94f0, used by .: taken over" "the game says of the flashlight: false" "kept from before: 77" "both sticks: 1" "given back twice 1..: 0x.*, from" "functions called .*quiet [1-9][0-9]* times and not [1-9].*flashlight on [1-9][0-9]* times and not [1-9]" "interface 2" &
 wait
 [ ! -e build/out-real/failed ]

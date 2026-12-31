@@ -240,7 +240,7 @@ static void release(void *c, uint64_t o) {
 static bool readable(void *c, uint64_t a, size_t n) { (void)c; (void)n; return a > 0x10000; }
 
 /* ---- the functions that core/eyes.c takes over: the game's own ones, and calls to them */
-enum { N_TAKEN = 7 };
+enum { N_TAKEN = 8 };
 static HookSlot slots[N_TAKEN];
 static int n_slots;
 static struct { uint32_t outputs, type; uint8_t overlay, depth, tone; int times; } drawn;
@@ -321,9 +321,19 @@ static int l_input(lua_State *L) { /* input() -> whether the game hears everythi
     ((void (*)(void *, const uint8_t *))(uintptr_t)slots[6].entry)(&heard, unit);
     return 2;
 }
+static uint64_t is_dark = 1;
+static uint64_t game_dark(void *context, const void *who) { /* what the game would do with the flashlight of that character */
+    problems += context != (void *)&is_dark || !who;
+    return is_dark;
+}
+static int l_dark(lua_State *L) { /* dark(address of the character, what the game would do) -> what it does */
+    is_dark = (uint64_t)lua_toboolean(L, 2);
+    lua_pushboolean(L, ((uint64_t(*)(void *, const void *))(uintptr_t)slots[7].entry)(&is_dark, (void *)(uintptr_t)luaL_checkinteger(L, 1)) & 1);
+    return 1;
+}
 HookSlot *hooks_own(uint64_t fn, void *entry) {
-    void *const real[N_TAKEN] = {(void *)game_projection, (void *)game_draw, (void *)game_matrix, (void *)game_mirror, (void *)game_scene, (void *)game_give_back, (void *)game_input};
-    static const uint64_t at[N_TAKEN] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT, F_GIVE_BACK_AT, F_INPUT_AT};
+    void *const real[N_TAKEN] = {(void *)game_projection, (void *)game_draw, (void *)game_matrix, (void *)game_mirror, (void *)game_scene, (void *)game_give_back, (void *)game_input, (void *)game_dark};
+    static const uint64_t at[N_TAKEN] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT, F_GIVE_BACK_AT, F_INPUT_AT, F_DARK_AT};
     HookSlot *s = &slots[n_slots];
     if (n_slots == N_TAKEN || fn != at[n_slots])
         problems++;
@@ -479,12 +489,14 @@ static int l_doing(lua_State *L) { /* what the scripts say that the player is do
     lua_pushinteger(L, k->shake[1]);
     return 5;
 }
-static int l_pad(lua_State *L) { /* pad(buttons, stick to the right, up, tapped) -> how many times it was asked to centre, inside, whether the scripts listen */
+static int l_pad(lua_State *L) { /* pad(buttons, stick to the right, up, tapped, flashlight) -> how many times it was asked to centre, inside, whether the scripts listen */
     Link *k = &V->link;
     k->pad[0] = (uint32_t)luaL_optinteger(L, 1, 0);
     k->pad[1] = (uint32_t)(128 + (int)(luaL_optnumber(L, 2, 0) * 127)) | (uint32_t)(128 - (int)(luaL_optnumber(L, 3, 0) * 127)) << 8 | 0x80800000u;
     if (lua_toboolean(L, 4))
         k->taps++;
+    if (lua_toboolean(L, 5))
+        k->lamp++;
     lua_pushinteger(L, k->recentre);
     lua_pushboolean(L, k->inside != 0);
     lua_pushboolean(L, k->listen != 0);
@@ -596,7 +608,7 @@ int main(int c, char **v) {
     L0 = recore_lua(core);
     static const luaL_Reg f[] = {{"make", l_make}, {"refs", l_refs}, {"poke", l_poke}, {"poke4", l_poke4}, {"pokef", l_pokef}, {"peek4", l_peek4}, {"hooks", l_hooks}, {"projection", l_projection}, {"mirror", l_mirror},
                                  {"draw", l_draw}, {"headset", l_headset}, {"shot", l_shot_of}, {"next_frame", l_next}, {"fire", l_fire}, {"eyes_done", l_done}, {"loud", l_loud}, {"load_script", l_load},
-                                 {"stats", l_stats}, {"now_ms", l_time}, {"pace", l_pace}, {"slow", l_slow}, {"give_back", l_give_back}, {"scene", l_scene}, {"programs", l_programs}, {"input", l_input}, {"pad", l_pad}, {"kept", l_kept}, {"stopped", l_stopped}, {"hands", l_hands}, {"doing", l_doing}, {NULL, NULL}};
+                                 {"stats", l_stats}, {"now_ms", l_time}, {"pace", l_pace}, {"slow", l_slow}, {"give_back", l_give_back}, {"scene", l_scene}, {"programs", l_programs}, {"dark", l_dark}, {"input", l_input}, {"pad", l_pad}, {"kept", l_kept}, {"stopped", l_stopped}, {"hands", l_hands}, {"doing", l_doing}, {NULL, NULL}};
     luaL_newlib(L0, f);
     lua_setglobal(L0, "sim");
     lua_register(L0, "__cost", l_cost);

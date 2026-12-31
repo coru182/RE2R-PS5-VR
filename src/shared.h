@@ -70,7 +70,15 @@ enum { N_SHOTS = 16 };
 enum { LEFT, RIGHT };
 typedef struct { float pos[3], turn[4]; } Place; /* in the room: x right, y up, z backwards; the turn is x, y, z, w */
 /* What the player is doing: the buttons of the Sense controllers depend on it. */
-enum { DO_PLAY = 1, DO_HANDS = 2, DO_HOLD = 4, DO_WALK = 8 }; /* plays; the character's hands are the player's; the left one is on the gun; the stick goes with the head */
+enum {
+    DO_PLAY = 1,   /* it plays */
+    DO_HANDS = 2,  /* the character's hands are the player's */
+    DO_HOLD = 4,   /* the left one is on the gun, or so near that its grip is for that */
+    DO_WALK = 8,   /* the left stick goes with the head */
+    DO_GUN = 16,   /* there is a gun in the right one: its trigger aims too */
+    DO_AIM = 32,   /* the way it holds the gun is aiming */
+    DO_READY = 64, /* the character has the gun up: a shot leaves at once */
+};
 typedef struct {
     /* from the headset */
     volatile uint32_t lock;   /* odd while the poses change */
@@ -83,6 +91,7 @@ typedef struct {
     volatile uint32_t centre; /* moves every time the player asks for the view to be centred */
     volatile uint32_t change; /* and for the next way of drawing */
     volatile uint32_t taps;   /* both sticks pressed and let go: moves each time, once the scripts listen */
+    volatile uint32_t lamp;   /* the same for the trigger of the left Sense controller, while the hands are the player's */
     volatile uint32_t pad[2]; /* all the controllers as the system gives them: their buttons; the sticks, a byte for each way */
     volatile uint32_t hands;  /* which of the Sense controllers are connected: a bit for each */
     uint32_t spanish;         /* the language of the player: from the loader */
@@ -138,6 +147,7 @@ typedef struct { uint64_t size, align; } SizeAlign;
     X(int, PAD, scePadGetHandle, (int user, int type, int index))                                               \
     X(int, PAD, scePadReadState, (int handle, void *data))                                                      \
     X(int, PAD, scePadGetControllerInformation, (int handle, void *info))                                       \
+    X(int, PAD, scePadGetTriggerEffectState, (int handle, uint32_t state[2]))                                   \
     X(int, PAD, scePadOpen, (int user, int type, int index, const void *param))                                 \
     X(int, PAD, scePadVrControllerReadState, (int handle, void *data))                                          \
     X(int, PAD, scePadVrControllerSetVibrationMode, (int handle, int mode))                                     \
@@ -188,9 +198,9 @@ typedef struct {
     volatile uint32_t alive; /* moves while the module's thread does */
     volatile uint32_t stop;
     uint64_t exe, output;    /* the executable's base and its TV output object, checked by the loader */
-    /* Once there is a Sense controller, two functions of the module: from then on the game calls them instead of the system's
-     * scePadReadState and scePadGetControllerInformation. */
-    volatile uint64_t give[2];
+    /* Once there is a Sense controller, three functions of the module: from then on the game calls them instead of the system's
+     * scePadReadState, scePadGetControllerInformation and scePadGetTriggerEffectState. The last one can be missing. */
+    volatile uint64_t give[3];
     Link link;
     Funcs f;
 } Block;

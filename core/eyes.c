@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* Seven functions of the game are taken over. Six do nothing new until a script asks for it:
+/* Eight functions of the game are taken over. Seven do nothing new until a script asks for it:
  *   the projection of a camera      each eye sees more towards its own side, which a camera cannot do
  *   the reflection in a mirror      the same, for what the camera sees in it
  *   the matrices of a scene         the same, where the game goes without it: to blend each frame with the ones before
  *   the drawing of an interface     what goes on the screen (bullets, icons, texts) is placed in the world
  *   the place of an interface       where: on a panel that covers what the game's own camera sees
  *   what the controller says        nothing, while the player is in the menu
+ *   whether it is dark              the player wants the flashlight, or not
  * The first five between the start of BeginRendering and the end of EndRendering only: outside of that the game
  * finds everything as it left it. The ones of the interfaces are called from several threads.
  * The last one, which gives a block of video memory back, only leaves out what would crash the game. */
@@ -21,7 +22,7 @@
 typedef struct { float x, y, z; } Vec;
 static Arena *A;
 static Block *V;
-enum { PROJECTION, GUI_DRAW, GUI_MATRIX, MIRROR, SCENE, GIVE_BACK, INPUT, N_TAKEN };
+enum { PROJECTION, GUI_DRAW, GUI_MATRIX, MIRROR, SCENE, GIVE_BACK, INPUT, DARK, N_TAKEN };
 static HookSlot *taken[N_TAKEN];
 static volatile bool on;
 
@@ -174,6 +175,18 @@ static void input(void *context, const uint8_t *unit) {
     ((void (*)(void *, const uint8_t *))(uintptr_t)taken[INPUT]->tramp)(context, unit);
 }
 
+/* ---- the flashlight: the game takes it out where it is dark, and puts it away where it is not */
+#define FORGET_US 500000u /* the scripts say what the player wants in every frame: without them, the game decides again */
+static struct { volatile uint64_t who, at; volatile int want, own; } lamp = {.want = -1, .own = -1}; /* own: what the game says of that character */
+static uint64_t dark(void *context, const void *who) {
+    const uint64_t r = ((uint64_t(*)(void *, const void *))(uintptr_t)taken[DARK]->tramp)(context, who);
+    if ((uintptr_t)who != lamp.who)
+        return r;
+    const int want = lamp.want;
+    lamp.own = r & 1;
+    return want < 0 || V->f.sceKernelGetProcessTime() - lamp.at > FORGET_US ? r : (uint64_t)want;
+}
+
 /* ---- interfaces */
 enum { GUI_LEAVE, GUI_HIDE, GUI_PANEL, GUI_THING, GUI_AIM, GUI_MENU, N_HOW }; /* the last four are on a panel: in front of the player, over what the game's camera sees, where the gun points, and the menu's */
 enum { N_GUIS = 512, N_NEW = 64 };
@@ -265,8 +278,8 @@ static const float *vec(lua_State *L, int i) {
     return v;
 }
 static int l_attach(lua_State *L) { /* takes the functions over; true once all of them are, and whether the one of the scenes is */
-    static const uint64_t at[N_TAKEN] = {[PROJECTION] = F_PROJECTION_AT, [GUI_DRAW] = F_GUI_DRAW_AT, [GUI_MATRIX] = F_GUI_MATRIX_AT, [MIRROR] = F_MIRROR_AT, [SCENE] = F_SCENE_AT, [GIVE_BACK] = F_GIVE_BACK_AT, [INPUT] = F_INPUT_AT};
-    void *const mine[N_TAKEN] = {[PROJECTION] = (void *)projection, [GUI_DRAW] = (void *)draw_gui, [GUI_MATRIX] = (void *)gui_matrix, [MIRROR] = (void *)mirror, [SCENE] = (void *)scene, [GIVE_BACK] = (void *)give_back, [INPUT] = (void *)input};
+    static const uint64_t at[N_TAKEN] = {[PROJECTION] = F_PROJECTION_AT, [GUI_DRAW] = F_GUI_DRAW_AT, [GUI_MATRIX] = F_GUI_MATRIX_AT, [MIRROR] = F_MIRROR_AT, [SCENE] = F_SCENE_AT, [GIVE_BACK] = F_GIVE_BACK_AT, [INPUT] = F_INPUT_AT, [DARK] = F_DARK_AT};
+    void *const mine[N_TAKEN] = {[PROJECTION] = (void *)projection, [GUI_DRAW] = (void *)draw_gui, [GUI_MATRIX] = (void *)gui_matrix, [MIRROR] = (void *)mirror, [SCENE] = (void *)scene, [GIVE_BACK] = (void *)give_back, [INPUT] = (void *)input, [DARK] = (void *)dark};
     bool ok = true;
     for (int i = 0; i < N_TAKEN; i++) {
         if (!taken[i])
@@ -296,8 +309,21 @@ static int l_asks(lua_State *L) {
     lua_pushinteger(L, k->hands);
     return 8;
 }
-/* pad(quiet) -> how many times both sticks were tapped, the buttons, the left stick to the right and up, and what the menu kept another
- * time. quiet: the game does not hear the controller. From the first call on, that tap is for the scripts */
+static int l_lamp(lua_State *L) { /* lamp(address of who has it, whether the player wants it on, nil if the game decides) -> what the game would do, nil if it has not said */
+    const uint64_t who = (uint64_t)luaL_checkinteger(L, 1);
+    if (who != lamp.who) {
+        lamp.want = lamp.own = -1;
+        lamp.who = who;
+    }
+    lamp.at = V->f.sceKernelGetProcessTime();
+    lamp.want = lua_isnoneornil(L, 2) ? -1 : lua_toboolean(L, 2);
+    if (lamp.own < 0)
+        return 0;
+    lua_pushboolean(L, lamp.own);
+    return 1;
+}
+/* pad(quiet) -> how many times both sticks were tapped, the buttons, the left stick to the right and up, what the menu kept another
+ * time, and how many times the player asked for the flashlight. quiet: the game does not hear the controller. From the first call on, that tap is for the scripts */
 static int l_pad(lua_State *L) {
     static uint32_t alive, still; /* what reads it runs on its own thread: if that one stops, nobody would see a button let go */
     Link *k = &V->link;
@@ -311,7 +337,8 @@ static int l_pad(lua_State *L) {
     lua_pushnumber(L, s ? ((int)(s & 255) - 128) / 127.0 : 0);
     lua_pushnumber(L, s ? (128 - (int)(s >> 8 & 255)) / 127.0 : 0);
     lua_pushinteger(L, k->kept);
-    return 5;
+    lua_pushinteger(L, k->lamp);
+    return 6;
 }
 static int l_inside(lua_State *L) { /* inside(false): on the big screen */
     V->link.inside = lua_toboolean(L, 1) ? 1 : 0;
@@ -393,14 +420,14 @@ static int l_pose(lua_State *L) { /* place and turn of the head, the left hand a
     }
     return 0;
 }
-static int l_doing(lua_State *L) { /* doing(plays, has hands, the left one is on the gun, sine and cosine of how much the head is turned to the left): in every frame. The last two, only if the player walks to where they look */
+static int l_doing(lua_State *L) { /* doing(DO_*, sine and cosine of how much the head is turned to the left): in every frame. The last two, only if the player walks to where they look */
     Link *k = &V->link;
-    const bool walk = !lua_isnoneornil(L, 4);
+    const bool walk = !lua_isnoneornil(L, 2);
     if (walk) {
-        k->walk[0] = (float)luaL_checknumber(L, 4);
-        k->walk[1] = (float)luaL_checknumber(L, 5);
+        k->walk[0] = (float)luaL_checknumber(L, 2);
+        k->walk[1] = (float)luaL_checknumber(L, 3);
     }
-    k->doing = (lua_toboolean(L, 1) ? DO_PLAY : 0) | (lua_toboolean(L, 2) ? DO_HANDS : 0) | (lua_toboolean(L, 3) ? DO_HOLD : 0) | (walk ? DO_WALK : 0);
+    k->doing = (uint32_t)luaL_checkinteger(L, 1) | (walk ? DO_WALK : 0);
     k->did = V->f.sceKernelGetProcessTime();
     return 0;
 }
@@ -509,8 +536,9 @@ static int l_frames(lua_State *L) { /* being built, finished */
 }
 void eyes_open(Arena *a, lua_State *L) {
     static const luaL_Reg f[] = {{"attach", l_attach}, {"asks", l_asks}, {"lens", l_lens}, {"pose", l_pose}, {"shot", l_shot}, {"eyes", l_eyes}, {"panel", l_panel},
-                                 {"new_gui", l_new_gui}, {"gui", l_gui}, {"far", l_far}, {"forget", l_forget}, {"frames", l_frames}, {"drawn", l_drawn}, {"slow", l_slow}, {"twice", l_twice}, {"pad", l_pad}, {"recentre", l_recentre}, {"inside", l_inside}, {"doing", l_doing}, {"shake", l_shake}, {NULL, NULL}};
-    static const struct { const char *name; int v; } names[] = {{"SCREEN", SHOW_SCREEN}, {"INSIDE", SHOW_INSIDE}, {"NOTHING", SHOW_NOTHING}, {"LEAVE", GUI_LEAVE}, {"HIDE", GUI_HIDE}, {"PANEL", GUI_PANEL}, {"THING", GUI_THING}, {"AIM", GUI_AIM}, {"MENU", GUI_MENU}};
+                                 {"new_gui", l_new_gui}, {"gui", l_gui}, {"far", l_far}, {"forget", l_forget}, {"frames", l_frames}, {"drawn", l_drawn}, {"slow", l_slow}, {"twice", l_twice}, {"pad", l_pad}, {"recentre", l_recentre}, {"inside", l_inside}, {"doing", l_doing}, {"shake", l_shake}, {"lamp", l_lamp}, {NULL, NULL}};
+    static const struct { const char *name; int v; } names[] = {{"SCREEN", SHOW_SCREEN}, {"INSIDE", SHOW_INSIDE}, {"NOTHING", SHOW_NOTHING}, {"LEAVE", GUI_LEAVE}, {"HIDE", GUI_HIDE}, {"PANEL", GUI_PANEL}, {"THING", GUI_THING}, {"AIM", GUI_AIM}, {"MENU", GUI_MENU},
+        {"DO_PLAY", DO_PLAY}, {"DO_HANDS", DO_HANDS}, {"DO_HOLD", DO_HOLD}, {"DO_GUN", DO_GUN}, {"DO_AIM", DO_AIM}, {"DO_READY", DO_READY}};
     A = a;
     V = (Block *)(void *)((uint8_t *)A + A_VR);
     luaL_newlib(L, f);

@@ -5,8 +5,9 @@ head and your hands.
 
 > **Early work.** RE2 has been played from inside in the headset on a console, in 3D, in first and in third person, at 90
 > frames per second, one for each refresh. The view goes wherever the head does: it turns, leans and crouches with you.
-> Version 8 adds the PS VR2 Sense controllers: the character's arms, the gun and the flashlight go with your hands. It
-> passes the simulator, but has not run on a console yet.
+> With the PS VR2 Sense controllers, the character's arms, the gun and the flashlight go with your hands. That was seen on a
+> console with version 8, where the gun was held on its side and did not shoot; version 9 is the fix, with the buttons of
+> REFramework, and has not run on a console yet.
 
 ## Plan
 
@@ -16,7 +17,7 @@ head and your hands.
 | 2 | The game's own picture on a large virtual screen | works on a console |
 | 3 | One view per eye, and the head moving the camera | works on a console, at 90 frames per second |
 | 4 | First person and a menu | works on a console |
-| 5 | PS VR2 Sense controllers: hands, aiming, walking around the room | in version 8, not on a console yet |
+| 5 | PS VR2 Sense controllers: hands, aiming, walking around the room | the hands work on a console; the rest in version 9, not on a console yet |
 | 6 | Reloading by hand, knife swings, comfort options | |
 
 The reasoning and the open questions are in [docs/DESIGN.md](docs/DESIGN.md).
@@ -49,28 +50,36 @@ RE2 asks for a DualSense when it starts. Once you are playing, turn both Sense c
 other one aside. In first person:
 
 - The arms go where your hands are. The gun shoots where you point it, and the reticle is on what it is going to hit.
-- With the flashlight in the left hand, it lights where that hand points. Otherwise the light goes where you look.
-- Bring your left hand to the gun while you aim, and it takes hold of it. A long gun then points from one hand to the other. To
-  let go, take the hand away.
+- The gun is always ready: pull the trigger and the character aims and shoots. Raised to your eyes, it aims by itself, with the
+  reticle on; that can be turned off in the menu.
+- Bring your left hand to the gun and it takes hold of it. The first time with each gun, the character aims for a moment to do so. A
+  long gun then points from one hand to the other. To let go, take the hand away; with the left grip pressed, it stays on.
+- The flashlight goes on by itself where it is dark, as in the game, and a tap of the left trigger turns it on or off. In the
+  left hand, it lights where that hand points. Otherwise the light goes where you look.
 - Take a step in your room, and the character walks after you, up to the walls. The left stick walks to where you look.
 - The knife, throws, grabs and whatever the game does with its arms in a scene are still the game's. While it reloads, the left hand
   is the game's too.
 - When the headset loses sight of a hand, the game moves that arm until it is back.
 
-Each button does what the game says of the one with the same name on a DualSense, but for these, while you play:
+The buttons follow the ones of [REFramework](https://github.com/praydog/REFramework), the VR mod of the PC. The menu lists
+them too:
 
 | Sense | |
 |---|---|
-| right grip | aim |
 | right trigger | shoot |
-| right stick, pressed and pushed | the directional buttons: weapons |
-| right stick, pressed and let go | R1: another kind of ammunition |
-| left grip | L1, when that hand is not on the gun |
-| Options, pressed | pause |
-| Options, held | the map |
+| right grip | aim |
+| Circle | reload |
+| right stick, pressed and let go | another kind of ammunition |
+| left trigger, a tap | the flashlight |
+| left trigger held, and the left stick | the directional buttons: weapons |
+| left grip | L1, the knife or a grenade: then the right trigger uses it. Next to the gun, it holds it |
+| Cross, Triangle | action, inventory |
+| left stick, pressed | run |
+| Options, pressed; held | pause; the map |
 | both sticks together | the menu, as L3 and R3 |
 
-In third person, the controllers are only buttons.
+In third person and in the game's menus, each button does what the game says of the one with the same name on a DualSense; the
+right grip aims, and the right stick, pressed and pushed, is the directional buttons.
 
 ### The menu
 
@@ -83,10 +92,12 @@ next time, in `/data/re2vr/menu.txt`.
 | Eye height, Eyes forward | where the eyes of the character are, for the first person |
 | Hands | yours, or the game's |
 | Gun angle | how much higher or lower than your hand the gun points, if it does not feel right |
+| Aim | by raising the gun to your eyes, or only with the button |
 | Walk towards | where you look, or the front |
 | Smoothing | how much of the frames before stays in each one: normal, little or none. Less of it leaves less of a trail, and rougher edges |
 | Picture | inside the game, or on the big screen |
 | Centre the view | what you are looking at becomes the front |
+| Sense buttons | what each one does |
 
 ### Ways of drawing
 
