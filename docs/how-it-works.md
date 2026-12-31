@@ -59,6 +59,8 @@ The rest of the time the game does not know: it moves the character, plays its a
 
 Some of those animations would move the hands of the player: the character takes a gun from their back, or the flashlight out when it gets dark. The game has functions that do the same at once, for when the inventory is closed or a save is loaded, and the scripts ask for those. While the left hand is at the gun there is no flashlight in it, and its light is put along the barrel.
 
+Others change how things are held: with the flashlight on, the character carries a long gun at their side, and when they aim with it that hand lets go of the flashlight. The scripts learn how each thing goes in the hand when the character aims with it or stands still, and from then on it is always held so.
+
 ## 6. Reloading
 
 All the guns of the game name their parts the same way: slide, trigger, magazine. Where each part goes, and when, is in the animation that the game plays when the character reloads. The scripts read those animations a few samples per frame, the first time that each gun is in the hand, and from then on move the parts with the hand of the player. The bullets go in with the game's own function, so what it counts is what there is, and with none left there is nothing to take from the belt.
@@ -67,7 +69,7 @@ The animation of the character that goes with that one says how they have a shel
 
 ## 7. The sight of the LE 5
 
-It has a glass at each end, and in the game both are as solid as the rest of the gun, because nobody was meant to look from there. The shape of a gun is a list of triangles, in memory that the processor and the graphics share. The scripts look in it for the round, flat parts of a tube over the barrel, and leave those triangles without a size, so they are not drawn. From then on, when one of your eyes sees through the tube what the gun points at, the crosshair is a small red mark there. If the model is not as expected it stays as it is, and the triangles come back when the mod goes away.
+It has a glass at each end, and in the game both are tinted: nobody was meant to look from there. The shape of a gun is a list of triangles, in memory that the processor and the graphics share. The scripts look in it for the round, flat parts of a tube over the barrel, and leave those triangles without a size, so they are not drawn. If the model has a material that only the glass uses, that one is turned off too. From then on, when one of your eyes sees through the tube what the gun points at, the crosshair is a small red mark there. If the model is not as expected it stays as it is, and the triangles come back when the mod goes away.
 
 ## 8. Safety
 

@@ -31,7 +31,7 @@ They need data of the game that is not included and must not be shared:
 
 | Command | What it needs | What it does |
 |---|---|---|
-| `TDB=file make scene-test` | A copy of the game's type database, taken while it runs | The scripts, with the game's real types and an engine made of stand-ins: cameras, menu, hands, every kind of gun, how what goes into them is held, where they are put away, and the sight of one, with a model made for the tests. Nine parts, less than a minute each |
+| `TDB=file make scene-test` | A copy of the game's type database, taken while it runs | The scripts, with the game's real types and an engine made of stand-ins: cameras, menu, hands, every kind of gun, how what goes into them is held, where they are put away, the flashlight with each one of them, and the sight of one, with a model made for the tests. Ten parts, less than a minute each |
 | `GAME=directory make real-test` | The decrypted executable, in parts (see `tests/real.h`) | Hooks the game's own functions and runs them |
 
 ## Another build of the game

@@ -421,24 +421,39 @@ Three movements of the character were still seen in the player's hands. The game
   (`survivor.Equipment.updateEquip`), so that is asked for as soon as it waits for a change (`get_WaitChangeWeapon`): right after it has read the four
   directions (`PlayerActionOrderer.updateShortcut`, `exe+0x1419ee0`) and before the character gets the order, or when a holster asks for it. If the game
   has to make that gun first, it is waited for. The knife and what is thrown are left to the character, and so is everything while they are at something else.
-- **And held as always.** For the first 45 frames that joint and the fingers are where they were the last time that the gun was held at rest,
-  and then go to where the game has them in 8. A gun that has not been held yet comes as the last one was: they all hang in the same way.
+- **How a gun hangs from the hand.** There are two ways, in `Implement.setupJointConstraint` (`exe+0x14ce310`). If who has it has a joint with the name that
+  is asked for, as `r_weapon` in the hand, the gun is made a child of that joint, and `get_AttachJoint` says nothing. If not, as with the places where guns are
+  put away, it copies the place of a joint of the body in each frame, and `get_AttachJoint` says which. Build 16 only knew of the second one, so what follows never
+  worked there: guns came out right with the flashlight off, because the game changes them at once, and crooked with it on.
+- **And held as always.** The character holds a gun in one way when they aim with it, and in others when they do not. With the flashlight on they carry a
+  long one at their side: the W-870 is 15 cm from the wrist and 47 degrees from the fingers then, and 10 cm and 22 degrees when they aim. The player's hand is always about to
+  aim, so the joint and the fingers are always as then, and only go with the animation while the character loads, pumps or is busy.
+  How that is, is learnt from the character: after 10 frames that nothing moves while they aim, or 3 if it already looks like it. Until then a gun goes as the last one
+  of its size, or as the hand was made, if with that its front is no more than 40 degrees from the fingers. The rocket launcher goes in its own way.
+- **If the joint is not enough.** A gun that for 5 frames is not where its joint should have it (2 cm, 4 degrees) is put there by itself from then on, and goes
+  back to its place after the frame. The report says so.
 - **The flashlight by itself.** When a place is dark the character takes it out with their whole body, the right hand too, and the gun turned with it.
   For the game there are three things (`SurvivorCondition`): that it is asked for, which is how the character stands and holds
   the gun (`IsLight`), that it is in the hand (`TakeFlashLight`), and that there is light (`OnFlashLight`). The function that says that a place is dark
   now tells the scripts what the game would do, and the game what is already so. After 30 dark frames in a row they turn it on, and after 90 with light off, with
   `resetLightParam`: the three at once, without the movement. The edge of a dark place says one thing and the other in turns, so it takes that long.
-- **No room for it in that hand.** With the left hand at the gun, at its slide or with something to load, there is only light: the character holds the
-  gun as without a flashlight, none is drawn, and the lamp goes under the muzzle, along the barrel. It takes 2 frames to go there and 25 to come back.
+- **No room for it in that hand.** With the left hand at the gun, at its slide or with something to load, there is only light: the character stands
+  as without a flashlight, none is drawn, and the lamp goes under the muzzle, along the barrel. It takes 2 frames to go there and 25 to come back.
   Up to build 15 it stayed in a hand that was also holding a gun.
+- **Light without a flashlight.** For that, only `IsLight` is off. Build 16 turned off `TakeFlashLight` too, and there was no light: a flashlight that is put
+  away is not drawn, and its light hangs from it. What is seen of it is a separate thing. The movements of the character say in each frame what can be seen of what they
+  carry (`Equipment.DisplayControlTarget`: 8 is the flashlight, 0x10 its light), and `FlashLight.updateDrawLight` (`exe+0x178e4a0`) reads it. While it does,
+  it is told that the light can always be seen, and the flashlight whenever it is in the player's hand. Aiming with a long gun hides it in the game.
+- **And the flashlight in one way too.** With a long gun up, that hand opens and the flashlight slips in it. It goes as when they are at rest, or with a pistol up. If
+  the first thing that somebody does is to hold a long gun up, they stop aiming for about a second, once, to show it.
 - **Backwards.** Builds 13 to 15 found out which side of the lamp has the light by looking at where the game had pointed it: the
   direction of one frame with the lamp of another. It came out backwards, and the light left from the other end of the flashlight, over the hand. The code of
   `lookAt` says which side it is, and it is always the same.
 
 ### A sight to look through
 
-The LE 5 has one with a tube and two panes, and in the game they are as solid as the rest of the gun: nobody was meant to look from there. They are in the
-same mesh, with the same material, so there is nothing to turn off.
+The LE 5 has one with a tube and two panes, and in the game they have a brown tint and little can be seen through them: nobody was meant to look from there. They
+are in the same mesh as the rest of the gun. There are two ways of taking them out, and both are used.
 
 - **Out of the model** (`core/glass.c`). Which vertices each triangle has is in memory that the processor and the graphics share
   (`via.render.MeshResource`), where the game left it when it read the file, and a triangle that has the same vertex three times is not drawn. Over the barrel,
@@ -446,7 +461,9 @@ same mesh, with the same material, so there is nothing to turn off.
   its circle, and a ring does not), of 7 to 35 mm, in line with the barrel. The panes at both ends give the tube. What is inside of it goes, except for its
   own wall, and 21 lines of sight are tried until nothing is in the way of any. It takes one level of detail in each frame: on a PC, 5 ms with
   13,600 triangles over the barrel, and half of one with 430.
-- **Checked before.** The kind of file, the sizes, that each vertex is inside of the box that the file gives, that the memory of the graphics
+- **What it is painted with** (`via.render.Mesh.setMaterialsEnable`). A material of the model is not drawn if its name says that it is glass, a lens or a reticle, or if
+  at least 90% of the triangles that have it are in the way of those lines. If the glass shares its material with the gun, this does nothing.
+- **Checked before.** That it is the file of a model and is all there, the sizes, that each vertex is inside of the box that the file gives, that the memory of the graphics
   is the one that is read, and that no more than 900 triangles go. If something is not as expected, the model stays as it is and the report says what was
   there. As with the animations, it is written down before, and not done again if the game goes away in the middle of it twice. The triangles are back
   when the mod goes away.
@@ -454,7 +471,11 @@ same mesh, with the same material, so there is nothing to turn off.
   drawn at 35% of its size and in red, also for who has the crosshair off. The shot is the same: it leaves from the barrel, 7 cm under the
   sight, so with something closer than 1.2 m the mark is under the tube and not in it.
 
-Not seen on a console yet, all of stage 7. What the panes are like was worked out from pictures of the gun: the report has the flat parts that there are.
+Build 16 took a number at the start of the file, which is its version, for its kind. It was another one, so no glass was ever taken out: what was seen on the console was
+the glass of the game.
+
+Seen on a console, of stage 7: a gun that changes at once, and a flashlight that lights ahead. Not yet: a gun and a flashlight that are always held in the same way, the light along the
+barrel, and the sight without its glass. What the panes are like was worked out from pictures of the gun: the report has the flat parts that there are, and what the model is painted with.
 
 ## A block of video memory, given back twice
 

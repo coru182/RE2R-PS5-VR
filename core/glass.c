@@ -21,12 +21,14 @@ enum {
     MOST_INDICES = 3 << 18,
     LINES = 21,          /* lines of sight that are tried */
     TOLD = 8,            /* of the flat parts, how many are told */
+    MATERIALS = 32,      /* the ones after these count as the last one */
 };
 #define FLAT 0.9f        /* how straight something looks to the front or to the back, to be a pane: up to 26 degrees */
 #define SMALLEST 0.007f  /* metres: its radius */
 #define BIGGEST 0.035f
 #define FULL 0.8f        /* how much of its circle it fills: a hexagon does 0.83, and a ring much less */
 #define BESIDE 0.012f    /* how far from over the barrel it can be */
+#define ONLY_GLASS 0.9f  /* how much of what has a material has to be in the way, for that material to be the one of the glass */
 
 typedef struct { float x, y, z; } Vec;
 typedef struct {
@@ -34,9 +36,10 @@ typedef struct {
     Vec p[3], n;
     float area;          /* as seen from the back */
     int32_t root;        /* of the flat part that it is in, -1 if in none */
+    uint8_t of;          /* its material */
     bool out, near;      /* near: a line of sight could cross it */
 } Tri;
-typedef struct { float x, y, r, fill, low, high; uint32_t n; int32_t root; bool front; } Pane;
+typedef struct { float x, y, r, fill, low, high; uint32_t n; int32_t root; uint8_t of; bool front; } Pane;
 typedef struct {
     const uint8_t *file, *main;
     uint8_t *vertices, *indices;
@@ -45,7 +48,7 @@ typedef struct {
 } Model;
 typedef struct { uint64_t key; int32_t tri; } Slot;
 typedef struct { uint32_t at, v[3]; } Was;
-typedef struct { Tri *t; Slot *slots; Pane *panes; uint32_t n, all; } Work;
+typedef struct { Tri *t; Slot *slots; Pane *panes; uint32_t n, all, odd, has[MATERIALS]; } Work; /* odd: parts of another kind. has: the triangles of each material */
 typedef struct {
     uint64_t res, indices;
     uint32_t wide, n;
@@ -55,6 +58,7 @@ typedef struct {
 typedef struct { lua_State *L; int lines; } Said;
 
 static uint64_t u64(const void *p) { uint64_t v; memcpy(&v, p, 8); return v; }
+static uint32_t u16(const void *p) { uint16_t v; memcpy(&v, p, 2); return v; }
 static uint32_t u32(const void *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static float away(float x, float y) { return sqrtf(x * x + y * y); }
 static bool good(uint64_t p) { return p > 0x10000 && !(p & 7) && p < 1ull << 47; }
@@ -88,8 +92,10 @@ static const char *open_model(uint64_t mesh, Model *m) { /* why not, or NULL */
     if (!good(u64(r + MODEL_FILE)))
         return "its model has not come yet";
     m->file = at(u64(r + MODEL_FILE));
-    if (u32(m->file) != FILE_MESH || u32(m->file + 4) != FILE_KIND || m->file[FILE_OPEN] != 1)
-        return "its model is of another kind";
+    if (u32(m->file) != FILE_MESH)
+        return "its file is not that of a model";
+    if (m->file[FILE_OPEN] != 1)
+        return "the file of its model is still being read";
     m->size = u64(m->file + FILE_END);
     if (m->size < 0x100 || m->size > 64u << 20 || !(m->main = inside(m, m->file + FILE_MAIN, 0x40)))
         return "the file of its model is not as expected";
@@ -101,6 +107,14 @@ static const char *open_model(uint64_t mesh, Model *m) { /* why not, or NULL */
     m->n_vertices = vertices / sizeof(Vec);
     m->n_indices = indices / m->wide;
     return NULL;
+}
+static const char *material(const Model *m, uint32_t i) { /* its name */
+    const uint32_t many = u16(m->file + FILE_NAMED);
+    const uint8_t *const which = inside(m, m->file + FILE_WHICH, 2 * (size_t)m->main[1]), *const names = inside(m, m->file + FILE_NAMES, 8 * (size_t)many);
+    if (i >= m->main[1] || !which || !names || u16(which + 2 * i) >= many)
+        return "?";
+    const uint8_t *const name = inside(m, names + 8 * (size_t)u16(which + 2 * i), 1);
+    return name && memchr(name, 0, m->size - (size_t)(name - m->file)) ? (const char *)name : "?";
 }
 static void pull(void *to, const uint8_t *from, size_t n) { /* that memory can be very slow to read, except in this way */
     uint8_t *d = to;
@@ -132,13 +146,15 @@ static bool measure(Tri *t) { /* false if it is only a line */
     t->out = t->near = false;
     return true;
 }
-static const char *part(const Model *m, const uint8_t *e, float above, Tri *t, uint32_t *n, uint32_t *all) {
-    const uint32_t count = u32(e + 4), first = u32(e + 8), from = u32(e + 12);
+static const char *part(const Model *m, const uint8_t *e, float above, Work *w) {
+    const uint32_t count = u32(e + 4), first = u32(e + 8), from = u32(e + 12), of = u16(e) < MATERIALS ? u16(e) : MATERIALS - 1;
     const char *wrong = NULL;
     float box[8];
     memcpy(box, m->main + MAIN_BOX, sizeof box);
-    if (e[1] || e[2])
-        return "it has parts of another kind";
+    if (u16(e + 2)) { /* it stays as it is */
+        w->odd++;
+        return NULL;
+    }
     if (!count || count % 3 || count > MOST_INDICES || first > m->n_indices || count > m->n_indices - first)
         return "the numbers of its triangles are not as expected";
     uint32_t *const index = malloc(count * sizeof *index), top = 0;
@@ -159,10 +175,10 @@ static const char *part(const Model *m, const uint8_t *e, float above, Tri *t, u
     else
         pull(p, m->vertices + (size_t)from * sizeof *p, ((size_t)top + 1) * sizeof *p);
     for (uint32_t i = 0; !wrong && i < count; i += 3) {
-        Tri *const x = &t[*n];
+        Tri *const x = &w->t[w->n];
         bool over = true;
         for (int k = 0; k < 3; k++) {
-            if (*n < MOST)
+            if (w->n < MOST)
                 x->v[k] = from + index[i + k], x->p[k] = p[index[i + k]];
             if (!in_box(&p[index[i + k]], box))
                 wrong = "its vertices are not where its size says";
@@ -170,14 +186,14 @@ static const char *part(const Model *m, const uint8_t *e, float above, Tri *t, u
         }
         if (!over || wrong)
             continue;
-        if (*n == MOST)
+        if (w->n == MOST)
             wrong = "there is too much over its barrel";
         else {
-            x->at = first + i;
-            *n += measure(x);
+            x->at = first + i, x->of = (uint8_t)of;
+            w->n += measure(x);
         }
     }
-    *all += count / 3;
+    w->all += count / 3, w->has[of] += count / 3;
     free(p);
     free(index);
     return wrong;
@@ -191,7 +207,7 @@ static const char *gather(const Model *m, const uint8_t *level, float above, Wor
         if (!group || (size_t)(group - m->file) + 0x10 + 0x18 * (size_t)group[1] > m->size)
             return "its groups are not as expected";
         for (uint32_t k = 0; !wrong && k < group[1]; k++)
-            wrong = part(m, group + 0x10 + 0x18 * k, above, w->t, &w->n, &w->all);
+            wrong = part(m, group + 0x10 + 0x18 * k, above, w);
     }
     return wrong;
 }
@@ -233,7 +249,7 @@ static void measure_all(Work *w) { /* what each part is like, in the place of th
     const Tri *const t = w->t;
     Pane *const all = w->panes;
     for (uint32_t i = 0; i < w->n; i++)
-        all[i] = (Pane){.root = (int32_t)i, .front = t[i].n.z > 0, .low = 1e9f, .high = -1e9f};
+        all[i] = (Pane){.root = (int32_t)i, .of = t[i].of, .front = t[i].n.z > 0, .low = 1e9f, .high = -1e9f};
     for (uint32_t i = 0; i < w->n; i++)
         if (t[i].root >= 0) {
             Pane *const p = &all[t[i].root];
@@ -263,7 +279,7 @@ static bool is_round(const Pane *p, float beside) {
 }
 static void tell(Said *s, const Pane *p) {
     char b[160];
-    snprintf(b, sizeof b, "  %s: %d triangles, at %.2f %.2f cm, from %.2f to %.2f, radius %.2f, %d%% full", p->front ? "to the front" : "to the back", (int)p->n, 100.0 * p->x, 100.0 * p->y, 100.0 * p->low, 100.0 * p->high, 100.0 * p->r,
+    snprintf(b, sizeof b, "  %s: %d triangles of material %d, at %.2f %.2f cm, from %.2f to %.2f, radius %.2f, %d%% full", p->front ? "to the front" : "to the back", (int)p->n, p->of, 100.0 * p->x, 100.0 * p->y, 100.0 * p->low, 100.0 * p->high, 100.0 * p->r,
              (int)(100 * p->fill));
     say(s, b);
 }
@@ -410,9 +426,28 @@ static void set_field(lua_State *L, const char *name, float v) {
     lua_pushnumber(L, (lua_Number)v);
     lua_setfield(L, -2, name);
 }
+static void tell_materials(const Model *m, const Work *w, Said *s) { /* which ones there are, and how much of each one is in the way. Leaves a table with the ones that are only glass, by their numbers */
+    uint32_t gone[MATERIALS] = {0};
+    char b[200];
+    for (uint32_t i = 0; i < w->n; i++)
+        gone[w->t[i].of] += w->t[i].out;
+    lua_newtable(s->L);
+    for (uint32_t i = 0; i < MATERIALS; i++) {
+        if (!w->has[i])
+            continue;
+        const bool glass = (float)gone[i] >= ONLY_GLASS * (float)w->has[i];
+        snprintf(b, sizeof b, "  material %d, %.80s: %d triangles, %d of them in the way%s", (int)i, material(m, i), (int)w->has[i], (int)gone[i], glass ? ": it is the glass" : "");
+        say(s, b);
+        if (glass) {
+            lua_pushstring(s->L, material(m, i));
+            lua_rawseti(s->L, -2, (lua_Integer)i);
+        }
+    }
+}
 /* glass(the via.render.Mesh; in the axes of the model, the x of its barrel and from what height on its sight is; the level of detail, from 0;
  * the tube of its sight, as level 0 gives it; whether it is only to look). The glass that has been taken out, nil if none; lines for the
- * report; and with level 0, that tube: its middle, from where to where, how wide it is at both ends, and how many levels there are. */
+ * report; and with level 0, that tube: its middle, from where to where, how wide it is at both ends, and how many levels there are; and the
+ * names of the materials that only the glass has, by their numbers. */
 static int l_glass(lua_State *L) {
     const uint64_t mesh = (uint64_t)luaL_checkinteger(L, 1);
     const float beside = (float)luaL_checknumber(L, 2), above = (float)luaL_checknumber(L, 3);
@@ -420,8 +455,8 @@ static int l_glass(lua_State *L) {
     const bool only_look = lua_toboolean(L, 6);
     Model m = {0};
     Tube g = {0};
-    char b[200];
-    int through = 0;
+    char b[240];
+    int through = 0, only_glass = 0;
     uint32_t out = 0;
     if (level > 0)
         g = (Tube){field(L, 5, "x"), field(L, 5, "y"), field(L, 5, "back"), field(L, 5, "front"), {field(L, 5, "at_back"), field(L, 5, "at_front")}};
@@ -442,7 +477,7 @@ static int l_glass(lua_State *L) {
     if (!wrong && !(w.panes = malloc((w.n + 1) * sizeof *w.panes)))
         wrong = "there is no memory for it";
     if (!wrong && !level) {
-        snprintf(b, sizeof b, "%d levels of detail, %d triangles, %d of them over the barrel. The flat parts there:", m.main[0], (int)w.all, (int)w.n);
+        snprintf(b, sizeof b, "%d levels of detail, %d triangles, %d of them over the barrel, %d materials, %d parts of another kind, version %u. The flat parts there:", m.main[0], (int)w.all, (int)w.n, m.main[1], (int)w.odd, (unsigned)u32(m.file + FILE_VERSION));
         say(&said, b);
         if (find(&w, beside, &g, &said)) {
             snprintf(b, sizeof b, "the tube of its sight is at %.2f %.2f cm, from %.2f to %.2f, with a radius of %.2f and %.2f", 100.0 * g.x, 100.0 * g.y, 100.0 * g.back, 100.0 * g.front, 100.0 * g.r[0], 100.0 * g.r[1]);
@@ -453,6 +488,10 @@ static int l_glass(lua_State *L) {
     if (!wrong) {
         out = choose(&w, &g, level ? 0.0015f : 0, &through);
         wrong = out > MOST_OUT ? "too much of it would go" : !out ? "nothing of it is in the way" : NULL;
+        if (!level) {
+            tell_materials(&m, &w, &said);
+            only_glass = lua_gettop(L);
+        }
     }
     if (wrong)
         say(&said, wrong);
@@ -487,7 +526,8 @@ static int l_glass(lua_State *L) {
     set_field(L, "x", g.x), set_field(L, "y", g.y), set_field(L, "back", g.back), set_field(L, "front", g.front), set_field(L, "at_back", g.r[0]), set_field(L, "at_front", g.r[1]);
     lua_pushinteger(L, m.main[0]);
     lua_setfield(L, -2, "levels");
-    return 3;
+    lua_pushvalue(L, only_glass);
+    return 4;
 }
 static int l_no_glass(lua_State *L) { /* (what was taken out, the via.render.Mesh): whether it is still so. The game can have read the model again */
     const Kept *const k = luaL_checkudata(L, 1, T_KEPT);

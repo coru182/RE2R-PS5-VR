@@ -183,8 +183,16 @@ static bool get_field(void *c, lua_State *L, uint32_t f, uint64_t obj) {
     lua_pushinteger(L, v);
     return true;
 }
-static bool set_field(void *c, lua_State *L, uint32_t f, uint64_t obj, int i) { /* only objects: set_field(address, name, address of the other one) */
+static bool set_field(void *c, lua_State *L, uint32_t f, uint64_t obj, int i) { /* objects: set_field(address, name, address of the other one); and numbers: set_number(address, name, number) */
     (void)c;
+    if (lua_type(L, i) == LUA_TNUMBER && thing(obj)) {
+        lua_getglobal(L, "set_number");
+        lua_pushinteger(L, (lua_Integer)obj);
+        lua_pushstring(L, tdb_field_name(&T, f));
+        lua_pushvalue(L, i);
+        lua_call(L, 3, 0);
+        return true;
+    }
     const uint64_t a = recore_to_addr(L, i);
     if (!thing(obj) || (a && (!thing(a) || !tdb_is_a(&T, thing(a)->type, tdb_field_type(&T, f)))))
         return false;

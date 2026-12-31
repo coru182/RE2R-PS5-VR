@@ -17,15 +17,15 @@ enum {
     A_LOG = 0x180000,
     A_LOG_SIZE = 0x40000,
     A_SCRIPT = 0x1C0000,
-    A_SCRIPT_SIZE = 0x40000,
-    A_VR = 0x200000,
-    A_HEAP = 0x260000, /* touched and verified by the loader up to here */
+    A_SCRIPT_SIZE = 0x80000, /* the Makefile checks it */
+    A_VR = 0x240000,
+    A_HEAP = 0x2A0000, /* touched and verified by the loader up to here */
     B_IMAGE = 0x10000, /* from A_VR */
     B_LOG = 0x50000,
     B_LOG_SIZE = 0x10000,
     B_SIZE = 0x60000,
 };
-_Static_assert(A_VR + B_SIZE == A_HEAP, "layout");
+_Static_assert(A_SCRIPT + A_SCRIPT_SIZE == A_VR && A_VR + B_SIZE == A_HEAP, "layout");
 #define A_MAGIC 0x3356523245520002ull
 #define B_MAGIC 0x3356523245520001ull
 #define TDB_HEAP (13u << 20) /* what the type database needs to be open: 10 MB, measured, and some more */

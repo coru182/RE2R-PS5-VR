@@ -27,10 +27,11 @@ local function crosshair() -- how big it is, for what the game wants; nil if it 
 end
 
 ---------------------------------------------------------------- the guns
-local function smg(model, name) -- the submachine gun of the game, with one of those models. model: what it is given to be drawn with
+local function smg(model, name, paints) -- the submachine gun of the game, with one of those models. model: what it is given to be drawn with; paints: with what it is painted, all of it to be seen
     local w = with_model(real(name or "wp2200", { muzzle = cm(0, 100 * BARREL, 44), front = 5, has = 20, room = 10, parts = { _01 = cm(-1, 12, 12), _02 = cm(0, 13, 27), _04 = cm(0, 2, 15) }, moves = {
         { name = (name or "wp2200") .. "_RELOAD", last = 100, joints = { _04 = goes(V3(0, -0.97, 0.24) * 0.12, 10, 20, 50, 58), _02 = slides(0.08, 70, 76, 80, 84) } } } }))
     w.model = model
+    if paints then w.mesh.names, w.mesh.colors = paints, {} for i = 1, #paints do w.mesh.colors[i] = true end w.mesh.model.of.colors = w.mesh.colors end
     sim.poke(w.mesh.at, 0x290, model)
     return w
 end
@@ -62,6 +63,7 @@ hand.r, hand.rq = V3(0.15, -0.25, -0.4), Y(0) W.reach() mark()
 check(states(44) == "0" and select(2, gone(gun)) == 0, "it is done before there is a gun") equip(gun) frames(500)
 check(gone(gun), "the glass is still there: %d of %d", select(2, gone(gun)), select(3, gone(gun)))
 check(since("the sight of the wp2200: ") and since("the tube of its sight is at") and not since("ERROR"), "it does not say so") check(states(44) == "012", "what is written down of it: %s", states(44))
+check(since("the sight of the wp2200: the model is painted with 0 wp_body_mat; 1 wp_other_mat, which was not drawn") and gun.mesh.colors[1] and not gun.mesh.colors[2], "what it is painted with changes")
 steady(gun, 40) aims(gun, false, "from the hip")
 
 ---------------------------------------------------------------- the mark
@@ -93,6 +95,21 @@ do -- another one with the same model, and one with a model of its own
     local other = smg((sim.model({ glass = "one", sides = 24, levels = 2, wide = true }))) mark() twin.go.valid = false equip(other) frames(300) check(gone(other) and since("the tube of its sight"), "with a model of its own, the glass is there") put(other, 1) aims(other, true, "one with a model of its own")
     gun = other
 end
+local apart, named                       -- the glass is painted with something of its own: that is not drawn either. And the one that has a name that says it
+do
+    local function drawn(w) local t = {} for i, yes in ipairs(w.mesh.colors) do t[i] = yes and "1" or "0" end return table.concat(t) end
+    local BOTH = { "wp_body_mat", "wp_pane_mat" }
+    apart = smg((sim.model({ glass = "sunk", sides = 16, levels = 3, apart = true })), nil, BOTH) mark() equip(apart) frames(300)
+    check(gone(apart) and drawn(apart) == "10" and since("0 wp_body_mat; 1 wp_pane_mat, which is not drawn any more"), "painted with something of its own: %s", drawn(apart)) put(apart, 2) aims(apart, true, "painted with something of its own")
+    local other = smg(apart.model, nil, BOTH) mark() equip(other) frames(300) check(gone(other) and drawn(other) == "10" and not since("is painted with"), "another one with the same model: %s", drawn(other)) equip(apart) frames(60) check(drawn(apart) == "10", "and the first one again: %s", drawn(apart))
+    local names = smg((sim.model({ glass = "sunk", sides = 16, levels = 3, apart = true })), nil, { "wp_body_mat", "wp_else_mat" }) mark() equip(names) frames(300) check(gone(names) and drawn(names) == "11", "the file calls it something else: %s", drawn(names)) names.go.valid = false
+    -- Without a round glass that can be found: it goes by its name, and there is no mark, as nobody knows where the tube is.
+    named = smg((sim.model({ glass = "none", sides = 16, levels = 3 })), nil, { "wp_body_mat", "wp_Lens_mat", "wp_glass", "wp_DotReticle" }) mark() equip(named) frames(300)
+    check(drawn(named) == "1000" and since("1 wp_Lens_mat, which is not drawn any more; 2 wp_glass, which is not drawn any more; 3 wp_DotReticle, which is not") and since("nothing there is a round glass"), "by its name: %s", drawn(named)) put(named, 2) aims(named, false, "by its name")
+    local looked = smg((sim.model({ glass = "sunk", sides = 16, levels = 3, apart = true })), "wp3000", BOTH) mark() equip(looked) frames(300) check(select(2, gone(looked)) == 0 and drawn(looked) == "11" and since("1 wp_pane_mat, which is glass"), "one that is only looked at: %s", drawn(looked)) looked.go.valid = false
+    W.after = function() check(drawn(apart) == "11" and drawn(named) == "1111" and select(2, gone(apart)) == 0 and drawn(gun) == "10", "the scripts go, and what is painted with glass is not drawn: %s %s %s", drawn(apart), drawn(named), drawn(gun)) end
+    equip(gun)
+end
 do -- the model comes some time after the gun; and it does not
     late = smg((sim.model({ glass = "sunk", sides = 12, levels = 3 }))) mark() late.mesh.wait = 9 equip(late) frames(280) check(select(2, gone(late)) == 0 and not since("the sight of the"), "it is looked at before it is there") late.mesh.wait = 0 frames(40) check(gone(late), "it comes late, and the glass is there")
     put(late, 2) aims(late, true, "one that comes late") local never = smg((sim.model({ glass = "sunk", levels = 3 }))) never.mesh.wait = 9 mark() equip(never) frames(400) never.mesh.wait = 0 frames(100) check(select(2, gone(never)) == 0 and not since("ERROR"), "it is waited for all the time") equip(gun)
@@ -111,7 +128,7 @@ equip(gun) put(gun, 2) aims(gun, true, "before a menu") W.gui.props.IsGuiOpen = 
 W.cam_system.props.BusyCameraType = W.KIND.ACTION frames(5) check(colour() == PLAIN, "from outside, the crosshair is red") W.cam_system.props.BusyCameraType = W.KIND.PLAYER frames(90) put(gun, 2) aims(gun, true, "seen with the eyes again")
 local others = {} for k = 1, 300 do others[k] = W.interface("Gui_" .. k) end steady(gun, 60) for k = 300, 1, -1 do others[k]() end put(gun, 2) aims(gun, true, "with other interfaces") put(gun, 2, 0.05) aims(gun, false, "with other interfaces, to a side")
 mark() equip(gun) put(gun, 2) aims(gun, true, "before the view ends") check(gone(gun), "the glass is back too soon") twin.go.valid = true
-sim.fire("reset") check(colour() == PLAIN, "the scripts go, and the crosshair is red: %s", colour()) check(select(2, gone(gun)) == 0 and since("triangles are back"), "the scripts go, and there is no glass: %d", select(2, gone(gun))) check(select(2, gone(late)) == 0 and select(2, gone(first)) == 0, "the glass of the others: %d and %d", select(2, gone(late)), select(2, gone(first)))
+sim.fire("reset") check(colour() == PLAIN, "the scripts go, and the crosshair is red: %s", colour()) check(select(2, gone(gun)) == 0 and since("triangles are back"), "the scripts go, and there is no glass: %d", select(2, gone(gun))) check(select(2, gone(late)) == 0 and select(2, gone(first)) == 0, "the glass of the others: %d and %d", select(2, gone(late)), select(2, gone(first))) W.after()
 -- The game did not get to the end of it: once, it is done again; twice, it is not.
 local function again(glass) W.start(1 | 1 << 2 | 64 << 4 | 64 << 11 | 2 << 28 | 1 << 36 | 2 << 40 | 2 << 42 | glass << 44) equipment.props.EquipWeapon = gun.o.at hand.r, hand.rq = V3(0.15, -0.25, -0.4), Y(0) frames(60) W.reach() frames(500) end
 for glass, how in pairs({ [0] = "12", "32", "2", "3" }) do

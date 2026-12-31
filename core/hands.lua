@@ -51,7 +51,15 @@ local AHEAD, UPWARDS, SURE = 5, 3, 45   -- of AXES: in those of that joint, the 
 -- Ammunition by hand. metres: from where to where under the eyes the belt is, and how near the body; what the hand moves away from it
 -- before it can go into the gun, and how near it goes in. The gun does the rest by itself, so many times faster: until it is in, and from then on.
 local BELT, OFF_BELT, INTO, QUICK, THEN = { 0.46, 0.85, 0.35 }, 0.12, 0.2, 3, 1.5
-local FRESH = 45                        -- frames that a gun is new in the hand: the character is still moving to have it as they do
+-- How a gun goes in the hand. frames: that it has to be still in that of the character when they aim, that it has to be if they do not, or
+-- else it is on its way to somewhere, and how long after the last shot; and
+-- metres from the wrist, at least and at most, and degrees of its front from the fingers and of its top from the thumb, at most: when they have
+-- it as if they aimed, and when it can go as another one does.
+local SAME, PASSES, CALM, LIKE, FITS = 10, 3, 20, { 0.04, 0.13, 25, 20 }, { 0.04, 0.2, 40, 60 }
+local OWN_GRIP = { wp8400 = true }      -- the rocket launcher: no other gun goes in the hand like that one
+local AT_REST = 45                      -- frames that the character needs to have something in the hand as they do when they are at rest
+local LETS_SEE = 150                    -- and those that a long gun is not aimed with, at most, for the character to show how they have the flashlight
+local TORCH, SOURCE = 8, 16             -- what the movements of the character say can be seen: the flashlight, and its light
 local ASKS, STARTS, BRINGS = 45, 60, 150 -- frames without anything new in the gun: how long it is asked to load, how long it has to begin, and to have something in it once it does
 -- The knife. metres per second: what moves faster cuts. seconds: for how long, once it does not. metres: from the hand to what is looked at.
 local CUTS, GOES_ON, BLADE = 2.0, 0.06, 0.2
@@ -210,7 +218,7 @@ function new_hands()
         IS[k] = fn(APP .. "survivor.SurvivorCondition", "get_" .. k)
     end
     local RELIGHT, CLICK = fn(APP .. "survivor.SurvivorCondition", "resetLightParam"), APP .. "fsmv2.player.SwitchLight" -- the flashlight in the hand and on, or not, as it says that it is dark; and what presses its button
-    local LIGHT_ON = fn(APP .. "survivor.SurvivorCondition", "set_OnFlashLight") -- only its light, wherever it is
+    local LIT = { on = fn(APP .. "survivor.SurvivorCondition", "set_OnFlashLight"), taken = fn(APP .. "survivor.SurvivorCondition", "set_TakeFlashLight") } -- only its light, and that it is in the hand
     local CHANGE = { waits = "get_WaitChangeWeapon", asks = "get_ActivateType", main = "get_MainType", gun = "get_MainWeapon", now = "updateEquip" } -- from one gun to another
     for k, name in pairs(CHANGE) do CHANGE[k] = fn(APP .. "survivor.Equipment", name) end
     local NOTHING = def(APP .. "EquipmentDefine.WeaponType"):get_field("BareHand"):get_data(nil) -- the type of an empty hand
@@ -232,13 +240,14 @@ function new_hands()
     local guns, gun = {}, nil            -- the ones that go by the hand, with what the game had in them, and the one in the hand
     local knife, loading                 -- the one in the hand; and what is known of a gun while it goes in what the other hand has taken to it
     local held_as = {}                   -- how each character holds each gun, by their names: its front, its top, and where the left hand goes
-    local torch                          -- the flashlight
+    local usual, torches = {}, {}        -- and by the name of the character, the last long gun and the last short one whose place in the hand is known, and the one of the flashlight
+    local torch, lit                     -- the flashlight, and whether there is light: nil if the arms are the game's
     local worst = { 0, 0, 0 }            -- how far each wrist and the gun ended from where they had to, since it was last told
     local is = {}                        -- what the game says that the character is doing
     local shots                          -- how many there have been
 
     ---------------------------------------------------------------- what is in the hands
-    local HOLD = { "f", "u", "rest", "line", "front", "top", "fix", "steady", "its_at", "its_turn", "set_on", "set_at", "set_turn", "digits" } -- of how it is held, what is kept for another time
+    local HOLD = { "f", "u", "rest", "line", "front", "top", "fix", "steady", "its_at", "its_turn", "set_on", "set_at", "set_turn", "set_sure", "digits" } -- of how it is held, what is kept for another time
     local function parts_of_gun(tell) -- by their names, and how many centimetres each one is from where the gun is: the one that the hand can take to it is its magazine
         local all, said, q, at = gun.place:call("get_Joints"), {}, T.get_Rotation:call(gun.place):inverse(), PLACE:call(gun.place)
         for _, j in ipairs(all and all:get_elements() or {}) do
@@ -313,7 +322,7 @@ function new_hands()
                 local name = tostring(body.go:call("get_Name")) .. " " .. gun.called
                 local first = not held_as[name]
                 held_as[name] = held_as[name] or { tops = {}, fronts = {}, two = {} }
-                gun.as, gun.tries, gun.again, gun.seen = held_as[name], 0, 0, 0
+                gun.as, gun.tries, gun.again, gun.seen, gun.same, gun.tried, gun.size = held_as[name], 0, 0, 0, 0, {}, holsters.size(gun.called)
                 gun.thrown = shells ~= nil and shells:get_type_definition():is_a(THROWN)
                 gun.tops, gun.fronts, gun.two = gun.as.tops, gun.as.fronts, gun.as.two
                 for _, k in ipairs(HOLD) do gun[k] = gun.as[k] end
@@ -367,7 +376,12 @@ function new_hands()
     end
     -- What is in the hand is a child of a joint of it, and goes where it goes. What is put away copies in each frame the place of a joint
     -- that is not in the skeleton of the game's object: at the back, at the belt. x.held: in the hand or not, nil if the game does not say.
-    -- If it copies the place of one of the hand, x.at and x.turn are where, in the axes of the wrist.
+    -- x.on: the joint of the hand that it hangs from; x.lies and x.lies_turn: where it is then, in the axes of the wrist. If it is not a child
+    -- of that one and copies its place, x.at and x.turn are the same: it has to be taken there.
+    local function hung(x) -- how far it is from that joint, and how it is turned there
+        if x.joint then local by = HANGS.by:call(x.o) return HANGS.at:get_data(by), HANGS.turn:get_data(by) end
+        return T.get_LocalPosition:call(x.place), T.get_LocalRotation:call(x.place)
+    end
     local function hang(x)
         local r, by = P.arms[RIGHT], HANGS.by:call(x.o)
         local j = by and HANGS.joint:get_data(by)
@@ -380,21 +394,22 @@ function new_hands()
                 if name ~= x.from then
                     local whose = name ~= "" and T.get_Parent:call(x.place)
                     local of = whose and whose:call("getJointByName(System.String)", name)
-                    x.from, x.held = name, nil
+                    x.from, x.held, x.child = name, nil, of and of:add_ref() or nil
                     if of then x.held = goes_with_hand(of) end
                     told(name == "" and "nothing" or name)
                 end
             end
-            return
-        end
-        if x.joint ~= j then
-            x.joint, x.from, x.held = j:add_ref(), nil, goes_with_hand(j)
+        elseif x.joint ~= j then
+            x.joint, x.from, x.held, x.child = j:add_ref(), nil, goes_with_hand(j), nil
             told(name_of(j))
         end
-        if not x.held then return end
-        local back, q = r.wq:inverse(), J.get_Rotation:call(j)
-        x.at = back * (J.get_Position:call(j) + q * HANGS.at:get_data(by) - r.w)
-        x.turn = (back * (q * HANGS.turn:get_data(by))):normalized()
+        x.on = x.held and (x.joint or x.child) or nil
+        if x.on and J.get_Valid:call(x.on) ~= true then x.on = nil end
+        if not x.on then x.lies, x.lies_turn = nil, nil return end
+        local back, q, at, turn = r.wq:inverse(), J.get_Rotation:call(x.on), hung(x)
+        x.lies = back * (J.get_Position:call(x.on) + q * at - r.w)
+        x.lies_turn = (back * (q * turn)):normalized()
+        if x.joint then x.at, x.turn = x.lies, x.lies_turn end
     end
     local function front_of_gun(axes, v) -- which of the axes of its muzzle: the third one, unless the game aims with another one
         if P.holds > HOLDING and not is.IsAttack then
@@ -404,7 +419,7 @@ function new_hands()
         for k, times in pairs(gun.fronts) do if times > SURE and times > 3 * (gun.fronts[AHEAD] or 0) then return k end end
         return AHEAD
     end
-    local function top_of_gun(axes, front) -- the one that is up when the game aims with it. Until that is seen, the one that has always been, or the one of the thumb
+    local function top_of_gun(axes, own, front) -- the one that is up when the game aims with it. Until that is seen, the one that has always been, or the one of the thumb. own: as it goes in the hand
         local r = P.arms[RIGHT]
         local up = r.wq:inverse() * TOP
         if P.holds > HOLDING and not is.IsAttack and abs((axes * AXES[front]):dot(up)) < 0.6 then
@@ -415,7 +430,7 @@ function new_hands()
         local best, most = nil, usual and max(SURE, 3 * (gun.tops[usual] or 0)) or 9 -- what is so in all of them is not in doubt because of a moment
         for k, times in pairs(gun.tops) do if times > most and (k + 1) // 2 ~= (front + 1) // 2 then best, most = k, times end end
         if best then return best, true end
-        return usual or closest(axes, r.u, front), usual ~= nil and (gun.tops[usual] or 0) > 9
+        return usual or closest(own, r.u, front), usual ~= nil and (gun.tops[usual] or 0) > 9
     end
     -- Where its shots come out, and how that is turned: the joint of the flash. The game measures it from there too, but in some guns from
     -- further back: in the rocket launcher, from beside the hand.
@@ -429,21 +444,97 @@ function new_hands()
         end
         return pos, EX.turn:call(muzzle), joint
     end
-    -- A gun that comes to the hand is there at once as it is always held, with its fingers. The character takes some time to do that, and
-    -- if they move to take it out, it would come with them from where it was put away. One that they have not held yet, as the last one.
-    local function set_in_hand()
-        local j, k, r, was = gun.joint, gun.kept, P.arms[RIGHT], P.was.weapon
-        local as = gun.set_turn and gun or not gun.steady and P.usual or nil
-        if not (j and k and k > 0 and as and as.set_on == name_of(j)) then return false end
+    -- A gun goes in the hand in one way: as the character has it when they aim. From the first moment, and whatever their arms do: they
+    -- would bring it from where it was put away, and with the flashlight on they carry a long one at their side. Only while they load it or
+    -- pump it, or are at something else, it goes as they move it. How it goes is seen when they aim with it, or have it as if they did.
+    -- Until then it does as the last one of its size, or as the hand was made.
+    local function unpin(p, was) -- what it hangs from and the fingers, as the character has them
+        if J.get_Valid:call(was.j) ~= true then return end
+        if was.carried and valid(was.of) then T.set_LocalPosition:call(was.carried[1], was.carried[2]) T.set_LocalRotation:call(was.carried[1], was.carried[3]) end
+        J.set_LocalPosition:call(was.j, was.at)
+        J.set_LocalRotation:call(was.j, was.turn)
+        for i, q in pairs(was.digits) do J.set_LocalRotation:call(p.arms[RIGHT].digits[i], q) end
+    end
+    local function set_in_hand() -- as much as gun.kept says, and the fingers as much as gun.closed
+        local j, pin, digits, was = gun.on, gun.pin, P.arms[RIGHT].digits, P.was.weapon
+        if was and (was.j ~= j or not pin) then
+            unpin(P, was)
+            P.was.weapon, was = nil, nil
+        end
+        if not (j and pin) then return false end
         if not was then
-            was = { j, J.get_LocalPosition:call(j), J.get_LocalRotation:call(j), {} }
-            for i, d in ipairs(as.digits and r.digits or {}) do was[4][i] = J.get_LocalRotation:call(d) end
+            was = { j = j, of = gun.go, at = J.get_LocalPosition:call(j), turn = J.get_LocalRotation:call(j), digits = {} }
             P.was.weapon = was
         end
-        J.set_LocalPosition:call(j, was[2]:lerp(as.set_at, k))
-        J.set_LocalRotation:call(j, was[3]:slerp(as.set_turn, k):normalized())
-        for i, q in ipairs(was[4]) do if as.digits[i] then J.set_LocalRotation:call(r.digits[i], q:slerp(as.digits[i], k):normalized()) end end
+        J.set_LocalPosition:call(j, was.at:lerp(pin.at, gun.kept))
+        J.set_LocalRotation:call(j, was.turn:slerp(pin.turn, gun.kept):normalized())
+        local k = gun.kept * gun.closed
+        if k > 0 or next(was.digits) then
+            for i, q in pairs(pin.digits or {}) do
+                if not was.digits[i] then was.digits[i] = J.get_LocalRotation:call(digits[i]) end
+                J.set_LocalRotation:call(digits[i], was.digits[i]:slerp(q, k):normalized())
+            end
+        end
         return true
+    end
+    local function within(limits, at, m) -- how far it is from the wrist, and its front from the fingers and its top from the thumb. m: its muzzle, in the axes of the wrist
+        local r = P.arms[RIGHT]
+        local far, front, top = at:length(), angle(m * AXES[AHEAD], r.f), angle(m * AXES[UPWARDS], r.u)
+        return far >= limits[1] and far <= limits[2] and front <= limits[3] and top <= limits[4], far, front, top
+    end
+    local function see_way(theirs, rests) -- before that, how the character has it. theirs: its muzzle, in the axes of their wrist; rests: they only have it in the hand
+        local j = gun.on
+        if not (j and theirs) then return end
+        local at, turn = J.get_LocalPosition:call(j), J.get_LocalRotation:call(j)
+        local quiet = not is.IsAttack and n - (P.shaken or -CALM) > CALM
+        gun.same = quiet and gun.was_so and (at - gun.was_so):length() < STILL and apart(turn, gun.was_turned) < 0.5 and gun.same + 1 or 0
+        gun.was_so, gun.was_turned = at, turn
+        local sure, was = gun.same >= SAME and P.holds > HOLDING, gun.set_sure
+        if sure or not gun.set_turn and gun.same >= PASSES and within(LIKE, gun.lies, theirs) then
+            local more = sure and was -- a bit more of the same
+            gun.set_on, gun.set_at, gun.set_turn, gun.set_sure = name_of(j), more and gun.set_at:lerp(at, 0.05) or at, more and gun.set_turn:slerp(turn, 0.05):normalized() or turn, sure
+            if gun.size and not OWN_GRIP[gun.called] then P.usual[gun.size] = gun end
+            if not more then
+                local p, q, _, far, front, top = j:call("get_BaseLocalPosition"), j:call("get_BaseLocalRotation"), within(LIKE, gun.lies, theirs)
+                note("the %s lies in the hand as the character has it %s: from %s, %.4f %.4f %.4f m, turned %.4f %.4f %.4f %.4f; %.2f m from the wrist, %.0f degrees from the fingers, %.0f from the thumb. The hand was made with %.4f %.4f %.4f m, %.4f %.4f %.4f %.4f there: %.0f degrees away", gun.called,
+                    sure and "when they aim" or "now", gun.set_on, at.x, at.y, at.z, turn.w, turn.x, turn.y, turn.z, far, front, top, p.x, p.y, p.z, q.w, q.x, q.y, q.z, apart(q, turn))
+            end
+        end
+        if sure and (not was or gun.same % 64 == 0) or not gun.digits and rests then
+            gun.digits = {}
+            for i, d in ipairs(P.arms[RIGHT].digits) do gun.digits[i] = J.get_LocalRotation:call(d) end
+        end
+    end
+    local function fits(way, barrel) -- whether it can go so. barrel: how its muzzle is turned in it
+        if not way or way.set_on ~= name_of(gun.on) then return false end
+        if gun.tried[way] == nil then
+            local r, up, its_at, its_turn = P.arms[RIGHT], gun.on:call("get_Parent"), hung(gun)
+            local back, q = r.wq:inverse(), J.get_Rotation:call(up)
+            local turn = q * way.set_turn
+            local ok, far, front, top = within(FITS, back * (J.get_Position:call(up) + q * way.set_at + turn * its_at - r.w), back * (turn * (its_turn * barrel)))
+            gun.tried[way] = ok
+            note("the %s %s go in the hand as %s until the character aims with it: %.2f m from the wrist, %.0f degrees from the fingers, %.0f from the thumb", gun.called, ok and "can" or "cannot", way.called and "the " .. way.called or "the hand was made", far, front, top)
+        end
+        return gun.tried[way]
+    end
+    local function way_of(barrel) -- the best one that is known, nil if none is
+        local j = gun.on
+        if not j then return nil end
+        if gun.set_turn then return gun.set_on == name_of(j) and gun or nil end
+        if not gun.size or OWN_GRIP[gun.called] then return nil end
+        if fits(P.usual[gun.size], barrel) then return P.usual[gun.size] end
+        local other = P.usual[gun.size == "long" and "short" or "long"]
+        if fits(other, barrel) then return other end
+        if not P.made or P.made.set_on ~= name_of(j) then P.made = { set_on = name_of(j), set_at = j:call("get_BaseLocalPosition"), set_turn = j:call("get_BaseLocalRotation") } end
+        return fits(P.made, barrel) and P.made or nil
+    end
+    local function pinned(barrel) -- whether it goes so in this frame
+        local way, pin = way_of(barrel), gun.pin
+        if not way then gun.pin = nil
+        elseif not pin then gun.pin = { at = way.set_at, turn = way.set_turn }
+        else pin.at, pin.turn = pin.at:lerp(way.set_at, 0.2), pin.turn:slerp(way.set_turn, 0.2):normalized() end -- from one to another, little by little
+        if way then gun.pin.digits = gun.digits or way.size == gun.size and way.digits or P.usual[gun.size] and P.usual[gun.size].digits end
+        return set_in_hand()
     end
     local function hold_gun(v, its) -- how the hand holds it: its front, its top and where its shots come out, in the axes of the wrist. The game says it as soon as the gun is in the hand, before anything has moved
         if not (gun and gun.mine and G.out:call(gun.o) == true) then return end
@@ -452,21 +543,28 @@ function new_hands()
         hang(gun)
         if gun.held == false then gun.out_for = 0 return end
         gun.out_for = gun.out_for + 1
-        gun.kept = (is.IsChangeWeapon or gun.out_for <= FRESH) and 1 or max(0, (gun.kept or 0) - 1 / SWAP)
-        if set_in_hand() then hang(gun) end
-        local busy = its or gun.kept > 0 or is.IsReload or is.IsChangeWeapon or is.IsChangeBullet or is.IsPumpAction or is.IsSwitchLight or loading ~= nil
-        if gun.steady and busy then return end
+        if gun.out_for == 1 then gun.kept, gun.closed, gun.pin = 1, 1, nil end
         local r, place, own = P.arms[RIGHT], PLACE:call(gun.place), T.get_Rotation:call(gun.place):inverse()
-        local at, turn = gun.at, gun.turn
+        local barrel = (own * q):normalized()
+        local theirs = gun.on and (gun.lies_turn * barrel):normalized() -- the muzzle, in the axes of the wrist, as the character has it
+        local loose = its or is.IsReload or is.IsPumpAction or is.IsChangeBullet
+        gun.kept = max(0, min(1, gun.kept + (loose and -1 or 1) / SWAP))
+        gun.closed = max(0, min(1, gun.closed + (P.holds > HOLDING and -1 or 1) / SWAP)) -- while they aim, the fingers are theirs: one of them is on the trigger
+        see_way(theirs, gun.out_for > AT_REST and P.holds == 0 and not (loose or loading or is.IsLight or is.IsChangeWeapon or is.IsAttack))
+        local set = pinned(barrel)
+        if set then hang(gun) end
+        local busy = loose or loading ~= nil or set and gun.kept < 1 or not set and (is.IsChangeWeapon or is.IsSwitchLight)
+        if gun.steady and busy then return end
+        local at, turn = gun.lies, gun.lies_turn
         if not at then at, turn = r.wq:inverse() * (place - r.w), r.wq:inverse() * own:inverse() end -- as it is now
-        local m = (turn * (own * q)):normalized() -- the muzzle, in the axes of the wrist
-        local k = front_of_gun(m, v)
+        local m = (turn * barrel):normalized() -- and as it goes in the hand
+        local k = front_of_gun(theirs or m, v)
         local f = m * AXES[k]
         if gun.held == nil and (at:length() > 0.35 or angle(f, r.f) > 75) then
             if not gun.odd then gun.odd = true note("the %s is not held by the hand: %.2f m from the wrist, %.0f degrees from the fingers", gun.called, at:length(), angle(f, r.f)) end
             return
         end
-        local top, sure = top_of_gun(m, k)
+        local top, sure = top_of_gun(theirs or m, m, k)
         if gun.f and (gun.front ~= k or gun.top ~= top) then -- it was held on its side
             gun.f, gun.u = nil, nil
             ease(r)
@@ -474,18 +572,10 @@ function new_hands()
         local by = gun.steady and 0.2 or 1 -- while the character takes it out, it follows what the game does
         gun.f, gun.u = mix(gun.f, f, by), mix(gun.u, m * AXES[top], by)
         gun.rest = vr.facing(gun.f, gun.u):inverse()
-        gun.line = at + turn * (own * (pos - place))
+        gun.line, gun.ends = at + turn * (own * (pos - place)), m -- where its muzzle is, and how it is turned
         gun.its_at, gun.its_turn = at, turn
         gun.front, gun.top, gun.fix = k, top, k ~= AHEAD and vr.facing(AXES[k], AXES[top]) or nil
         gun.steady = gun.steady or not busy
-        if gun.steady and gun.joint and not is.IsAttack then
-            gun.set_on, gun.set_at, gun.set_turn = name_of(gun.joint), J.get_LocalPosition:call(gun.joint), J.get_LocalRotation:call(gun.joint)
-            if not gun.digits or gun.seen % 64 == 0 then
-                gun.digits = {}
-                for i, d in ipairs(r.digits) do gun.digits[i] = J.get_LocalRotation:call(d) end
-            end
-            P.usual = gun
-        end
         if gun.steady then for _, name in ipairs(HOLD) do gun.as[name] = gun[name] end end
         gun.seen = gun.seen + 1
         local now = k * 100 + top * 10 + (sure and 1 or 0)
@@ -496,16 +586,32 @@ function new_hands()
         end
     end
     local function carry(x, wrist, q) -- to the hand of this frame: its shells, its laser and what a blade touches come before the game takes it there
-        if not (x and x.at and G.out:call(x.o) == true) then return end
-        T.set_Position:call(x.place, wrist + q * x.at)
-        T.set_Rotation:call(x.place, (q * x.turn):normalized())
+        if not (x and (x.at or x.child and x.strays) and G.out:call(x.o) == true) then return end
+        if x.child then -- it goes back after the frame
+            if not P.was.weapon then return end
+            P.was.weapon.carried = P.was.weapon.carried or { x.place, T.get_LocalPosition:call(x.place), T.get_LocalRotation:call(x.place) }
+        end
+        T.set_Position:call(x.place, wrist + q * x.lies)
+        T.set_Rotation:call(x.place, (q * x.lies_turn):normalized())
+    end
+    local function strays() -- a child of the hand should go where its joint is put. If it does not, it is taken there
+        local r = P.arms[RIGHT]
+        if not (gun and gun.child and gun.on and gun.ends and P.was.weapon) or gun.strays or gun.kept < 1 or r.free then return end
+        local pos, q = tip_of(gun)
+        if not pos then return end
+        local back = J.get_Rotation:call(r.wrist):inverse()
+        local off, turned = (back * (pos - J.get_Position:call(r.wrist)) - gun.line):length(), apart((back * q):normalized(), gun.ends)
+        gun.away_for = (off > 0.02 or turned > 4) and (gun.away_for or 0) + 1 or 0
+        if gun.away_for < 5 then return end
+        gun.strays = true
+        note("the %s does not go where the hand has it, but %.1f cm and %.0f degrees away: from now on it is taken there", gun.called, 100 * off, turned)
     end
     -- Where the left hand goes on this gun: as the game has it when it aims. It is kept, with its fingers, for when it does not. Not
     -- while the character takes a shot, pumps or comes back from that: then its hands are somewhere else, and the gun would turn with them.
-    -- And not with the flashlight in that hand: then it only goes under the other one.
+    -- And not while they stand as with the flashlight in that hand: then it only goes under the other one.
     local function learn(at, turn)
         local l, r = P.arms[LEFT], P.arms[RIGHT]
-        if is.TakeFlashLight or is.IsLight then P.still = 0 return end
+        if is.IsLight then P.still = 0 return end
         local palm = at + turn * l.f * PALM
         P.still = P.palm_was and (palm - P.palm_was):length() < STILL and (P.still or 0) + 1 or 0
         P.palm_was = palm
@@ -588,11 +694,30 @@ function new_hands()
         if not valid(go) then torch = nil return end
         if torch and torch.go == go then return end
         local o = comp(go, APP .. "FlashLight")
-        torch = o and { go = go:add_ref(), o = o:add_ref(), place = go:call("get_Transform"):add_ref(), laid = 0 }
+        torch = o and { go = go:add_ref(), o = o:add_ref(), place = go:call("get_Transform"):add_ref(), laid = 0, same = 0, at_it = 0 }
+    end
+    -- The flashlight goes in the left hand in one way too: as the character has it when they are at rest with it. When they aim with a long
+    -- gun their hand opens for it, and the game hides the flashlight.
+    local function torch_in_hand(wrist, q)
+        local place, back, way = torch.place, q:inverse(), P.torch
+        if (P.rests or 0) > AT_REST then
+            local at, turn = back * (PLACE:call(place) - wrist), (back * T.get_Rotation:call(place)):normalized()
+            torch.same = torch.was_so and (at - torch.was_so):length() < STILL and apart(turn, torch.was_turned) < 0.5 and torch.same + 1 or 0
+            torch.was_so, torch.was_turned = at, turn
+            if torch.same >= SAME and not way.at then
+                way.at, way.turn, way.digits = at, turn, {}
+                for i, j in ipairs(P.arms[LEFT].digits) do way.digits[i] = P.was.digits[i] or J.get_LocalRotation:call(j) end
+                note("the flashlight lies in the left hand as the character has it now: %.4f %.4f %.4f m from the wrist, turned %.4f %.4f %.4f %.4f", at.x, at.y, at.z, turn.w, turn.x, turn.y, turn.z)
+            end
+        else torch.same, torch.was_so = 0, nil end
+        if not way.at then return end
+        P.was.torch = { torch.go, place, T.get_LocalPosition:call(place), T.get_LocalRotation:call(place) }
+        T.set_Position:call(place, wrist + q * way.at)
+        T.set_Rotation:call(place, (q * way.turn):normalized())
     end
     local function lay(a, wrist, q, front) -- the flashlight on the fist, with its light to where the hand points. front: to where it goes now
         local place, palm = torch.place, wrist + q * a.f * PALM
-        P.was.torch = { torch.go, place, T.get_LocalPosition:call(place), T.get_LocalRotation:call(place) }
+        P.was.torch = P.was.torch or { torch.go, place, T.get_LocalPosition:call(place), T.get_LocalRotation:call(place) }
         local by = AS_IT_IS:slerp(vr.between(front, P.left_to), torch.laid)
         T.set_Position:call(place, palm + q * a.u * (RIDE * torch.laid) + by * (PLACE:call(place) - palm))
         T.set_Rotation:call(place, (by * T.get_Rotation:call(place)):normalized())
@@ -603,8 +728,11 @@ function new_hands()
         local lamp = torch and LAMP.go:call(torch.o)
         if not joint or not valid(lamp) then return end
         local place, a = lamp:call("get_Transform"), P.arms[LEFT]
-        local wrist, q, lens, turn = J.get_Position:call(a.wrist), J.get_Rotation:call(a.wrist), EX.pos:call(joint), EX.turn:call(joint)
-        local held = is.TakeFlashLight and (lens - wrist):length() < 0.3
+        local wrist, q = J.get_Position:call(a.wrist), J.get_Rotation:call(a.wrist)
+        local held = is.TakeFlashLight and not P.away -- for the game it is in that hand with the gun in both too, but there nobody sees it
+        if held and not is.IsSwitchLight then torch_in_hand(wrist, q) end
+        local lens, turn = EX.pos:call(joint), EX.turn:call(joint)
+        held = held and (lens - wrist):length() < 0.3
         if held and not is.IsSwitchLight then
             if not torch.axis then -- the light comes out of the end that is out of the hand
                 local out = lens - (wrist + q * a.f * PALM)
@@ -634,6 +762,12 @@ function new_hands()
         if not to then return end
         if from then T.set_Position:call(place, from) end
         T.set_Rotation:call(place, vr.facing(to * -1, TOP)) -- as the game does it with where it has to go, the light comes out of the back of the lamp, of its -z
+        local whose = lit and (held and "the hand" or P.away and gun and "the " .. gun.called) or nil -- for the report: whether there is light, wherever it goes
+        torch.at_it = whose and torch.goes == whose and torch.at_it + 1 or 0
+        torch.goes = whose
+        if torch.at_it ~= 20 then return end
+        H.lights = (H.lights or 0) + 1
+        if H.lights <= 40 then note("the light goes with %s: %s. Of what can be seen, the game says %x and gets %x", whose, lamp:call("get_Draw") == true and "it is drawn" or "IT IS NOT DRAWN", torch.said or 0, torch.shows or 0) end
     end
 
     ---------------------------------------------------------------- ammunition by hand
@@ -867,6 +1001,9 @@ function new_hands()
             give_back_guns()
             guns, torch = {}, nil
             P = bones(body) or { of = body, none = true, arms = {} }
+            local who = tostring(body.go:call("get_Name"))
+            usual[who], torches[who] = usual[who] or {}, torches[who] or {}
+            P.usual, P.torch = usual[who], torches[who]
             if P.none then note("this character does not have the arms that it takes") end
         end
         return not P.none and J.get_Valid:call(P.arms[RIGHT].wrist) == true and P or nil
@@ -886,13 +1023,7 @@ function new_hands()
                 J.set_LocalRotation:call(p.base, was.turn)
             end
         end)
-        if was.weapon then try("gun back", function()
-            local j, pos, turn, digits = table.unpack(was.weapon)
-            if J.get_Valid:call(j) ~= true then return end
-            J.set_LocalPosition:call(j, pos)
-            J.set_LocalRotation:call(j, turn)
-            for i, q in ipairs(digits) do J.set_LocalRotation:call(p.arms[RIGHT].digits[i], q) end
-        end) end
+        if was.weapon then try("gun back", unpin, p, was.weapon) end
         if was.magazine then try("magazine back", function()
             local j, pos, turn = table.unpack(was.magazine)
             if J.get_Valid:call(j) == true then J.set_LocalPosition:call(j, pos) J.set_LocalRotation:call(j, turn) end
@@ -915,7 +1046,7 @@ function new_hands()
         try("only the gun", R.leave)
         holsters.leave()
         if P then
-            for _, k in ipairs({ "turn", "twist", "walks", "holds", "raised", "grips", "clip", "swing", "there", "ready", "mine", "palm_was", "rest", "at_gun", "pace", "seeks", "away", "apart", "waits" }) do P[k] = nil end
+            for _, k in ipairs({ "turn", "twist", "walks", "holds", "raised", "grips", "clip", "swing", "there", "ready", "mine", "palm_was", "rest", "at_gun", "pace", "seeks", "away", "apart", "waits", "rests" }) do P[k] = nil end
             for _, a in ipairs(P.arms) do a.mode, a.swap, a.shown, a.free = "game", 0, nil, true end
         end
         room[LEFT].gone, room[RIGHT].gone = nil, nil
@@ -964,6 +1095,8 @@ function new_hands()
         local its = H.throws or is.IsKnifeAction and not blade or is.IsJack or is.IsEvent or is.IsAttack and not gun
         local on_gun = is.IsReload or is.IsPumpAction or is.IsChangeBullet
         P.holds = is.IsHold and gun and not (on_gun or is.IsChangeWeapon or its) and (P.holds or 0) + 1 or 0
+        local opens = is.IsHold and not (gun and gun.size == "short" and torch and (torch.said or 0) & TORCH ~= 0) -- that hand is for the gun too, and has not the flashlight as at rest
+        P.rests = is.IsLight and is.TakeFlashLight and not (P.away or is.IsSwitchLight or opens or is.IsAttack or on_gun or is.IsChangeWeapon or its) and (P.rests or 0) + 1 or 0 -- with the flashlight in the hand
         hold_gun(v, its)
         if knife then hang(knife) end
         if is.IsAttack or on_gun then P.shaken = n end
@@ -1132,7 +1265,10 @@ function new_hands()
         local high = CHOICE.raise and right and gun ~= nil and v.at.y - rp.y < limit[1] and angle(H.points, v.gaze * FRONT) < limit[2]
         P.change = high ~= (P.raised == true) and (P.change or 0) + 1 or 0
         if P.change > (high and 6 or 30) or not (right and gun) then P.raised, P.change = high, 0 end
-        H.aims = P.raised == true or seek
+        -- With a long gun, the first time that the flashlight is on: until it is known how it goes in the hand, they do not aim.
+        local shows = P.raised and lit and not (P.away or P.torch.at or pull) and gun ~= nil and gun.size == "long" and (P.torch.waits or 0) < LETS_SEE
+        if shows then P.torch.waits = (P.torch.waits or 0) + 1 end
+        H.aims = P.raised == true and not shows or seek
         -- The left hand.
         if l.mode == "slide" then -- over it, and turned as much as it can to how the player has theirs
             local its = (wrist_turn * gun.its_turn):normalized()
@@ -1149,7 +1285,7 @@ function new_hands()
         else go(l, v, l.w, l.wq, pole(LEFT, TOP)) end
         l.works = on_gun
         if P.clip and not R.gun then try("magazine", take_magazine) end
-        -- A hand that is at the gun, or takes something to it, has no room for the flashlight: it goes away, and the gun has its light until then.
+        -- A hand that is at the gun, or takes something to it, has no room for the flashlight: nobody sees it, and the gun has its light until then.
         local taken = H.hold or P.clip ~= nil or l.mode == "slide" or seek
         P.apart = taken ~= (P.away == true) and (P.apart or 0) + 1 or 0
         if P.apart > (taken and TAKEN or FREE) and not (its or on_gun or is.IsChangeWeapon) then P.away, P.apart = taken, 0 end
@@ -1158,7 +1294,8 @@ function new_hands()
         if P.clip then to = gun.grip and gun.grip.digits or gun.k and gun.k.up and fist() or open or fist()
         elseif l.mode == "slide" then to = open or fist()
         elseif l.mode == "gun" then to = not on_gun and P.holds <= HOLDING and open or nil
-        elseif l.mode == "hand" and grip and not is.TakeFlashLight then to = fist() end
+        elseif l.mode == "hand" and is.TakeFlashLight and not P.away then to = P.torch.digits
+        elseif l.mode == "hand" and grip then to = fist() end
         l.curl = max(0, min(1, (l.curl or 0) + (to and 1 or -1) / SWAP))
         if l.curl > 0 then
             if l.curl * SWAP < 1.5 and to then l.grasp = {} end
@@ -1178,14 +1315,15 @@ function new_hands()
     end
     -- The flashlight: the game takes it out where it is dark, and puts it away where it is not. What the player asks for goes before that:
     -- on, it stays, and off too, until it gets dark another time. It does not go away and come back by the arms of the character: while
-    -- they aim they never get to it, and with their movement the gun would turn in the hand. This is asked in a menu as well, or else the
-    -- game would put it away there. For the game there are three things: that it is asked for, which is how the character stands and
-    -- holds the gun, that it is in the hand, and that there is light. With the left hand at the gun there is only light.
+    -- they aim they never get to it. This is asked in a menu as well, or else the game would put it away there. For the game there are three
+    -- things: that it is asked for, which is how the character stands and holds the gun, that it is in the hand, and that there is light.
+    -- With the left hand at the gun, the first one is not so. The other two are, always together: a flashlight that is put away is not
+    -- drawn, and its light, which hangs from it, is not either.
     local want, whose, light_seen, dark_for, button = nil, nil, false, 0, nil
-    local lit, own, other_for, said = nil, nil, 0, nil -- whether there is light, nil if the arms are the game's; what the game would do, and for how many frames that has been something else; and whether it was in the hand
+    local own, other_for, said = nil, 0, nil -- what the game would do, and for how many frames that has been something else; and whether the character was told to stand as with it
     local function has_lamp() return valid(LAMP.on:call(P.cond)) end
     function lamp_back()
-        if not (lit and valid(P.go) and has_lamp()) or IS.IsLight:call(P.cond) == true or IS.TakeFlashLight:call(P.cond) == true or IS.OnFlashLight:call(P.cond) ~= true then return end
+        if not (lit and valid(P.go) and has_lamp()) or IS.IsLight:call(P.cond) == true or IS.OnFlashLight:call(P.cond) ~= true then return end
         vr.lamp(P.cond:get_address(), true)
         RELIGHT:call(P.cond)
     end
@@ -1241,15 +1379,39 @@ function new_hands()
         own = vr.lamp(P.cond:get_address(), out)
         local as_it_was = said == out and was == lit
         said = out
-        if is.IsLight == out and is.TakeFlashLight == out and is.OnFlashLight == lit then return end
-        if is.IsLight ~= out or is.TakeFlashLight ~= out then RELIGHT:call(P.cond) end -- the three as it is told
-        if lit ~= out or is.OnFlashLight ~= lit then LIGHT_ON:call(P.cond, lit) end
-        is.IsLight, is.OnFlashLight, is.TakeFlashLight = out, lit, out
+        if is.IsLight == out and is.TakeFlashLight == lit and is.OnFlashLight == lit then return end
+        if is.IsLight ~= out then RELIGHT:call(P.cond) end -- the three as it is told
+        LIT.taken:call(P.cond, lit)
+        LIT.on:call(P.cond, lit)
+        is.IsLight, is.OnFlashLight, is.TakeFlashLight = out, lit, lit
         if was ~= lit then return try("the click", click) end
         if not as_it_was then return end
         H.relit = (H.relit or 0) + 1
         if H.relit <= 20 or H.relit % 500 == 0 then note("the game had the flashlight in another way: it is %s again, %d times so far", lit and "on" or "off", H.relit) end
     end
+    -- In each frame the movement of the character says what can be seen of what they carry. When they aim with a long gun, the flashlight
+    -- cannot, and there are movements that put out its light. Here it is seen while it is in the hand of the player, and its light always.
+    local SHOWN, NOW = "<DisplayControlTarget>k__BackingField", "<Current>k__BackingField"
+    try("what is seen of the flashlight", function()
+        sdk.hook(fn(APP .. "FlashLight", "updateDrawLight"), function(args)
+            local mine = thread.get_hook_storage()
+            mine.shown = nil
+            if not (lit and H.used and torch and P and P.equip) or is.IsEvent or is.IsJack or sdk.to_int64(args[2]) ~= torch.o:get_address() then return end
+            local shown = P.equip:get_field(SHOWN)
+            local what = shown and shown:get_field(NOW)
+            if not what then return end
+            mine.shown, mine.what = shown, what
+            torch.said, torch.shows = what, P.away and what & ~TORCH | SOURCE or what | TORCH | SOURCE
+            shown:set_field(NOW, torch.shows)
+        end, function(ret)
+            local mine = thread.get_hook_storage()
+            if mine.shown then
+                mine.shown:set_field(NOW, mine.what)
+                mine.shown = nil
+            end
+            return ret
+        end)
+    end)
     function H.again(v)
         if not (H.used and P and P.was) then return end
         local by = catch_up(v) -- what the character has moved since then goes for all of it
@@ -1260,7 +1422,10 @@ function new_hands()
             J.set_Rotation:call(P.base, P.set)
         end
         for _, a in ipairs(P.arms) do if not a.free then a.got = put(a) end end
-        if P.was.weapon and gun then set_in_hand() end
+        if P.was.weapon and gun then
+            set_in_hand()
+            if gun.child then carry(gun, J.get_Position:call(P.arms[RIGHT].wrist), J.get_Rotation:call(P.arms[RIGHT].wrist)) end
+        end
     end
     local function ended() -- where the arms are, after everything that the game does with them
         for i, a in ipairs(P.arms) do
@@ -1270,6 +1435,7 @@ function new_hands()
                 if off > 0.02 then put(a) H.fought = (H.fought or 0) + 1 end -- something of the game was after it
             end
         end
+        try("the gun in the hand", strays)
         local _, turn = aimed()
         if turn and P.arms[RIGHT].swap == 0 and gun.seen > 30 and not (is.IsReload or is.IsChangeWeapon or is.IsChangeBullet or is.IsPumpAction or loading) then worst[3] = max(worst[3], angle(turn * OUT, H.points)) end
     end

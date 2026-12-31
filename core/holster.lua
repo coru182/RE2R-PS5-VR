@@ -78,6 +78,10 @@ function new_holsters(tools)
             if within(d.y, p.up) and within(d.x, p.right) and within(-d.z, p.front) then return p, d end
         end
     end
+    function h.size(name) -- "short" or "long", nil if that is not the name of a gun
+        local number = tonumber(name:match("^wp(%d+)"))
+        return number and (short(number) and "short" or "long") or nil
+    end
     function h.leave() h.at, since, pressed = nil, HIDDEN + 1, true end
     function h.frame(c)
         since = c.seen and 0 or since + c.dt
@@ -102,8 +106,7 @@ function new_holsters(tools)
             end
             return
         end
-        local has = c.gun and tonumber(c.gun:match("^wp(%d+)"))
-        has = has and (short(has) and "short" or "long")
+        local has = c.gun and h.size(c.gun)
         if h.at ~= p.name then
             h.at = p.name
             if n - felt > AGAIN and (has == p.kind or to_take(c.bag, p.kind)) then felt = n tools.shake(RIGHT, 80, 25) end

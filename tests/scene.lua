@@ -65,6 +65,7 @@ function field(a, name) -- nil: it has no such field
     return all and (all[name] and all[name].at or 0)
 end
 function set_field(a, name, b) O[a].fields = O[a].fields or {} O[a].fields[name] = O[b] end
+function set_number(a, name, v) O[a].fields = O[a].fields or {} O[a].fields[name] = v end
 -- The game calls one of its own functions, that the scripts hook. own: what it does -> a number. What it gives, after them.
 local function call_hooked(type, name, o, own)
     local all, mine, args = debug.getregistry()["recore.hooks"] or {}, {}, { sdk.to_ptr(0x10), sdk.to_ptr(o.at) }
@@ -112,11 +113,50 @@ M["via.GameObject"] = {
     destroy = function(_, go) local o = O[go:get_address()] check(o.valid, "destroyed twice") o.valid = false destroyed[#destroyed + 1] = o if o.name == "re2vr_menu" then for _, p in ipairs(pieces) do p.props.Visible = false end end end,
     set_DrawSelf = function(o, v) o.draw = v end,
 }
+local CHILD = { stiff = false }
 local function above(o) -- what a joint hangs from
-    if o.up then local b = above(o.up) return { pos = b.pos + b.turn * o.up.pos, turn = b.turn * o.up.turn } end
-    return o.base or o.go.transform
+    local j = o.up
+    if not j then return o.base or CHILD.now(o.go.transform) end
+    local p, q = j.pos, j.turn
+    while j.up do j = j.up p, q = j.pos + j.turn * p, j.turn * q end
+    local b = j.base or CHILD.now(j.go.transform)
+    return { pos = b.pos + b.turn * p, turn = b.turn * q }
 end
-M["via.Transform"] = { get_LocalPosition = function(o) return o.pos * 1 end, get_LocalRotation = function(o) return (o.turn or Y(0)) * 1 end, set_LocalPosition = function(o, v) o.pos = v * 1 end, set_LocalRotation = function(o, v) o.turn = v * 1 end,
+-- An object can be a child of a joint: then it goes where that one goes, at any moment. t.on: the joint; t.off: how far from it and how turned.
+-- stiff: it does not see that the joint itself has been moved, only what is above it.
+function CHILD.on(t) local j = rawget(t, "on") return j and j.pos and rawget(t, "off") and j or nil end
+function CHILD.where(j)
+    local b, stiff = above(j), CHILD.stiff and j.game
+    return b.pos + b.turn * (stiff and j.game[1] or j.pos), b.turn * (stiff and j.game[2] or j.turn)
+end
+function CHILD.now(t)
+    local j, off = CHILD.on(t), rawget(t, "off")
+    if not j then return t end
+    local p, q = CHILD.where(j)
+    return { pos = p + q * off[1], turn = (q * off[2]):normalized() }
+end
+CHILD.meta = {
+    __index = function(t, k)
+        if k ~= "pos" and k ~= "turn" then return nil end
+        local j, off = CHILD.on(t), rawget(t, "off")
+        if not j then return rawget(t, "alone")[k] end
+        local p, q = CHILD.where(j)
+        return k == "pos" and p + q * off[1] or k == "turn" and (q * off[2]):normalized() or nil
+    end,
+    __newindex = function(t, k, v)
+        local j, off = CHILD.on(t), rawget(t, "off")
+        if k ~= "pos" and k ~= "turn" then rawset(t, k, v) return end
+        if not j then rawget(t, "alone")[k] = v return end
+        local p, q = CHILD.where(j)
+        if k == "pos" then off[1] = q:inverse() * (v - p) else off[2] = (q:inverse() * v):normalized() end
+    end }
+function CHILD.of(t, j) -- from now on
+    t.on, t.alone, t.pos, t.turn = j, { pos = t.pos, turn = t.turn }, nil, nil
+    return setmetatable(t, CHILD.meta)
+end
+M["via.Transform"] = { get_LocalPosition = function(o) return (CHILD.on(o) and o.off[1] or o.pos) * 1 end, get_LocalRotation = function(o) return (CHILD.on(o) and o.off[2] or o.turn or Y(0)) * 1 end,
+    set_LocalPosition = function(o, v) if CHILD.on(o) then o.off[1] = v * 1 else o.pos = v * 1 end end, set_LocalRotation = function(o, v) if CHILD.on(o) then o.off[2] = v * 1 else o.turn = v * 1 end end,
+    get_ParentJoint = function(o) return o.on and o.on.props.Name or "" end, get_Parent = function(o) return o.on and o.on.go.transform.at end,
     get_Rotation = function(o) return (o.turn or Y(0)) * 1 end, set_Position = function(o, v) o.pos = v * 1 end, set_Rotation = function(o, v) o.turn = v * 1 end, get_Joints = function(o) return list_of(o.joints) end, get_Position = function(o) return (o.pos or V3(0, 0, 0)) * 1 end, getJointByName = function(o, name) return o.named and o.named[name] and o.named[name].at end }
 M["via.Joint"] = {
     get_Valid = function(o) return o.go.valid and not o.dead end,
@@ -830,7 +870,7 @@ local function hands()
     local skull = joint("head", joint("neck_0", spine, V3(0, 1.52, -0.02), Y(0)), V3(0, 1.62, 0), Y(0))
     -- In the part of the guns that are loaded by their parts the hands are as those of the game: one is the other in a mirror, with the fingers to a
     -- side of the wrist, the thumb to its front and the palm down. And how the arms were made says something else: there the thumbs do not go to the front.
-    local real_hands = PART == "reload" or PART == "holsters" or PART == "quick" or PART == "grasp" or PART == "sight"
+    local real_hands = PART == "reload" or PART == "holsters" or PART == "quick" or PART == "grasp" or PART == "sight" or PART == "torch"
     local TWIST = real_hands and X(61) or Y(0)
     local DRAWN = Y(90) * X(180)        -- and the axes of the joints of the left fingers are not as in the mirror
     local function other_side(q) return Quaternion.new(q.w, q.x, -q.y, -q.z) end
@@ -874,7 +914,7 @@ local function hands()
     -- How the animation has it: each joint, turned from there, in the axes of the character.
     local function pose(j, turn) j.turn = j.up.turn_first:inverse() * turn * j.turn_first end
     local function Z(a) a = math.rad(a) / 2 return Quaternion.new(math.cos(a), 0, 0, math.sin(a)) end
-    local function world(j) return M["via.Joint"].get_Position(j), M["via.Joint"].get_Rotation(j) end
+    local function world(j) local b = above(j) return b.pos + b.turn * j.pos, b.turn * j.turn end
     local loose = Y(0)                  -- how what is in the hand turns there, in a reload or with the knife
     local two, held_at, held_turn -- where the game wants the left hand from the right one, with both on the gun, and where it gets to
     local changing                      -- for how many frames the character has been going from one gun to another. With that, the gun goes in the hand from where it was put away
@@ -885,8 +925,9 @@ local function hands()
         pose(L.shoulder, Z(-65 + 4 * s)) pose(L.elbow, Y(-80)) pose(L.wrist, X(20 * s))
         if two then pose(R_.shoulder, Y(60) * Z(80 + 3 * s)) pose(R_.elbow, Y(100)) else pose(R_.shoulder, Z(65 + 3 * s)) pose(R_.elbow, Y(95)) end -- with both hands on a gun, that one is closer to the body
         pose(R_.wrist, X(10) * Y(5 * s) * TWIST:inverse() * TWIST:inverse()) -- with the gun straight, or almost
+        if R_.aims then M["via.Joint"].set_Rotation(R_.wrist, T.turn * R_.aims) end -- or straight, whatever the arm does
         R_.weapon.turn = R_.weapon.props.BaseLocalRotation * (changing and (X(60 - changing) * Y(changing / 2)):normalized() or loose)
-        R_.weapon.pos = R_.weapon.props.BaseLocalPosition + (changing and V3(0.3, 0.2, -0.25) * (1 - changing / 60) or V3(0, 0, 0))
+        R_.weapon.pos = R_.weapon.props.BaseLocalPosition + (changing and V3(0.3, 0.2, -0.25) * (1 - changing / 60) or R_.slid or V3(0, 0, 0))
         for i, j in ipairs(R_.fingers) do j.turn = (j.props.BaseLocalRotation * Z((real_hands and 30 + i or 0) - (changing and 35 or 0))):normalized() end -- around the butt, or open
     end
     ---- What is in the right hand: the gun, whose muzzle is ahead of the wrist and a bit up, or the knife. Each one has axes of its own.
@@ -959,6 +1000,7 @@ local function hands()
         turn = to * TWIST * vr.facing(V3(-1, 0, 0), V3(0, 0, 1)) * X(-w.front) * Z(w.roll) * w.own -- in the axes in which the arms were made: the fingers to -x, the thumb to +z
         w.hangs.fields.OfsetPosition, w.hangs.fields.OfsetRotation = to * (TWIST * (how.away or V3(-0.08, -0.02, 0.01)) - (R_.weapon.at_first - R_.wrist.at_first)), turn:normalized()
         everything[w.o.at] = w
+        if real_hands and not how.joint then w.hangs.fields.Joint, w.on = nil, R_.weapon CHILD.of(go.transform, R_.weapon) end -- in the hand it is a child of that joint
         return w
     end
     local function gun(name, muzzle_at, kind, how, muzzle_turn)
@@ -989,9 +1031,14 @@ local function hands()
     local odd = gun("wp8700", V3(0, 0.1, 0.5), 3, { front = 30, roll = 61 }, other_way:inverse())
     local knife = held("wp4500", "app.ropeway.implement.Melee", {}, { front = -70, roll = 10, away = V3(-0.1, -0.01, 0.02) })
     local function seat(w) -- the game puts it where it hangs from
-        local h = w.hangs.fields
+        local h, t = w.hangs.fields, w.go.transform
+        if not h.Joint and rawget(t, "alone") and t.on and t.on.pos then -- a child of that joint: it is put there once
+            if w.put ~= h.OfsetPosition then w.put, t.off = h.OfsetPosition, { h.OfsetPosition * 1, h.OfsetRotation * 1 } end
+            return
+        end
+        w.put, t.off = nil, nil -- if it goes with a joint, it is taken there in each frame
         local p, q = world(h.Joint or w.on)
-        w.go.transform.pos, w.go.transform.turn = p + q * h.OfsetPosition, (q * h.OfsetRotation):normalized()
+        t.pos, t.turn = p + q * h.OfsetPosition, (q * h.OfsetRotation):normalized()
     end
     equipment.props.EquipWeapon = pistol.o.at
     ---- The flashlight, in the left hand: the light comes out of -y, on the side of the little finger.
@@ -999,6 +1046,26 @@ local function hands()
     local lens = new("via.Joint", { go = torch, pos = V3(0, -0.07, 0), turn = Y(0), props = { Name = "lens" } })
     local lens_of = new("app.ropeway.ExtraJoint", { joint = function() return lens end })
     local light = add(torch, "app.ropeway.FlashLight", { IESLightGameObject = lamp.at, LightJoint = lens_of.at, TargetPosition = V3(0, 0, 0) })
+    -- What can be seen of it: the movement of the character says it in each frame. One that is put away is not drawn, and its light hangs from it.
+    local sees = { hides = 0 }
+    do
+    local NOW, BODY, SOURCE, FLASH = "<Current>k__BackingField", 8, 16, "app.ropeway.FlashLight"
+    local shows = new("app.ropeway.ValueTrigger`1<app.ropeway.EquipmentDefine.DisplayControlTarget>", { fields = { [NOW] = 0xff } })
+    equipment.fields = { ["<DisplayControlTarget>k__BackingField"] = shows }
+    function sees.light_up() -- the game's own part, with whoever hooks it: the last one, if the scripts have started more than once
+        local registry, hook = debug.getregistry(), nil
+        for _, h in ipairs(registry["recore.hooks"] or {}) do if h.method:get_name() == "updateDrawLight" and h.method:get_declaring_type():get_full_name() == FLASH then hook = h end end
+        local before, said = registry["recore.storage"], 0xff & ~sees.hides
+        registry["recore.storage"], shows.fields[NOW] = {}, said
+        if hook then check(hook.pre({ sdk.to_ptr(0x10), sdk.to_ptr(light.at) }) == nil, "the light of the flashlight is not the game's any more") end
+        local what, on = shows.fields[NOW], condition.props.OnFlashLight == true
+        torch.draw, lamp.own, torch.body = condition.props.TakeFlashLight == true, on and what & SOURCE ~= 0, what & BODY ~= 0
+        if hook then hook.post(sdk.to_ptr(0)) end
+        registry["recore.storage"] = before
+        check(shows.fields[NOW] == said, "what can be seen of the character is not as the game says after that: %x", shows.fields[NOW])
+        lamp.draw = lamp.own and torch.draw
+    end
+    end
     condition.props.FlashLight = torch.at
     lamp.transform.pos, lamp.transform.turn = V3(0, 0, 0), X(35)
 
@@ -1016,11 +1083,17 @@ local function hands()
     local own = {}                      -- each arm as the game has it: where its joints are, and how they are turned
     local function carried() -- what is in each hand
         local w = everything[equipment.props.EquipWeapon]
+        for _, x in pairs(everything) do -- what is not in the hand is not a child of it: it copies the place of a joint of the back
+            local t = x.go.transform
+            if x.on and x ~= w and not x.stowed then t.alone, t.off, t.on, x.put, x.hangs.fields.Joint, x.stowed = { pos = t.pos, turn = t.turn }, nil, nil, nil, spine, true end
+        end
+        if w and w.stowed then w.go.transform.on, w.hangs.fields.Joint, w.stowed = w.on, nil, nil end
         if w and not w.put_away then seat(w) end
         local p, q = world(L.wrist)
         local held = q * L.wrist.turn_first:inverse() * TWIST -- from how it was made: the fingers to +x, the thumb to +z
         torch.transform.turn = (held * vr.facing(V3(0, 1, 0), V3(0, 0, 1))):normalized()
         torch.transform.pos = p + held * V3(0.09, -0.01, 0.02)
+        if sees.slips then torch.transform.pos, torch.transform.turn = torch.transform.pos + held * V3(-0.02, 0.03, 0.04), (torch.transform.turn * sees.slips):normalized() end -- that hand opens
     end
     local function walls(p) return wall and V3(p.x, p.y, math.max(p.z, wall)) or p end
     the_game = function()
@@ -1049,6 +1122,7 @@ local function hands()
             held_at, held_turn = g:inverse() * (w - p), q:inverse() * a
         end
         for _, j in ipairs(L.fingers) do j.turn = (j.props.BaseLocalRotation * X(two and grasp or 10)):normalized() end
+        R_.weapon.game = { R_.weapon.pos * 1, R_.weapon.turn * 1 }
         carried()
         if at_work then at_work() end
         before = {}
@@ -1060,6 +1134,7 @@ local function hands()
         if fights == "all" then animation(t) end
         local cp, cq = main_go.transform.joints[1], nil
         cp, cq = M["via.Joint"].get_Position(cp), M["via.Joint"].get_Rotation(cp)
+        sees.light_up()
         if condition.props.OnFlashLight then -- it goes where the camera looks, and the light comes out of its back. Without light, nobody moves it
             light.props.TargetPosition = cp + cq * V3(0, 0, -8)
             lamp.transform.pos = (world(lens)) + V3(0, 0.05, 0)
@@ -1092,12 +1167,17 @@ local function hands()
                 same_turn(j.turn, before[i][2], "after the frame, the turn of " .. j.props.Name)
             end
         end
+        for _, w in pairs(everything) do -- and what is in their hand
+            local off = w.put and rawget(w.go.transform, "off")
+            if off then same3(off[1], w.put.x, w.put.y, w.put.z, "after the frame, where the " .. w.go.name .. " is in the hand", 1e-4) same_turn(off[2], w.hangs.fields.OfsetRotation, "after the frame, how the " .. w.go.name .. " is turned there") end
+        end
     end
     local function frames(k) for _ = 1, k do frame() end end
 
     singles["app.ropeway.PlayerManager"] = new("app.ropeway.PlayerManager", { props = { CurrentPlayer = hero.at } })
     singles["app.ropeway.SweetLightManager"] = new("app.ropeway.SweetLightManager", { fields = {} })
     M["via.GameObject"].get_DrawSelf = function(o) return o.draw end
+    M["via.GameObject"].get_Draw = M["via.GameObject"].get_DrawSelf
     rays.props.IsRayTracingOn = false
     play(true) cam_system.props.BusyCameraType = KIND.PLAYER
     GPU = 8500
@@ -1106,7 +1186,7 @@ local function hands()
     seen = function()
         now = { wrist = { world(L.wrist) }, right = { world(R_.wrist) }, head = (world(skull)), sl = (world(L.shoulder)), sr = (world(R_.shoulder)), el = (world(L.elbow)), er = (world(R_.elbow)), cog = { world(cog) },
             upper = { L = select(2, world(L.shoulder)), R = select(2, world(R_.shoulder)) }, fore = { L = select(2, world(L.elbow)), R = select(2, world(R_.elbow)) },
-            muzzle = { world(pistol.muzzle) }, long = { world(shotgun.muzzle) }, tilted = { world(tilted.muzzle) }, guns = {}, lens = { world(lens) }, lamp = { lamp.transform.pos * 1, lamp.transform.turn * 1 }, place = T.pos * 1, fingers = {}, grip = {} }
+            muzzle = { world(pistol.muzzle) }, long = { world(shotgun.muzzle) }, tilted = { world(tilted.muzzle) }, guns = {}, lens = { world(lens) }, lamp = { lamp.transform.pos * 1, lamp.transform.turn * 1 }, light = lamp.draw, torch = torch.draw and torch.body, place = T.pos * 1, fingers = {}, grip = {} }
         for i, j in ipairs(L.fingers) do now.fingers[i] = j.turn * 1 end
         for i, j in ipairs(R_.fingers) do now.grip[i] = j.turn * 1 end
         for _, w in pairs(everything) do now.guns[w] = { w.go.transform.pos * 1, w.go.transform.turn * 1, w.muzzle and { world(w.muzzle) }, w.magazine and { world(w.magazine) } } end
@@ -1174,8 +1254,13 @@ local function hands()
     check(sim.doing() == PLAY | HANDS | WALK | GUN | AIM, "with hands, what it is doing: %d", sim.doing())
     check(said("fingers: 17 and 17 joints; one hand is the other in a mirror; 17 are in both, at 0.0 mm from there at most, and their axes at " .. (real_hands and 180 or 164) .. " degrees"), "it does not say whether one hand is the other in a mirror")
     if real_hands then -- the guns that are loaded by their parts
-        return part_of("tests/reload.lua")({ check = check, said = said, lines = lines, new = new, M = M, O = O, gun = gun, everything = everything, equipment = equipment, condition = condition, hand = hand, reach = reach, frame = frame, frames = frames, R_ = R_, L = L, hero = hero, T = T, list_of = list_of,
+        return part_of(PART == "torch" and "tests/torch.lua" or "tests/reload.lua")({ child = CHILD, torch = torch, lamp = lamp, sees = sees, loosen = function(q, p) loose, R_.slid = q, p end, check = check, said = said, lines = lines, new = new, M = M, O = O, gun = gun, everything = everything, equipment = equipment, condition = condition, hand = hand, reach = reach, frame = frame, frames = frames, R_ = R_, L = L, hero = hero, T = T, list_of = list_of,
             now = function() return now end, eyes = eyes, near = near, points = points, same_turn = same_turn, world = world, angle = angle, KIND = KIND, cam_system = cam_system, gui = gui, bullets = bullets, reticle = reticle, interface = function(name) local g = interface(name, "app.ropeway.gui.RemainingBulletBehavior") drawn_guis[#drawn_guis + 1] = g return function() for i, x in ipairs(drawn_guis) do if x == g then table.remove(drawn_guis, i) return end end end end, guis = function() return R.guis end, cameras = function() return R.main.pos, R.second.pos end, in_scene = in_scene, to_option = to_option, start = function(kept) start_scripts(kept, false) end, shown = function() return R.show end,
+            somebody = function(name) -- the player is another one for a moment, and then this one with another name
+                local o, who = object("pl9000"), singles["app.ropeway.PlayerManager"].props
+                o.transform.pos, o.transform.named = V3(5, 0, 5), { head = new("via.Joint", { go = o, pos = V3(5, 1.5, 5), turn = Y(0), base = { pos = V3(0, 0, 0), turn = Y(0) } }) }
+                who.CurrentPlayer = o.at frames(20) hero.name = name who.CurrentPlayer = hero.at frames(1)
+            end,
             both = function(v, g) two, grasp = v, g or 60 end, work = function(f) at_work = f end, call_hooked = call_hooked, wants = wants, orders = function() return count.orders or 0 end, FINGERS = FINGERS, fail = function(name) fail = name end, watch = function(f) watch = f end, each = function(f) game_too = f end, where = where, face = function() return face end,
             skips = function(type, name) for _, h in ipairs(debug.getregistry()["recore.hooks"] or {}) do if h.method:get_name() == name and h.method:get_declaring_type():get_full_name() == type then return h.pre({}) == 1 end end end,
             part = PART, look = function(q) head.turn = facing * q wear() end, THUMB = THUMB, hand_is = hand_is, as_other = as_other, created = created, destroyed = destroyed, press = function(b) sim.pad(b) frames(2) sim.pad(0) frames(1) end, clicks = function() return count.clicks or 0 end, sim_doing = function() return sim.doing() end, back = function(w, name) return w.part[name].up.turn:inverse() end })
@@ -1349,14 +1434,14 @@ local function hands()
         local at = now.guns[w][3] points(at[2] * (turn or Y(0)) * V3(0, 0, 1), face * hand.rq * V3(0, 0, -1), what .. ", its front", most) points(at[2] * (turn or Y(0)) * V3(0, 1, 0), face * hand.rq * V3(0, 1, 0), what .. ", its top", most)
         near(late[1], now.guns[w][1], what .. ", before the end of the frame", 1e-3) same_turn(late[2], now.guns[w][2], what .. ", its turn before the end of the frame")
     end
-    local fresh = gun("wp2200", V3(0, 0.04, 0.3), 0, { front = 20, roll = 61, own = X(-50) })
+    local fresh = gun("wp2200", V3(0, 0.04, 0.3), 0, { front = 20, roll = 12, own = X(-50) })
     hand.rq = Y(-12) * X(15) * Z(10) reach() frames(10)
     from = #lines fresh.put_away, condition.props.IsChangeWeapon = true, true equipment.props.EquipWeapon = fresh.o.at frames(5) check(not said("the wp2200, as it comes out", from), "it is not in the hand yet") fresh.put_away = false
     for k = 1, 20 do loose = X(60 - 3 * k) * Y(2 * k) frame() straight("taken out, " .. k, fresh) end check(said("the wp2200 hangs from r_weapon", from) and said("the wp2200, as it comes out", from) and said("the wp2200 is made of: root 0 0 0, vfx_muzzle1 0 -20 22, Magazine 0 -2 -6; its magazine: Magazine", from), "it does not say how the gun is held")
     loose, condition.props.IsChangeWeapon = Y(0), false frames(1) straight("out", fresh, nil, 1) frames(20) straight("a while after", fresh) shot("a new gun", fresh, true)
     equipment.props.EquipWeapon = pistol.o.at frames(20) condition.props.IsChangeWeapon, loose = true, X(30) equipment.props.EquipWeapon = fresh.o.at frame() straight("another time, at once", fresh) loose, condition.props.IsChangeWeapon = Y(0), false frame() straight("another time", fresh)
     -- Another one of its kind is held like it, even if it comes out in the middle of something.
-    do local wrist, twin = now.right[2] * 1, gun("wp2200", V3(0, 0.04, 0.3), 0, { front = 20, roll = 61, own = X(-50) }) equipment.props.EquipWeapon = pistol.o.at frames(20) condition.props.IsChangeWeapon, loose = true, X(30) equipment.props.EquipWeapon = twin.o.at frames(2) same_turn(now.right[2]:normalized(), wrist:normalized(), "another of its kind, the hand", 2e-3) loose, condition.props.IsChangeWeapon = Y(0), false frame() straight("another of its kind", twin) end
+    do local wrist, twin = now.right[2] * 1, gun("wp2200", V3(0, 0.04, 0.3), 0, { front = 20, roll = 12, own = X(-50) }) equipment.props.EquipWeapon = pistol.o.at frames(20) condition.props.IsChangeWeapon, loose = true, X(30) equipment.props.EquipWeapon = twin.o.at frames(2) same_turn(now.right[2]:normalized(), wrist:normalized(), "another of its kind, the hand", 2e-3) loose, condition.props.IsChangeWeapon = Y(0), false frame() straight("another of its kind", twin) end
     -- One that is far from the wrist and does not go where the fingers do: the same.
     from = #lines equipment.props.EquipWeapon = launcher.o.at frame() straight("the launcher", launcher) frames(30) straight("the launcher, after a while", launcher) shot("the launcher", launcher, true) check(not said("is not held by the hand", from) and sim.doing() & GUN == GUN, "the launcher is not held by the hand")
     condition.props.IsReload, loose = true, X(35) frames(10) condition.props.IsReload, loose = false, Y(0) frame() straight("the launcher, loaded", launcher)
@@ -1373,11 +1458,16 @@ local function hands()
         ask(fresh, true) frames(3) check(changing and equipment.props.EquipWeapon == pistol.o.at, "it is changed for one that does not exist yet") for k = 1, 10 do frame() both_are("until it is made, " .. k) same_as("until it is made, " .. k, pistol, first) end
         equipment.props.MainWeapon = fresh.o.at frame() check(equipment.props.EquipWeapon == fresh.o.at and changing, "once it is made, it is not in the hand") frame() for k = 1, 60 do frame() straight("while the character moves, " .. k, fresh) same_as("while the character moves, " .. k, fresh, small) end check(not changing and count.orders == 1, "the character does it more than once")
         -- One that they have not held yet, with all of that: as the last one, until the character stops.
-        local unknown = gun("wp2300", V3(0, 0.04, 0.3), 0, { front = 10, roll = 61 }) ask(unknown, true) frames(3) equipment.props.MainWeapon = unknown.o.at frames(2) local at = as_held(unknown) for k = 1, 50 do frame() straight("one that is new, " .. k, unknown) same_as("one that is new, " .. k, unknown, at) end
+        local unknown = gun("wp2300", V3(0, 0.04, 0.3), 0, { front = 10, roll = 12 }) ask(unknown, true) frames(3) equipment.props.MainWeapon = unknown.o.at frames(2) local at = as_held(unknown) for k = 1, 50 do frame() straight("one that is new, " .. k, unknown) same_as("one that is new, " .. k, unknown, at) end
         local most = 0 for k = 1, 60 do local was = as_held(unknown)[1] frame() straight("one that is new, at rest, " .. k, unknown, nil, 3) most = math.max(most, (as_held(unknown)[1] - was):length()) end check(most < 0.01, "it jumps in the hand: %.3f m", most) check(not changing and count.orders == 2, "how many times the character does it: %s", tostring(count.orders))
-        -- The character can be on their way to have it as they do without saying so: the gun does not go with them, nor if the game moves them twice in a frame. And then it goes to where they have it little by little.
-        ask(fresh) frame() loose = X(30) for k = 1, 40 do frame() same_as("on their way, " .. k, fresh, small) end
-        do local most, all, from = 0, 0, as_held(fresh)[2] for k = 1, 40 do local was = as_held(fresh)[2] frame() most, all = math.max(most, 2 * angle(as_held(fresh)[2], was)), 2 * angle(as_held(fresh)[2], from) end check(all > 25 and most < 8, "it goes to where they have it: %.1f degrees in all, %.1f in one frame", all, most) straight("as they have it", fresh) end
+        -- The character can have it in any other way: the gun does not go with them, nor if the game moves them twice in a frame.
+        ask(fresh) frame() loose = X(30) for k = 1, 150 do frame() same_as("in another way, " .. k, fresh, small) end
+        -- How it goes in the hand is how they have it when they aim. It gets there little by little, and it stays when they do not any more.
+        do
+            condition.props.IsHold = true for k = 1, 36 do frame() same_as("about to aim, " .. k, fresh, { small[1], small[2], {} }) end
+            local most, all, from = 0, 0, as_held(fresh)[2] for k = 1, 44 do local was = as_held(fresh)[2] frame() most, all = math.max(most, 2 * angle(as_held(fresh)[2], was)), 2 * angle(as_held(fresh)[2], from) end check(all > 25 and most < 8, "it goes to where they aim with it: %.1f degrees in all, %.1f in one frame", all, most) straight("as they aim", fresh)
+            local aimed = as_held(fresh) condition.props.IsHold, loose = false, Y(0) for k = 1, 60 do frame() same_as("they do not aim any more, " .. k, fresh, { aimed[1], aimed[2], {} }) end condition.props.IsHold = true frames(200) condition.props.IsHold = false frames(20) for i, x in ipairs(as_held(fresh)) do if i < 3 then small[i] = x end end
+        end
         loose = Y(0) frames(60) fights = "all" ask(pistol) frame() loose = X(30) for k = 1, 20 do frame() same_as("moved twice in a frame, " .. k, pistol, first) end fights, loose = false, Y(0) frames(60)
         -- One that is never made: it is the character who does it. And so it is with what the game does not give to the player, in a reload, with the knife, and in third person.
         ask(fresh, true) frames(2) equipment.props.MainWeapon = nil frames(70) check(equipment.props.EquipWeapon == nil and count.orders == 3, "one that never comes: %s", tostring(count.orders)) wants(pistol) frames(3) check(equipment.props.EquipWeapon == pistol.o.at, "nor the next one") frames(60)
@@ -1518,7 +1608,7 @@ local function hands()
     ---- In the left hand, as the character holds it: the hand is as without it, and the light comes out on the side of the little finger.
     press_lamp() frames(60) check(said("the flashlight: the light comes out of its -y"), "it does not find where the light comes out")
     local BACK = V3(0, 0, -1) -- the light comes out of the back of the lamp
-    local function lit(what, front) points(now.lens[2] * V3(0, -1, 0), front, what .. ": the flashlight", 1) points(now.lamp[2] * BACK, front, what .. ": its light", 1) near(now.lamp[1], now.lens[1], what .. ": the place of its light", 5e-3) end
+    local function lit(what, front) points(now.lens[2] * V3(0, -1, 0), front, what .. ": the flashlight", 1) points(now.lamp[2] * BACK, front, what .. ": its light", 1) near(now.lamp[1], now.lens[1], what .. ": the place of its light", 5e-3) check(now.light and now.torch, "%s: its light is %s and the flashlight %s", what, now.light and "seen" or "not seen", now.torch and "is" or "is not") end
     local function has(what, asked, on, out) for k, yes in pairs({ IsLight = asked, OnFlashLight = on, TakeFlashLight = out }) do check((condition.props[k] or false) == yes, "%s: %s is %s", what, k, tostring(condition.props[k])) end end
     local function held(what) hand_is(what, "L", where(hand.l), face * hand.lq * V3(0, 0, -1), face * hand.lq * V3(0, 1, 0)) end
     lit("ahead", V3(0, -1, 0)) held("with the flashlight") hand.lq = Y(40) * X(20) reach() frames(15) lit("to a side", face * hand.lq * V3(0, -1, 0)) held("with the flashlight, to a side")
@@ -1540,21 +1630,21 @@ local function hands()
     -- With both hands on the gun, there is no flashlight in the left one: the character stands as without it, and the gun has its light.
     do
     condition.props.IsHold, two = true, pistol_two frames(40) to_gun() reach() local ahead = 0 for _ = 1, 60 do frame() if sim.doing() & HOLD ~= 0 then ahead = ahead + 1 end end
-    local function on_the_gun(what) points(now.lamp[2] * BACK, now.muzzle[2] * V3(0, 0, 1), what .. ": its light", 0.5) near(now.lamp[1], now.muzzle[1] + now.muzzle[2] * V3(0, -0.02, 0.04), what .. ": the place of its light", 1e-3) end
-    check(sim.doing() & HOLD == HOLD and ahead > 20, "with the flashlight, it does not take the gun") has("with both on the gun", false, true, false) on_the_gun("with both on the gun")
+    local function on_the_gun(what) points(now.lamp[2] * BACK, now.muzzle[2] * V3(0, 0, 1), what .. ": its light", 0.5) near(now.lamp[1], now.muzzle[1] + now.muzzle[2] * V3(0, -0.02, 0.04), what .. ": the place of its light", 1e-3) check(now.light and not now.torch, "%s: its light is %s and the flashlight %s", what, now.light and "seen" or "not seen", now.torch and "is" or "is not") end
+    check(sim.doing() & HOLD == HOLD and ahead > 20, "with the flashlight, it does not take the gun") has("with both on the gun", false, true, true) on_the_gun("with both on the gun")
     hand.rq = Y(-35) * X(20) reach() frames(3) on_the_gun("with both on the gun, somewhere else") hand.rq = Y(0) reach() condition.props.IsHold = false frames(30) check(sim.doing() & HOLD == HOLD, "down, it lets go of the gun") on_the_gun("with both on the gun, down")
-    from = #lines press_lamp() has("off, with both on the gun", false, false, false) press_lamp() has("on again, with both on the gun", false, true, false) on_the_gun("on again, with both on the gun") frames(100) has("a while after", false, true, false) check(not said("in another way", from), "the game is said to do what the scripts do")
-    local shaken = count.resetLightParam gui.props.IsGuiOpen = true frames(2) has("in a menu", true, true, true) gui.props.IsGuiOpen = false frames(60) has("after a menu, with both on the gun", false, true, false) check(count.resetLightParam <= shaken + 2, "it is taken out and put away all the time: %d", count.resetLightParam - shaken)
-    condition.props.OnFlashLight = false frames(2) has("put out by the game, with both on the gun", false, true, false) check(said("the game had the flashlight in another way: it is on again", from), "it does not say that the game put it out")
-    for _, k in ipairs({ "IsReload", "IsPumpAction", "IsChangeBullet", "IsChangeWeapon" }) do condition.props[k] = true hand.l = V3(-0.3, -0.1, -0.35) reach() frames(40) has(k .. ", with the flashlight away", false, true, false) condition.props[k] = false frames(45) has("after " .. k, true, true, true) to_gun() reach() frames(40) has("and at the gun again, after " .. k, false, true, false) end
-    two = nil hand.l, hand.lq = V3(-0.2, -0.3, -0.35), Y(40) * X(20) reach() frames(10) has("just away from the gun", false, true, false) frames(30) has("away from the gun", true, true, true) lit("away from the gun again", face * hand.lq * V3(0, 0, -1)) choose("Flashlight", 0x20) frames(12) lit("as the character holds it again", face * hand.lq * V3(0, -1, 0)) held("the same hand") in_scene.GUI_RemainingBullet = nil
+    from = #lines press_lamp() has("off, with both on the gun", false, false, false) press_lamp() has("on again, with both on the gun", false, true, true) on_the_gun("on again, with both on the gun") frames(100) has("a while after", false, true, true) check(not said("in another way", from), "the game is said to do what the scripts do")
+    local shaken = count.resetLightParam gui.props.IsGuiOpen = true frames(2) has("in a menu", true, true, true) gui.props.IsGuiOpen = false frames(60) has("after a menu, with both on the gun", false, true, true) check(count.resetLightParam <= shaken + 2, "it is taken out and put away all the time: %d", count.resetLightParam - shaken)
+    condition.props.OnFlashLight = false frames(2) has("put out by the game, with both on the gun", false, true, true) check(said("the game had the flashlight in another way: it is on again", from), "it does not say that the game put it out")
+    for _, k in ipairs({ "IsReload", "IsPumpAction", "IsChangeBullet", "IsChangeWeapon" }) do condition.props[k] = true hand.l = V3(-0.3, -0.1, -0.35) reach() frames(40) has(k .. ", with the flashlight away", false, true, true) condition.props[k] = false frames(45) has("after " .. k, true, true, true) to_gun() reach() frames(40) has("and at the gun again, after " .. k, false, true, true) end
+    two = nil hand.l, hand.lq = V3(-0.2, -0.3, -0.35), Y(40) * X(20) reach() frames(10) has("just away from the gun", false, true, true) frames(30) has("away from the gun", true, true, true) lit("away from the gun again", face * hand.lq * V3(0, 0, -1)) choose("Flashlight", 0x20) frames(12) lit("as the character holds it again", face * hand.lq * V3(0, -1, 0)) held("the same hand") in_scene.GUI_RemainingBullet = nil
     -- While the character takes it out or puts it away, the gun can turn in its hand: nothing is learnt of that.
     from = #lines local was = now.right[2] * 1 condition.props.IsSwitchLight, loose = true, X(35) frames(30) same_turn(now.right[2]:normalized(), was:normalized(), "while it is taken out, the right hand", 0.05) condition.props.IsSwitchLight, loose = false, Y(0) frame() both_are("once it is out")
     -- A gun that has never been held with both hands: with the flashlight, the character has to put it away to show where that hand goes.
     do
         local new_one = gun("wp0800", V3(0, 0.05, 0.16), 0, { front = 15, roll = 61 }) equipment.props.EquipWeapon = new_one.o.at frames(70) check(condition.props.TakeFlashLight == true, "the flashlight is gone with another gun")
         condition.props.IsHold, two = true, V3(0.03, -0.3, -0.12) frames(80) check(not said("the wp0800 with both hands", from), "where the left hand goes is learnt with the flashlight in it") condition.props.IsHold, two = false, nil
-        hand.l = hand.r + V3(-0.08, -0.05, 0.02) reach() frames(40) check(sim.doing() & AIM == AIM, "it does not aim to see where that hand goes") has("to see where that hand goes", false, true, false) condition.props.IsHold, two = true, pistol_two frames(100) check(said("the wp0800 with both hands", from) and sim.doing() & HOLD == HOLD, "it does not take it, once it is seen") has("once it is seen", false, true, false)
+        hand.l = hand.r + V3(-0.08, -0.05, 0.02) reach() frames(40) check(sim.doing() & AIM == AIM, "it does not aim to see where that hand goes") has("to see where that hand goes", false, true, true) condition.props.IsHold, two = true, pistol_two frames(100) check(said("the wp0800 with both hands", from) and sim.doing() & HOLD == HOLD, "it does not take it, once it is seen") has("once it is seen", false, true, true)
         condition.props.IsHold, two = false, nil hand.l = V3(-0.2, -0.3, -0.35) equipment.props.EquipWeapon = pistol.o.at reach() frames(60) has("with the pistol again", true, true, true)
     end
     -- Not in the hand, it goes where the player looks.
@@ -1645,7 +1735,7 @@ local function hands()
     sim.fire("reset") check(pistol.bullet.props.FireBulletType == 0 and pistol.param.name == "root", "the gun when the mod goes away")
 end
 if PART == "person" then person() return finish() end
-if PART == "hands" or PART == "reload" or PART == "holsters" or PART == "quick" or PART == "grasp" or PART == "sight" then hands() return finish() end
+if PART == "hands" or PART == "reload" or PART == "holsters" or PART == "quick" or PART == "grasp" or PART == "sight" or PART == "torch" then hands() return finish() end
 
 ---------------------------------------------------------------- 1. the title: nothing changes
 check(sim.load_script(SCENE, "scene.lua"), "the script does not load")

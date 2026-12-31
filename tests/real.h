@@ -38,8 +38,8 @@ static void e_locals(void *c) { (void)c; if (within != 1) real_bad++; }
 /* ---- HOOKS */
 #define CAMERA 0x123400000000ull
 #define WRONG(c) do { if (!(c)) { if (real_bad++ < 10) printf("WRONG real.h:%d: %s\n", __LINE__, #c); } } while (0)
-enum { N_REAL = 14, F_SHOOT_AT = 0x19a2580, F_BLOW_AT = 0x10b6d30, F_HIT_AT = 0x82cd90, F_WEAPONS_AT = 0x1419ee0 };
-static const uint64_t real_at[N_REAL] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT, F_GIVE_BACK_AT, F_INPUT_AT, F_DARK_AT, F_FIRE_AT, F_MUZZLE_AT, F_SHOOT_AT, F_BLOW_AT, F_HIT_AT, F_WEAPONS_AT};
+enum { N_REAL = 15, F_SHOOT_AT = 0x19a2580, F_BLOW_AT = 0x10b6d30, F_HIT_AT = 0x82cd90, F_WEAPONS_AT = 0x1419ee0, F_TORCH_AT = 0x178e4a0 };
+static const uint64_t real_at[N_REAL] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT, F_GIVE_BACK_AT, F_INPUT_AT, F_DARK_AT, F_FIRE_AT, F_MUZZLE_AT, F_SHOOT_AT, F_BLOW_AT, F_HIT_AT, F_WEAPONS_AT, F_TORCH_AT};
 static uint8_t real_head[N_REAL][8];
 static uint64_t real_gui[3]; /* a panel, a hidden one and one on a texture */
 static volatile long real_drawn[3], real_calls;
@@ -197,7 +197,7 @@ static void real_shot(bool ours) {
         if (ours && !(i & 1)) real_shots[hand]++;
     }
 }
-/* What the scripts take over by its name: a shot, a blow with a knife, what it hits and the four directions that change the gun. Something of theirs runs before the game's own, which
+/* What the scripts take over by its name: a shot, a blow with a knife, what it hits, the four directions that change the gun and what is seen of the flashlight. Something of theirs runs before the game's own, which
  * for somebody without a weapon does nothing, and after it: the blow of the one that they speak of is what they say, and any other what the game does. */
 static uint64_t real_trouble[64], real_failed[16]; /* where something has failed already: there the game does nothing more */
 static long real_blows[2];
@@ -212,6 +212,7 @@ static void real_named(bool ours) {
     shoot(real_ctx, gun, 7);
     hit(real_trouble, gun, SOMEBODY);
     ((void (*)(void *, void *))(uintptr_t)(addr(G) + F_WEAPONS_AT))(real_trouble, who);
+    ((void (*)(void *, void *))(uintptr_t)(addr(G) + F_TORCH_AT))(real_trouble, who);
 }
 static void real_call(bool eyes) {
     static __thread unsigned times;

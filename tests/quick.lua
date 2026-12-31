@@ -33,6 +33,7 @@ M[MESH] = {
     get_MeshReady = function(o) return o.wait == 0 end, get_MaterialReady = function(o) return o.wait == 0 and o.paint ~= nil end,
     getPartsEnableCount = function(o) return #o.model.of.shows end, getPartsEnable = function(o, i) return o.shows[i + 1] end, setPartsEnable = function(o, i, v) o.shows[i + 1] = v end,
     get_MaterialNum = function(o) return #o.model.of.colors end, getMaterialsEnable = function(o, i) return o.colors[i + 1] end, setMaterialsEnable = function(o, i, v) o.colors[i + 1] = v end,
+    getMaterialName = function(o, i) return (o.names or { "wp_body_mat", "wp_other_mat" })[i + 1] end,
 }
 do -- one that does not go where it is told
     local goes_to = M["via.Joint"].set_Position
@@ -132,7 +133,7 @@ do local _, _, size, a = drawn(pistol, "_04") frames(3) local _, _, _, b = drawn
 put_left(at_gun(pistol, BUTT)) frame() check(since("a magazine goes in"), "it does not go in at once") frames(30) home(pistol, "_04", "the new one, the second time") check(other_at ~= nil and not shut() and pistol.o.props.BulletNumber == 12, "after the second time: %d", pistol.o.props.BulletNumber) sim.pad(0) away()
 -- With the flashlight on, the hand that takes a magazine or the slide has no room for it: it goes away, the light stays, and then it is back.
 do
-    local function torch(what, out) for k, yes in pairs({ IsLight = out, OnFlashLight = true, TakeFlashLight = out }) do check((condition.props[k] or false) == yes, "%s: %s is %s", what, k, tostring(condition.props[k])) end end
+    local function torch(what, out) for k, yes in pairs({ IsLight = out, OnFlashLight = true, TakeFlashLight = true }) do check((condition.props[k] or false) == yes, "%s: %s is %s", what, k, tostring(condition.props[k])) end end
     local function button() sim.pad(0, 0, 0, false, true) frames(3) sim.pad(0) frames(3) end
     away() frames(60) button() torch("asked for", true) to_belt() grab() frames(8) torch("with a magazine in that hand", false) away() frames(40) torch("without it", true)
     put_left(at_gun(pistol, cm(0, 11, 1))) frames(1) sim.pad(GRIP) frames(12) check(since("takes its slide"), "the hand does not take the slide") torch("with that hand on the slide", false) sim.pad(0) away() frames(40) torch("without the slide", true)

@@ -42,6 +42,7 @@ build/core.so: $(CORE_SRC:core/%.c=build/core/%.o) $(LUA_SRC:$(LUA)/%.c=build/co
 SCRIPTS := $(addprefix core/,scene.lua menu.lua sight.lua reload.lua holster.lua hands.lua box.lua)
 build/scripts.lua: $(SCRIPTS)
 	@mkdir -p build
+	@test $$(cat $(SCRIPTS) | wc -c) -lt 524288 || { echo "the scripts do not fit: A_SCRIPT_SIZE, in src/shared.h"; exit 1; }
 	cat $(SCRIPTS) > $@
 INSIDE := build/vr.so build/core.so build/scripts.lua
 BLOBS := -DVR_SO='"build/vr.so"' -DCORE_SO='"build/core.so"' -DSCENE='"build/scripts.lua"'
@@ -73,6 +74,7 @@ scene-test: build/scene build/scripts.lua
 	build/scene $(TDB) build/scripts.lua tests/scene.lua quick
 	build/scene $(TDB) build/scripts.lua tests/scene.lua grasp
 	build/scene $(TDB) build/scripts.lua tests/scene.lua sight
+	build/scene $(TDB) build/scripts.lua tests/scene.lua torch
 clean:
 	rm -rf *.elf build
 .PHONY: all test real-test scene-test clean

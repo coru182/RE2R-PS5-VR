@@ -11,6 +11,7 @@
  *   "back"    only the one at the back
  *   "big"     as wide as the glass of nothing that goes on a gun
  *   "none"
+ * apart: the panes are painted with something else than the rest, and are a part of their own.
  * model_state(address) says how many triangles of glass it has, how many of them are not drawn any more, how many of the others are not, and
  * in the first level how many lines of sight, of 100, get to the other side. */
 enum { V_MOST = 20000, T_MOST = 30000, LEVELS = 4 };
@@ -107,14 +108,26 @@ static void rest(int sides) { /* of the gun: what is under the barrel, and what 
     }
     band(circle(sides, 0, 0.165f, 0.012f, 0.4f, 0, sides - 1), circle(sides, 0, 0.165f, 0.009f, 0.4f, 0, sides - 1), sides, true, false); /* the front sight: a ring */
 }
+static void glass_last(uint32_t from) { /* of the triangles from that one on */
+    for (uint32_t i = from, to = from; i < fake->n_t; i++)
+        if (!fake->glass[i]) {
+            const uint32_t t[3] = {fake->t[i][0], fake->t[i][1], fake->t[i][2]};
+            for (uint32_t k = i; k > to; k--)
+                memcpy(fake->t[k], fake->t[k - 1], sizeof t), fake->glass[k] = fake->glass[k - 1];
+            memcpy(fake->t[to], t, sizeof t), fake->glass[to++] = false;
+        }
+}
 static void put8(uint8_t *at, uint64_t v) { memcpy(at, &v, 8); }
 static void put4(uint8_t *at, uint64_t v) { memcpy(at, &v, 4); }
+static void put2(uint8_t *at, uint64_t v) { memcpy(at, &v, 2); }
 static int l_model(lua_State *L) {
     static const char *const names[] = {"sides", "levels"};
     int number[2] = {16, 3};
     for (int i = 0; i < 2; i++, lua_pop(L, 1))
         if (lua_getfield(L, 1, names[i]) == LUA_TNUMBER)
             number[i] = (int)lua_tointeger(L, -1);
+    lua_getfield(L, 1, "apart");
+    const bool apart = lua_toboolean(L, -1);
     lua_getfield(L, 1, "wide");
     lua_getfield(L, 1, "glass");
     const char *const how = luaL_optstring(L, -1, "sunk");
@@ -124,14 +137,19 @@ static int l_model(lua_State *L) {
     const int levels = number[1];
     fake->file = aligned_alloc(16, 0x1000);
     memset(fake->file, 0, 0x1000);
-    uint32_t parts[LEVELS][2], from[LEVELS][2];
+    uint32_t parts[LEVELS][3], from[LEVELS][3];
     for (int l = 0; l < levels; l++) {
         const int sides = number[0] - 4 * l;
         from[l][0] = fake->n_v, parts[l][0] = fake->n_t;
         rest(sides);
         from[l][1] = fake->n_v, parts[l][1] = fake->n_t;
         tube(how, sides, l);
-        fake->first[l + 1] = fake->n_t;
+        fake->first[l + 1] = parts[l][2] = fake->n_t, from[l][2] = from[l][1];
+        if (apart) {
+            glass_last(parts[l][1]);
+            for (parts[l][2] = parts[l][1]; parts[l][2] < fake->n_t && !fake->glass[parts[l][2]]; parts[l][2]++)
+                ;
+        }
         for (uint32_t i = parts[l][0]; i < fake->n_t; i++)
             fake->from[i] = from[l][i >= parts[l][1]];
     }
@@ -144,24 +162,30 @@ static int l_model(lua_State *L) {
         }
     uint8_t *const f = fake->file;
     const uint64_t F = (uintptr_t)f, table = A->base + VERTICES_KIND, other = A->base + INDICES_KIND;
-    put4(f, FILE_MESH), put4(f + 4, FILE_KIND), put8(f + FILE_END, 0x1000), put8(f + FILE_MAIN, F + 0x80);
+    put4(f, FILE_MESH), put4(f + FILE_VERSION, 21061800), put8(f + FILE_END, 0x1000), put8(f + FILE_MAIN, F + 0x80);
     f[FILE_OPEN] = 1;
+    put2(f + FILE_NAMED, 3), put8(f + FILE_WHICH, F + 0x800), put8(f + FILE_NAMES, F + 0x820); /* the names of two materials, among others */
+    static const char *const called[] = {"wp_pane_mat", "root", "wp_body_mat"};
+    for (int i = 0; i < 3; i++)
+        put8(f + 0x820 + 8 * i, F + 0x840 + 0x10 * (uint64_t)i), strcpy((char *)f + 0x840 + 0x10 * i, called[i]);
+    put2(f + 0x800, 2), put2(f + 0x802, 0);
     uint8_t *const m = f + 0x80;
-    m[0] = (uint8_t)levels, m[1] = 1, m[MAIN_WIDE] = fake->wide == 4;
+    m[0] = (uint8_t)levels, m[1] = 2, m[MAIN_WIDE] = fake->wide == 4;
     float box[8] = {1e9f, 1e9f, 1e9f, 0, -1e9f, -1e9f, -1e9f, 0};
     for (uint32_t i = 0; i < fake->n_v; i++)
         for (int k = 0; k < 3; k++)
             box[k] = fminf(box[k], fake->v[i].p[k]), box[4 + k] = fmaxf(box[4 + k], fake->v[i].p[k]);
     memcpy(m + MAIN_BOX, box, sizeof box);
     put8(m + MAIN_LEVELS, F + 0x100);
-    for (int l = 0; l < levels; l++) { /* in each one, a group with two parts and an empty one */
+    for (int l = 0; l < levels; l++) { /* in each one, a group with two parts, or three, and an empty one */
         uint8_t *const level = f + 0x200 + 0x100 * l, *const group = level + 0x40;
         put8(f + 0x100 + 8 * l, (uintptr_t)level);
         level[0] = 2;
         put8(level + 8, (uintptr_t)level + 0x20), put8(level + 0x20, (uintptr_t)group), put8(level + 0x28, (uintptr_t)level + 0xc0);
-        group[1] = 2;
-        for (int k = 0; k < 2; k++) {
-            const uint32_t to = k ? fake->first[l + 1] : parts[l][1];
+        group[1] = apart ? 3 : 2;
+        for (int k = 0; k < group[1]; k++) {
+            const uint32_t to = k + 1 < group[1] ? parts[l][k + 1] : fake->first[l + 1];
+            group[0x10 + 0x18 * k] = k == 2;
             put4(group + 0x10 + 0x18 * k + 4, 3 * (to - parts[l][k])), put4(group + 0x10 + 0x18 * k + 8, 3 * parts[l][k]), put4(group + 0x10 + 0x18 * k + 12, from[l][k]);
         }
     }

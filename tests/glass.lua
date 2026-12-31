@@ -18,14 +18,19 @@ end
 local function lines(t) return table.concat(t, "\n    ") end
 
 local function all_of(m, only_look) -- in every level of detail, as core/sight.lua does
-    local kept, said, tube = vr.glass(m, 0, BARREL + 0.03, 0, nil, only_look)
+    local kept, said, tube, only = vr.glass(m, 0, BARREL + 0.03, 0, nil, only_look)
     local all = { kept }
     for level = 1, kept and tube.levels - 1 or 0 do
         local more, lines = vr.glass(m, 0, BARREL + 0.03, level, tube)
         all[#all + 1] = more
         said[#said + 1] = lines[#lines]
     end
-    return kept and all, said, tube
+    return kept and all, said, tube, only
+end
+local function names(t) -- of what only the glass is painted with
+    local all = {}
+    for i, name in pairs(t or {}) do all[#all + 1] = i .. " " .. name end
+    return table.concat(all, ", ")
 end
 
 for _, how in ipairs({ "sunk", "one", "flush", "halves", "dome", "rings", "inner", "back" }) do
@@ -39,7 +44,9 @@ for _, how in ipairs({ "sunk", "one", "flush", "halves", "dome", "rings", "inner
             local kept, said, tube = all_of(m, true)
             local _, gone = sim.model_state(model)
             check(not kept and tube and gone == 0 and lines(said):find("to the back: .* radius [12]%.%d"), "%s: it is touched only to look, %d\n    %s", name, gone, lines(said))
-            kept, said, tube = all_of(m)
+            local only
+            kept, said, tube, only = all_of(m)
+            check(names(only) == "" and lines(said):find("material 0, wp_body_mat: %d+ triangles, %d+ of them in the way"), "%s: what it is painted with: %s\n    %s", name, names(only), lines(said))
             if check(kept, "%s: nothing is taken out\n    %s", name, lines(said)) then
                 local _, gone, others, free, odd = sim.model_state(model)
                 check(gone == glass and others == 0 and odd == 0, "%s: %d of %d of the glass go, %d of the rest, %d changed\n    %s", name, gone, glass, others, odd, lines(said))
@@ -95,7 +102,6 @@ broken("a model that is a number", function(_, _, _, _, m) sim.poke(m, 0x290, 12
 broken("another object", function(model) sim.poke(model, 0, 0x7000000000) end)
 broken("no file yet", function(model) sim.poke(model, 0xf0, 0) end)
 broken("another file", function(_, file) sim.poke4(file, 0, 0x1234) end)
-broken("another version", function(_, file) sim.poke4(file, 4, 1808312334) end)
 broken("a file that is being read", function(_, file) sim.poke4(file, 0x10, 0) end)
 broken("a file without an end", function(_, file) sim.poke(file, 0x50, 0) end)
 broken("levels out of it", function(_, file) sim.poke(file, 0x80 + 0x38, file + 0xff8) end)
@@ -103,7 +109,7 @@ broken("a level out of it", function(_, file) sim.poke(file, 0x100, file + 0x100
 broken("a list of groups out of it", function(_, file) sim.poke(file, 0x208, 0x10000) end)
 broken("a group out of it", function(_, file) sim.poke(file, 0x220, file - 0x10) end)
 broken("too many parts", function(_, file) sim.poke4(file, 0x240, 0xff00) end, "its groups are not as expected")
-broken("a part of four sides", function(_, file) sim.poke4(file, 0x250, 0x100) end)
+broken("a part of another kind, the one with the glass", function(_, file) for level = 0, 2 do sim.poke4(file, 0x268 + 0x100 * level, 0x10000) end end)
 broken("a number of triangles that is not", function(_, file) sim.poke4(file, 0x254, 100) end)
 broken("triangles after the last one", function(_, file) sim.poke4(file, 0x258, 0x7ffffff0) end)
 broken("vertices after the last one", function(_, file) sim.poke4(file, 0x25c, 0xfffffff0) end)
@@ -112,6 +118,24 @@ broken("a few vertices", function(_, _, vertices) sim.poke4(vertices, 0x10, 120)
 broken("another kind of buffer", function(_, _, vertices) sim.poke(vertices, 0, 0x1234567) end)
 broken("a buffer that is somewhere else", function(_, _, _, indices) sim.poke(indices, 0x58, 0x2000000000) end)
 broken("a size that is not its own", function(_, file) sim.pokef(file, 0x80 + 0x18 + 0x14, 0.1) end)
+do -- of another version, with a part of another kind, painted with something that there is not, and with names that are not there: the glass goes all the same
+    for what, f in pairs({ version = function(file) sim.poke4(file, 4, 1808312334) end, ["1 parts of another kind"] = function(file) sim.poke4(file, 0x250, 0x10000) end, ["material 31, ?:"] = function(file) sim.poke4(file, 0x268, 200) end,
+        ["material 0, ?: "] = function(file) sim.poke(file, 0x78, file + 0x1000) end, ["material 0, ?:"] = function(file) sim.poke4(file, 0x800, 77) end, ["material 0, ?"] = function(file) sim.poke(file, 0x830, 0x10) end }) do
+        local model, file = sim.model({ glass = "sunk", sides = 16, levels = 3 })
+        f(file)
+        local kept, said = all_of(mesh_of(model))
+        local glass, gone, others = sim.model_state(model)
+        check(kept and gone == glass and others == 0 and lines(said):find(what, 1, true), "%s: %d of %d of the glass go\n    %s", what, gone, glass, lines(said))
+    end
+end
+for _, how in ipairs({ "sunk", "flush", "back" }) do -- glass that is a part of its own, painted with something of its own
+    local model = sim.model({ glass = how, sides = 16, levels = 3, apart = true })
+    local kept, said, tube, only = all_of(mesh_of(model), true)
+    check(not kept and tube and names(only) == "1 wp_pane_mat" and lines(said):find("material 1, wp_pane_mat: .* it is the glass"), "%s, painted with something else, only looked at: %s\n    %s", how, names(only), lines(said))
+    kept, said, tube, only = all_of(mesh_of(model))
+    local glass, gone, others = sim.model_state(model)
+    check(kept and gone == glass and others == 0 and names(only) == "1 wp_pane_mat", "%s, painted with something else: %d of %d go, %s\n    %s", how, gone, glass, names(only), lines(said))
+end
 do -- a wrong level does not take the first one away
     local model, file = sim.model({ glass = "sunk", sides = 16, levels = 3 })
     sim.poke4(file, 0x354, 100)

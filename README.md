@@ -72,7 +72,7 @@ The police station was always meant to be walked through with a flashlight in on
 | Picture in the headset: 3D, 90 frames per second | Works on console |
 | First and third person, position and turn of the head | Works on console |
 | Sense controllers: arms, buttons, aiming, shooting, holding with both hands | Works on console |
-| Flashlight in the hand | Works on console. It lit the hand, and little ahead: corrected in this release, not yet confirmed |
+| Flashlight in the hand | Works on console |
 | Flashlight on the gun, with both hands on it | New in this release, not yet confirmed on console |
 | Looking through the sight of the LE 5 | New in this release, not yet confirmed on console |
 | Menu, item box filled with things to try | Works on console |
@@ -83,7 +83,7 @@ The police station was always meant to be walked through with a flashlight in on
 | How the left hand holds magazines, shells and slides | Works on console |
 | Reloading only by hand, with Circle as the button of the magazine | Works on console |
 | The new magazine in your hand before the old one is out, one shell each time, nothing at the belt without ammunition | Works on console |
-| Guns put away at the hip or over the shoulder | Works on console. Long guns came out crooked for a moment: corrected in this release, not yet confirmed |
+| Guns put away at the hip or over the shoulder | Works on console. With the flashlight on, long guns came out crooked: corrected in this release, not yet confirmed |
 | Rocket launchers, pump shotguns with both hands | Work on console |
 | Turning in steps, crosshair off, vibration, sharpness, choosing the language | Not yet confirmed on console |
 | Throwing grenades, breaking free, scenes | With the game's own arms and animations |
@@ -206,7 +206,8 @@ Each run writes `/data/re2vr/re2vr.txt`; the one before stays in `re2vr_prev.txt
 | *Could not take you inside the game* | It stays on the big screen. Please report it |
 | The hands are not yours | Turn on both Sense controllers. They only work in first person |
 | The gun points higher or lower than your hand | Menu, Hands and guns, Gun angle |
-| You cannot see through the sight of the LE 5 | Please report it: the file says how the model of the gun is made |
+| You cannot see well through the sight of the LE 5 | Please report it: the file says how the model of the gun is made |
+| A gun is crooked in your hand, or the flashlight gives no light | Please report which gun it is: the file says how each one goes in the hand |
 | You see the inside of the neck or of the clothes | Menu, View, Eyes forward |
 | A trail behind what moves | Menu, View, Smoothing: *Little* |
 | The picture swims when you turn your head | Hold L3 + R3 with **R1**: another choice of three |

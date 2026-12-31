@@ -159,15 +159,18 @@ enum {
     BUFFER_SIZE = 0x10,
     BUFFER_AT = 0x48,
     BUFFER_SEEN = 0x58,   /* the same address, as the graphics are told: 48 bits */
+    FILE_VERSION = 4,     /* not the number that its name ends with. The game does not look at it */
     FILE_OPEN = 0x11,     /* a byte: its offsets are addresses */
+    FILE_NAMED = 0x12,    /* 16 bits: how many names there are */
     FILE_MAIN = 0x18,     /* what is drawn, and not the shadows */
     FILE_END = 0x50,
-    MAIN_WIDE = 6,        /* a byte: its triangles are in 32 bits. The first one says how many levels of detail there are */
+    FILE_WHICH = 0x60,    /* which one of the names each material has, 16 bits each */
+    FILE_NAMES = 0x78,    /* and where each name is */
+    MAIN_WIDE = 6,        /* a byte: its triangles are in 32 bits. The first one says how many levels of detail there are, and the second one how many materials */
     MAIN_BOX = 0x18,      /* its least x, y and z, and its most */
     MAIN_LEVELS = 0x38,
 };
 #define FILE_MESH 0x4853454du     /* "MESH" */
-#define FILE_KIND 2109108288u
 #define VERTICES_KIND 0x66e96d0ull /* the tables of functions of both kinds of buffer */
 #define INDICES_KIND 0x66e9658ull
 #endif

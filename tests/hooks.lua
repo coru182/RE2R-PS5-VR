@@ -4,7 +4,7 @@ local CAMERA = 0x123400000000
 local SOMEBODY = CAMERA + 0x3000
 local GUN = CAMERA + 0x3200
 local known, told, frames, tapped, lit, shots = 0, 0, 0, 0, nil, 0
-local calls, told_calls = { 0, 0, 0, 0 }, false
+local calls, told_calls = { 0, 0, 0, 0, 0 }, false
 local function by_name() -- as core/hands.lua does it
     local function take(kind, name, pre, post) sdk.hook(sdk.find_type_definition("app.ropeway." .. kind):get_method(name), pre, post) end
     local function is(a, who) return sdk.to_int64(a) == who end
@@ -22,6 +22,7 @@ local function by_name() -- as core/hands.lua does it
     end)
     take("implement.Melee", "onHitAttack", function(args) if is(args[2], GUN) and is(args[3], SOMEBODY) then calls[3] = calls[3] + 1 end end)
     take("survivor.player.PlayerActionOrderer", "updateShortcut", function() end, function() calls[4] = calls[4] + 1 end)
+    take("FlashLight", "updateDrawLight", function(args) thread.get_hook_storage().ours = is(args[2], SOMEBODY) end, function() if thread.get_hook_storage().ours then calls[5] = calls[5] + 1 end end)
 end
 re.on_pre_application_entry("BeginRendering", function()
     if not vr.attach() then return end

@@ -111,7 +111,8 @@ Apenas pase, abrí el menú, **¿Algo anda mal?**, **Marcar este momento**. Desp
 | *No pude apagar el trazado de rayos* | Apagalo en el juego: Opciones, Gráficos |
 | Las manos no son las tuyas | Prendé los dos Sense. Solo funcionan en primera persona |
 | El arma apunta más arriba o más abajo que tu mano | Menú, Manos y armas, Ángulo del arma |
-| La mira del LE 5 sigue tapada | Contalo, con el archivo: dice cómo está hecho el modelo |
+| No se ve bien por la mira del LE 5 | Contalo, con el archivo: dice cómo está hecho el modelo |
+| Un arma sale torcida en la mano, o la linterna no alumbra | Contá con qué arma, con el archivo: dice cómo va cada una en la mano |
 | Se ve el cuello o la ropa por dentro | Menú, Vista, Ojos hacia adelante |
 | Lo que se mueve deja un rastro | Menú, Vista, Suavizado: *Poco* |
 | La imagen nada al girar la cabeza | Mantené L3 + R3 con **R1**: otra de tres formas |

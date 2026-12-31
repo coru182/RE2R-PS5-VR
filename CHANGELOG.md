@@ -4,13 +4,18 @@ The version is the one that `re2vr.elf` shows when it starts. The builds before 
 
 ## 0.1.1-alpha
 
-Build 16. Not yet confirmed on console:
+Build 17. Confirmed on console:
 
-- **You can look through the sight of the LE 5**, and a small red mark in it shows where the shot goes. In the game its glass is as solid as the rest of the gun: it is out of the model while the mod is there
 - **The flashlight lights what is ahead.** It was pointed backwards: the hand that had it was very bright, and little else was
-- **A gun that you take out is in your hand at once**, upright and held as always, from where you put it away and with the directional buttons. It used to follow the character while they took it from their back, and long guns came out crooked
+- **A gun that you take out is in your hand at once**, from where you put it away and with the directional buttons. It used to follow the character while they took it from their back, and long guns came out crooked
+
+Not yet confirmed:
+
+- **A gun is always held in the same way, with the flashlight on too.** The character carries a long gun at their side then, and it went there in your hand
+- **With your left hand at the gun, or on its way there with something to load, the flashlight lights where the gun points.** Its light comes out along the barrel, with any gun
+- The flashlight stays still in your left hand while you aim with a long gun, and nothing that the character does puts out its light
 - The flashlight goes on and off by itself without the character's own animation, which moved the gun in your hand. It takes a third of a second of darkness to go on and a second of light to go off, so the edge of a dark place is not a flicker
-- While your left hand is at the gun, or takes something to it, the flashlight is not in that hand: its light comes out along the barrel
+- **A clear view through the sight of the LE 5**, and a small red mark in it shows where the shot goes. In the game its glass is tinted, and little can be seen through it: it is out of the model while the mod is there
 
 ## 0.1.0-alpha
 

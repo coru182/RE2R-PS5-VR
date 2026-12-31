@@ -16,8 +16,6 @@ local hashes, looks, most_looks = 0, 0, 0
 local INFO, DATA, KEYS = "via.motion.MotionInfo", "via.motion.AnimationTransformData", "via.timeline.ClipKeyDataSet"
 M["via.Joint"].get_LocalScale = function(o) return (o.size or V3(1, 1, 1)) * 1 end
 M["via.Joint"].set_LocalScale = function(o, v) o.size = v * 1 end
-M["via.Transform"].get_ParentJoint = function(o) return o.on and o.on.props.Name or "" end
-M["via.Transform"].get_Parent = function(o) return o.on and o.on.go.transform.at end
 M["via.motion.Motion"] = {
     getActiveMotionBankCount = function(o) return o.banks and #o.banks or 0 end, -- of the character too, see tests/quick.lua
     getActiveMotionBank = function(o, i) return o.banks[i + 1].at end,
@@ -85,7 +83,6 @@ local function real(name, how)
     w.motion.banks = { new("via.motion.MotionBank", { props = { BankID = 5 }, moves = how.moves or {} }), new("via.motion.MotionBank", { props = { BankID = 5 }, moves = how.moves or {} }) }
     for _, m in ipairs(how.moves or {}) do m.of = { by_hash = by_hash, back = all.turn:inverse() } end
     -- In the hand: a child of a joint of it. Put away: it copies the place of another one.
-    go.transform.on, w.on, w.hangs.fields.Joint = W.R_.weapon, W.R_.weapon, nil
     w.o.props.BulletNumber, w.room, w.puts, w.first = how.has or 12, how.room or 0, {}, {}
     for k, at in pairs(how.parts) do w.first[k] = at end
     return w
