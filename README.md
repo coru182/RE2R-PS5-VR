@@ -55,8 +55,9 @@ other one aside. In first person:
 - Bring your left hand to the gun and it takes hold of it. The first time with each gun, the character aims for a moment to do so. A
   long gun then points from one hand to the other. To let go, take the hand away; with the left grip pressed, it stays on.
 - The flashlight goes on by itself where it is dark, as in the game, and a tap of the left trigger turns it on or off. The
-  character holds it as in REFramework, with the light on the side of the little finger: raise your fist, as if you were about to
-  knock on a door, and it lights ahead. In the menu you can have it along your hand instead: it lights where the controller points.
+  character holds it as in REFramework, with the light on the side of the little finger: raise your hand to the height of the
+  shoulder with that finger forwards, and it lights ahead. In the menu you can have it along your hand instead: it lights where
+  the controller points.
   When it is not in the hand, the light goes where you look.
 - Take a step in your room, and the character walks after you, up to the walls. The left stick walks to where you look.
 - The knife, throws, grabs and whatever the game does with its arms in a scene are still the game's. While it reloads, the left hand
