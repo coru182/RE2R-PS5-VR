@@ -2,7 +2,8 @@
 -- The inside of the game. While the player plays, RE2 draws two cameras in each frame, one on each half of the
 -- picture: the left one is its own, the right one is ours, and both go where the player's eyes are: where the eyes of the
 -- character are, or behind, where the game has its camera. In menus, maps, films and fades there is one camera, as always,
--- and the headset shows it on a big screen. The player chooses in a menu (core/menu.lua).
+-- and the headset shows it on a big screen. The player chooses in a menu (core/menu.lua), and with the Sense controllers has the
+-- hands of the character (core/hands.lua).
 -- A line of the log that starts with @ is for the player: the loader turns it into a notification.
 local APP, RENDER = "app.ropeway.", "via.render."
 local CALM, HIDE_IN, HIDE_OUT, HIDE_WAY, HIDE_EYES = 6, 12, 5, 20, 7 -- frames: with nothing going on before going in, and hidden after going in, out, to another way of drawing and to other eyes
@@ -14,8 +15,9 @@ local MENU_FAR, MENU_SIZE = 1.5, 0.75
 local n = 0                              -- frames
 local S = { calm = 0, hide = 0, blink = 0, way = 1, split = false, off = false, fails = 0, wait = 0, every = 11111, gpu = 0, short = 0, far = 0, twice = 0 }
 local main, second                       -- the game's camera and ours: go, cam, out, joint
--- What the player chooses. up and front: of the eyes, in centimetres. blend: one of BLENDS
-local CHOICE = { first = true, up = 0, front = 0, blend = 1 }
+-- What the player chooses. up and front: of the eyes, in centimetres. blend: one of BLENDS. hands: the player's, not the game's. tilt: of
+-- what they hold, in degrees. walk: to where the player looks
+local CHOICE = { first = true, up = 0, front = 0, blend = 1, hands = true, tilt = 0, walk = true }
 __vr = S
 
 ---------------------------------------------------------------- tools
@@ -499,7 +501,7 @@ local function classify(a)
     if mesh then how = vr.LEAVE
     elseif menu and menu.address() == a then how, far, size = vr.MENU, MENU_FAR, MENU_SIZE
     elseif HIDDEN[what] then how = vr.HIDE
-    elseif what == "ReticleBehavior" then how, far, size = vr.THING, aim, 1 guis.reticles[a] = true
+    elseif what == "ReticleBehavior" then how, far, size = vr.THING, aim, 1 guis.reticles[a] = how
     elseif ON_THINGS[what] then how, far, size = vr.THING, ICON_FAR, 1 guis.icons[a] = { go = go:add_ref(), place = go:call("get_Transform"):add_ref() } end
     vr.gui(a, how, far, size)
     guis.known = guis.known + 1
@@ -534,8 +536,21 @@ local function icons(pos, turn, eye)
         end
     end
 end
-local function reticle(pos, turn, eye)
+local function goes_on(panel, far)
+    for a, how in pairs(guis.reticles) do
+        if how ~= panel then guis.reticles[a] = panel vr.gui(a, panel, far, 1) end
+        vr.far(a, far)
+    end
+end
+local function reticle(pos, turn, eye, wide, high)
     if not next(guis.reticles) then return end
+    local spot = S.hands and S.hands.aim()
+    if spot then -- over what the gun in the hand points at, as big as the game wants
+        local far = (spot - eye):length()
+        vr.panel(vr.AIM, eye, vr.facing(eye - spot, Vector3f.new(0, 1, 0)), wide, high)
+        return goes_on(vr.AIM, far)
+    end
+    goes_on(vr.THING, aim)
     local cams, hit = single("camera.CameraSystem"), nil
     for _, k in ipairs({ "Aim", "Character", "Terrain" }) do
         if not hit and cams:call("get_IsHitView" .. k) == true then
@@ -620,6 +635,7 @@ local function lamps_off()
 end
 local function from_behind()
     if S.eyes then note("seen from behind") end
+    if S.hands then S.hands.leave() end
     S.eyes = false
     show_head()
     lamps_back()
@@ -741,11 +757,39 @@ local function enter()
 end
 
 ---------------------------------------------------------------- every frame
+local function there() -- whether the character is, to see with its eyes
+    if S.eyes and not (valid(body.go) and J.get_Valid:call(body.head) == true) then from_behind() end
+    return S.eyes == true
+end
+local function view(count) -- where the player is in the game: once in each frame, before anything of the character is moved
+    local v = S.view
+    if v and v.n == n and v.eyes == S.eyes then return v end
+    v = { n = n, eyes = S.eyes }
+    local turn = J.get_Rotation:call(main.joint)
+    v.head, v.facing, v.left, v.left_turn, v.right, v.right_turn = vr.pose()
+    centre(v.head, v.facing, count)
+    if S.stand then here.pos, S.stand, S.board = v.head, nil, nil end
+    if not S.eyes or OWN_EYES[camera()] then world.yaw = yaw_of(turn, world.yaw) end -- the way to another camera is not for the eyes of the character
+    v.yaw, v.face, v.back = world.yaw, around_y(world.yaw), around_y(-here.yaw)
+    v.place = S.eyes and PLACE:call(body.place) or nil
+    v.from, v.moved, v.faced = S.eyes and eyes_at(world.yaw) or J.get_Position:call(main.joint), v.back * (v.head - here.pos), v.back * v.facing
+    v.gaze = (v.face * v.faced):normalized()
+    v.at = v.from + v.face * v.moved
+    S.view = v
+    return v
+end
+function catch_up(v) -- the game can move its character after the view has been made. Returns how much
+    if not v.place then return nil end
+    local place = PLACE:call(body.place)
+    local by = place - v.place
+    if by:length() < 1e-5 then return nil end
+    v.place, v.from, v.at = place, v.from + by, v.at + by
+    return by
+end
 local function look(count) -- both cameras go to the player's eyes, just before the game draws
     local m, s = main, second
     hold(m, s)
-    if S.eyes and not (valid(body.go) and J.get_Valid:call(body.head) == true) then from_behind() end
-    if S.eyes then hide_head() end -- here, after whatever the game says in its frame
+    if there() then hide_head() end -- here, after whatever the game says in its frame
     local pos, turn = J.get_Position:call(m.joint), J.get_Rotation:call(m.joint)
     local w = { pos = J.get_LocalPosition:call(m.joint), turn = J.get_LocalRotation:call(m.joint) }
     for k, c in pairs(C) do w[k] = c[1]:call(m.cam) end
@@ -753,22 +797,18 @@ local function look(count) -- both cameras go to the player's eyes, just before 
     local half, wide, high = tan(rad(w.FOV) / 2), nil, nil
     if w.VerticalEnable then wide, high = half * w.AspectRatio, half else wide, high = half, half / w.AspectRatio end
 
-    local head, facing = vr.pose()
-    centre(head, facing, count)
-    if S.stand then here.pos, S.stand, S.board = head, nil, nil end
-    if not S.eyes or OWN_EYES[camera()] then world.yaw = yaw_of(turn, world.yaw) end -- the way to another camera is not for the eyes of the character
-    local face, back = around_y(world.yaw), around_y(-here.yaw)
-    local from, moved, faced = S.eyes and eyes_at(world.yaw) or pos, back * (head - here.pos), back * facing
-    local gaze = (face * faced):normalized()
-    local at, side = from + face * moved, gaze * Vector3f.new(lens.gap / 2, 0, 0)
+    local v = view(count)
+    catch_up(v)
+    local gaze, at = v.gaze, v.at
+    local side = gaze * Vector3f.new(lens.gap / 2, 0, 0)
 
     vr.panel(vr.THING, pos, turn, wide, high)
-    if S.eyes then vr.panel(vr.PANEL, from, face, wide, high) else vr.panel(vr.PANEL, pos, turn, wide, high) end
-    reticle(pos, turn, at)
+    if S.eyes then vr.panel(vr.PANEL, v.from, v.face, wide, high) else vr.panel(vr.PANEL, pos, turn, wide, high) end
+    reticle(pos, turn, at, wide, high)
     icons(pos, turn, at)
     if menu and menu.open then -- where the player was looking when it opened
-        S.board = S.board or { at = moved, yaw = yaw_of(faced, 0) }
-        vr.panel(vr.MENU, from + face * S.board.at, around_y(world.yaw + S.board.yaw), 0.83, 0.467)
+        S.board = S.board or { at = v.moved, yaw = yaw_of(v.faced, 0) }
+        vr.panel(vr.MENU, v.from + v.face * S.board.at, around_y(v.yaw + S.board.yaw), 0.83, 0.467)
     end
     J.set_Rotation:call(m.joint, gaze) J.set_Position:call(m.joint, at - side)
     J.set_Rotation:call(s.joint, gaze) J.set_Position:call(s.joint, at + side)
@@ -778,7 +818,7 @@ local function look(count) -- both cameras go to the player's eyes, just before 
     end
     C.NearClipPlane[2]:call(s.cam, w.NearClipPlane) C.FarClipPlane[2]:call(s.cam, w.FarClipPlane)
     vr.eyes(m.cam, s.cam, lens[1], lens[2], lens[3], lens[4])
-    vr.shot(hidden() and vr.NOTHING or vr.INSIDE, head, facing, lens[1], lens[2], lens[3], lens[4])
+    vr.shot(hidden() and vr.NOTHING or vr.INSIDE, v.head, v.facing, lens[1], lens[2], lens[3], lens[4])
 end
 local function keep(t) -- what the game changes in its camera
     local m, s = main, second
@@ -808,13 +848,14 @@ end
 ---------------------------------------------------------------- the menu: both sticks pressed and let go
 local function remember() -- for when the game is opened another time: the loader writes it down
     local c = CHOICE
-    log.info("@keep " .. (1 | (c.first and 0 or 2) | c.blend << 2 | (c.up + 64) << 4 | (c.front + 64) << 11))
+    log.info("@keep " .. (1 | (c.first and 0 or 2) | c.blend << 2 | (c.up + 64) << 4 | (c.front + 64) << 11 | (c.hands and 0 or 1) << 18 | (c.walk and 0 or 1) << 19 | (c.tilt // 5 & 15) << 20))
 end
 local function remind(v)
-    local b, up, front = v >> 2 & 3, (v >> 4 & 127) - 64, (v >> 11 & 127) - 64
-    if v & 1 == 0 or not BLENDS[b] or abs(up) > 30 or abs(front) > 30 then return end
-    CHOICE.first, CHOICE.blend, CHOICE.up, CHOICE.front = v & 2 == 0, b, up, front
-    note("chosen another time: %s, eyes %+d and %+d cm, blend %d", CHOICE.first and "first person" or "third person", up, front, b)
+    local b, up, front, tilt = v >> 2 & 3, (v >> 4 & 127) - 64, (v >> 11 & 127) - 64, ((v >> 20 & 15 ~ 8) - 8) * 5
+    if v & 1 == 0 or v >> 24 ~= 0 or not BLENDS[b] or abs(up) > 30 or abs(front) > 30 or abs(tilt) > 30 then return end
+    CHOICE.first, CHOICE.blend, CHOICE.up, CHOICE.front, CHOICE.hands, CHOICE.walk, CHOICE.tilt = v & 2 == 0, b, up, front, v >> 18 & 1 == 0, v >> 19 & 1 == 0, tilt
+    note("chosen another time: %s, eyes %+d and %+d cm, blend %d, hands %s at %+d degrees, walks to %s", CHOICE.first and "first person" or "third person", up, front, b, CHOICE.hands and "of the player" or "of the game", tilt,
+        CHOICE.walk and "where the player looks" or "the front")
 end
 local function options()
     local function T(en, es) return vr.SPANISH and es or en end
@@ -835,6 +876,12 @@ local function options()
             { values = { { true, T("First person", "Primera persona") }, { false, T("Third person", "Tercera persona") } } }, function() S.stand = true end),
         choice("up", T("Eye height", "Altura de los ojos"), T("First person only: higher or lower than the eyes of the character.", "Solo en primera persona: más arriba o más abajo que los ojos del personaje."), { low = -30, high = 30, by = 2, unit = " cm" }),
         choice("front", T("Eyes forward", "Ojos hacia adelante"), T("First person only: raise it if you see the inside of the neck or of the clothes.", "Solo en primera persona: subilo si ves el cuello o la ropa por dentro."), { low = -30, high = 30, by = 2, unit = " cm" }),
+        choice("hands", T("Hands", "Manos"), T("Yours: with the Sense controllers, in first person, the arms go where your hands are and the gun shoots where you point it.",
+            "Las tuyas: con los controles Sense, en primera persona, los brazos van con tus manos y el arma tira a donde apuntás."),
+            { values = { { true, T("Yours", "Las tuyas") }, { false, T("The game's", "Las del juego") } } }, function() if S.hands then S.hands.leave() end end),
+        choice("tilt", T("Gun angle", "Ángulo del arma"), T("Higher or lower than where your hand points, for the gun to be where you feel it.", "Más arriba o más abajo que tu mano, para que el arma quede donde la sentís."), { low = -30, high = 30, by = 5, unit = T(" degrees", " grados") }),
+        choice("walk", T("Walk towards", "Caminar hacia"), T("First person with the Sense controllers: to where the left stick forwards takes you.", "En primera persona con los Sense: a dónde te lleva el stick izquierdo hacia adelante."),
+            { values = { { true, T("Where you look", "Donde mirás") }, { false, T("The front", "El frente") } } }),
         choice("blend", T("Smoothing", "Suavizado"), T("How much of the pictures before stays in each one. Less of it leaves less of a trail, and rougher edges.", "Cuánto queda de los cuadros anteriores en cada uno. Con menos hay menos rastro, y bordes más serruchados."),
             { values = { { 1, T("Normal", "Normal") }, { 2, T("Little", "Poco") }, { 3, T("None", "Nada") } } }, function() if S.split then change(main, second, HIDE_EYES) end end),
         { T("Picture", "Imagen"), help = T("Inside the game, or on a big screen in front of you.", "Adentro del juego, o en una pantalla grande adelante tuyo."),
@@ -869,6 +916,7 @@ local function open_menu()
 end
 local function tend_menu(playing, t)
     local taps, buttons, x, y, kept = vr.pad(S.quiet == true)
+    S.stick_x, S.stick_y = x, y
     if not S.taps then S.taps = taps remind(kept) end
     if taps ~= S.taps then S.taps = taps with_menu("tap", tapped, playing) end
     S.played = playing and (S.played or 0) + 1 or 0
@@ -892,6 +940,41 @@ local function same_camera() -- the scene can have gone away with both
     local cams = single("camera.CameraSystem")
     return valid(main.go) and valid(second.go) and cams ~= nil and cams:call("get_MainCamera") == main.go
 end
+-- The hands: between what the game says of its character and the drawing. They can fail without taking anything else with them.
+local HAND_FAILS = 5
+local function with_hands(name, f)
+    if not S.split or not S.eyes or S.no_hands or not CHOICE.hands then return end
+    local ok, e = pcall(f)
+    if ok then return end
+    failed("hands, " .. name, e)
+    S.hand_fails = (S.hand_fails or 0) + 1
+    if S.hands then pcall(S.hands.leave) end
+    if S.hand_fails >= HAND_FAILS then
+        S.no_hands, S.hands = true, nil
+        log.info("@hands")
+    end
+end
+re.on_pre_application_entry("LateUpdateBehavior", function()
+    with_hands("reach", function()
+        if not same_camera() or not there() then return end
+        S.hands = S.hands or new_hands()
+        S.hands.stepped()
+        S.hands.reach(view(S.count))
+    end)
+end)
+re.on_pre_application_entry("UpdateJointExpression", function() if S.hands then with_hands("again", function() if S.view then S.hands.again(S.view) end end) end end)
+re.on_application_entry("UpdateJointExpression", function() if S.hands then with_hands("settle", function() S.hands.settle(S.view) end) end end)
+local function tell_hands(playing) -- to the part that reads the controllers
+    local h = S.hands
+    local used = h ~= nil and h.used
+    playing = playing and not (menu and menu.open)
+    if playing and CHOICE.walk and S.split and S.eyes and S.view then
+        local a = yaw_of(S.view.faced, 0)
+        vr.doing(true, used and not h.throws, used and h.hold, sin(a), cos(a))
+    else
+        vr.doing(playing, used and not h.throws, used and h.hold)
+    end
+end
 re.on_pre_application_entry("BeginRendering", function()
     if S.split then
         local ok, e = pcall(function() if same_camera() then look(S.count) else leave("another camera") end end)
@@ -904,7 +987,10 @@ re.on_pre_application_entry("BeginRendering", function()
         S.blink = S.blink - 1
     end
 end)
-re.on_application_entry("EndRendering", put_back)
+re.on_application_entry("EndRendering", function()
+    put_back()
+    if S.hands then S.hands.back() end
+end)
 re.on_frame(function()
     n = n + 1
     local asked, count, on, way, t, every, gpu = vr.asks()
@@ -918,6 +1004,8 @@ re.on_frame(function()
     local yes, why = moment()
     S.inside = asked
     tend_menu(yes and on, t) -- with the headset off nobody sees it
+    tell_hands(yes and on)
+    if yes and on and S.split and S.eyes and S.hands and not (menu and menu.open) then with_hands("follow", function() S.hands.follow(S.stick_x, S.stick_y) end) end
     if not asked then yes, why = false, "the player wants the big screen" elseif S.off or not on then yes, why = false, S.off and "it does not work" or "the headset is off" end
     if why ~= S.why then
         S.why, S.changes = why, (S.changes or 0) + 1

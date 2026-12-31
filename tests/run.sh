@@ -20,6 +20,8 @@ run() { # mode, exit code, what has to be in the output
 run ok 10 "mistakes 0" "EnableVrMode(90 Hz) -> 0x0" "one picture every refresh" "screen placed 3, read the other way 1," "output started 1" "the first picture after [3-6]\." "at most; steps.*" "average.*steps" ", good;" "the player asks for the big screen" "RESULT 10: the game closed" &
 # from inside the game: at the start, with the sticks, when the room changes and when it is put on again, the view is centred
 run inside 10 "mistakes 0" "centred 4 times, head foreseen within 0" "no head from the tracker, [34].... us ahead: 0x8a740001" ": inside the game" ": hidden" ": on the big screen" "the player asks for the inside of the game" "the head of 1 frames before" "the next way of drawing" ", good;" "headset taken off" "RESULT 10: the game closed" &
+# the buttons of two Sense controllers reach the game as if they were its own
+run hands 10 "$back" "headset off 1" "the Sense controllers did all their steps" "the buttons of the Sense controllers go to the game" "register the right one -> 0x8a740009" "the headset does not see the left Sense" "$own" "RESULT 10: the headset showed the game" &
 run stop 10 "$back" "headset off 1" ", good;" "$own" "RESULT 10: the headset showed the game" &
 run wedge 10 "mistakes 0" "output started 3" ", good;" "RESULT 10: the game closed" &
 # the headset does not take 90 Hz, and it says something of itself that is not known

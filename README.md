@@ -1,11 +1,12 @@
 # RE2R-PS5-VR
 
-Resident Evil 2 (2019) in the PlayStation VR2 on a jailbroken PS5: single player, stereo 3D, head tracking.
+Resident Evil 2 (2019) in the PlayStation VR2 on a jailbroken PS5: single player, stereo 3D, first or third person, your
+head and your hands.
 
-> **Early work.** RE2 has been played from inside in the headset on a console, in 3D, with the head moving the view and at
-> 90 frames per second, one for each refresh. Things no longer look double, except for a slight trail behind some edges,
-> shadows and lights. Version 7 goes after that trail and adds the first person and a menu; it passes the simulator, but has
-> not run on a console yet.
+> **Early work.** RE2 has been played from inside in the headset on a console, in 3D, in first and in third person, at 90
+> frames per second, one for each refresh. The view goes wherever the head does: it turns, leans and crouches with you.
+> Version 8 adds the PS VR2 Sense controllers: the character's arms, the gun and the flashlight go with your hands. It
+> passes the simulator, but has not run on a console yet.
 
 ## Plan
 
@@ -14,8 +15,9 @@ Resident Evil 2 (2019) in the PlayStation VR2 on a jailbroken PS5: single player
 | 1 | A test picture in the headset from inside the game | works on a console (firmware 14.23) |
 | 2 | The game's own picture on a large virtual screen | works on a console |
 | 3 | One view per eye, and the head moving the camera | works on a console, at 90 frames per second |
-| 4 | First person, a menu, comfort options | in version 7, not on a console yet |
-| 5 | PS VR2 Sense controllers and motion aiming | |
+| 4 | First person and a menu | works on a console |
+| 5 | PS VR2 Sense controllers: hands, aiming, walking around the room | in version 8, not on a console yet |
+| 6 | Reloading by hand, knife swings, comfort options | |
 
 The reasoning and the open questions are in [docs/DESIGN.md](docs/DESIGN.md).
 
@@ -41,6 +43,37 @@ set the console to 60 Hz first.
 | held with L1 | if the picture looks broken: another way of reading it |
 | held with Square | inside the game: the next of four ways of drawing |
 
+### With the Sense controllers
+
+RE2 asks for a DualSense when it starts. Once you are playing, turn both Sense controllers on with their PS buttons and leave the
+other one aside. In first person:
+
+- The arms go where your hands are. The gun shoots where you point it, and the reticle is on what it is going to hit.
+- With the flashlight in the left hand, it lights where that hand points. Otherwise the light goes where you look.
+- Bring your left hand to the gun while you aim, and it takes hold of it. A long gun then points from one hand to the other. To
+  let go, take the hand away.
+- Take a step in your room, and the character walks after you, up to the walls. The left stick walks to where you look.
+- The knife, throws, grabs and whatever the game does with its arms in a scene are still the game's. While it reloads, the left hand
+  is the game's too.
+- When the headset loses sight of a hand, the game moves that arm until it is back.
+
+Each button does what the game says of the one with the same name on a DualSense, but for these, while you play:
+
+| Sense | |
+|---|---|
+| right grip | aim |
+| right trigger | shoot |
+| right stick, pressed and pushed | the directional buttons: weapons |
+| right stick, pressed and let go | R1: another kind of ammunition |
+| left grip | L1, when that hand is not on the gun |
+| Options, pressed | pause |
+| Options, held | the map |
+| both sticks together | the menu, as L3 and R3 |
+
+In third person, the controllers are only buttons.
+
+### The menu
+
 In the menu, up and down move, left and right change, the cross chooses and the circle closes. What you choose stays for the
 next time, in `/data/re2vr/menu.txt`.
 
@@ -48,13 +81,17 @@ next time, in `/data/re2vr/menu.txt`.
 |---|---|
 | Camera | first or third person |
 | Eye height, Eyes forward | where the eyes of the character are, for the first person |
+| Hands | yours, or the game's |
+| Gun angle | how much higher or lower than your hand the gun points, if it does not feel right |
+| Walk towards | where you look, or the front |
 | Smoothing | how much of the frames before stays in each one: normal, little or none. Less of it leaves less of a trail, and rougher edges |
 | Picture | inside the game, or on the big screen |
 | Centre the view | what you are looking at becomes the front |
 
+### Ways of drawing
+
 The four ways of drawing are there to be compared with the headset on. The picture goes away for a moment after each
-change, and then
-blinks as many times as the number of the way:
+change, and then blinks as many times as the number of the way:
 
 | Way | |
 |---|---|

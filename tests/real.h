@@ -247,7 +247,7 @@ static void e_stage(void *e) { /* the game's own part of each stage */
     const long k = ((uint8_t *)e - real_entries) / 0xD0;
     real_stages++;
     if (!real_gui[0]) return;
-    if (k == 40 + 5 * 7) real_drawing_time();
+    if (k == 40 + 6 * 7) real_drawing_time();
 }
 
 static size_t file_into(const char *name, void *to, size_t from, size_t most) {
@@ -284,8 +284,8 @@ static void real_game(uint8_t *g, size_t room, const char *dir) {
     uint8_t *app = calloc(1, 0x40000);
     real_entries = app + 0x6F8;
     put64(G_APP_AT, addr(app)); put64(G_VM_AT, 0x51D);
-    static const char *const stage[] = {"UpdateBehavior", "UpdateMotion", "UpdateConstraintsBegin", "LateUpdateBehavior", "BeginRendering", "EndRendering"};
-    for (int i = 0; i < 6; i++) {
+    static const char *const stage[] = {"UpdateBehavior", "UpdateMotion", "UpdateConstraintsBegin", "LateUpdateBehavior", "UpdateJointExpression", "BeginRendering", "EndRendering"};
+    for (int i = 0; i < 7; i++) {
         uint8_t *to = real_entries + (40 + i * 7) * 0xD0; const size_t n = strlen(stage[i]) + 1; uint64_t v = addr(g) + UPDATE_AT + 0x40, s = 0;
         for (uint8_t *p = g + NAMES_AT; p < g + NAMES_END && !s; p++) if (!p[-1] && !memcmp(p, stage[i], n)) s = addr(p);
         if (!s) real_bad++;
@@ -299,10 +299,10 @@ static void real_game(uint8_t *g, size_t room, const char *dir) {
 #endif
 }
 static void real_stages_run(void) {
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 7; i++) {
         uint8_t *e = real_entries + (40 + i * 7) * 0xD0; void (*f)(void *);
         memcpy(&f, e + 8, 8);
-        if (i == 4) real_drawing++;
+        if (i == 5) real_drawing++;
         f(e);
     }
     real_drawing++;

@@ -230,8 +230,8 @@ void hooks_init(Arena *a, ReBackend *b, const Tdb *t) {
 void hooks_core(ReCore *c) { core = c; }
 
 /* ---- frame stages: the engine's table keeps a pointer to each */
-enum { TABLE = 0x6F8, STEP = 0xD0, ENTRIES = 1024, NEV = 6 };
-static const char *const EV[NEV] = {"UpdateBehavior", "UpdateMotion", "UpdateConstraintsBegin", "LateUpdateBehavior", "BeginRendering", "EndRendering"};
+enum { TABLE = 0x6F8, STEP = 0xD0, ENTRIES = 1024, NEV = 7, JOINTS = 4 }; /* JOINTS: only for the hands, the rest goes on without it */
+static const char *const EV[NEV] = {"UpdateBehavior", "UpdateMotion", "UpdateConstraintsBegin", "LateUpdateBehavior", "UpdateJointExpression", "BeginRendering", "EndRendering"};
 static void (**slot_fn[NEV])(void *), (*orig[NEV])(void *);
 static void (*frame_end)(void);
 typedef struct { int i; bool post; } Ev;
@@ -260,9 +260,9 @@ static void ev(int i, bool post) {
     lua_leave();
 }
 #define WRAP(n) static void w##n(void *e) { ev(n, false); orig[n](e); ev(n, true); }
-WRAP(0) WRAP(1) WRAP(2) WRAP(3) WRAP(4) WRAP(5)
+WRAP(0) WRAP(1) WRAP(2) WRAP(3) WRAP(4) WRAP(5) WRAP(6)
 bool entries_install(void (*on_end)(void)) {
-    static void (*const w[NEV])(void *) = {w0, w1, w2, w3, w4, w5};
+    static void (*const w[NEV])(void *) = {w0, w1, w2, w3, w4, w5, w6};
     uint8_t *app = *(uint8_t **)(uintptr_t)(A->base + G_APP_AT);
     int found = 0;
     frame_end = on_end;
@@ -273,8 +273,8 @@ bool entries_install(void (*on_end)(void)) {
         if (off < NAMES_AT || off > NAMES_END || f < A->base || f - A->base > CODE_END) continue;   /* name in read-only data, function in code */
         for (int i = 0; i < NEV; i++) if (!orig[i] && !strcmp(name, EV[i])) { slot_fn[i] = (void (**)(void *))(void *)(e + 8); orig[i] = *slot_fn[i]; found++; }
     }
-    if (found != NEV) { memset(orig, 0, sizeof orig); return false; }
-    for (int i = 0; i < NEV; i++) __atomic_store_n(slot_fn[i], w[i], __ATOMIC_RELEASE);
+    if (found < NEV && (found < NEV - 1 || orig[JOINTS])) { memset(orig, 0, sizeof orig); return false; }
+    for (int i = 0; i < NEV; i++) if (orig[i]) __atomic_store_n(slot_fn[i], w[i], __ATOMIC_RELEASE);
     return true;
 }
 void entries_remove(void) { for (int i = 0; i < NEV; i++) if (orig[i]) __atomic_store_n(slot_fn[i], orig[i], __ATOMIC_RELEASE); }

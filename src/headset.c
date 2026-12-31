@@ -310,22 +310,25 @@ int headset_begin(uint64_t frame, uint64_t *display) {
     return 0;
 }
 
-bool headset_pose(uint64_t time, Pose *p) {
-    struct { uint32_t size; int32_t handle; uint64_t r0, time, r1; } q = {.size = 0x20, .handle = hmd, .time = time};
+int tracker_pose(int handle, uint64_t time, Pose *p) {
+    struct { uint32_t size; int32_t handle; uint64_t r0, time, r1; } q = {.size = 0x20, .handle = handle, .time = time};
     static uint8_t r[0x400];
-    static int told;
     uint32_t valid;
     memset(r, 0, sizeof r);
-    const int rc = F->sceVrTracker2GetResult(&q, r);
+    const int rc = up_tracker ? F->sceVrTracker2GetResult(&q, r) : -1;
     memcpy(&valid, r + 4, 4);
-    if (rc || !valid) {
-        if (told++ < 5)
-            say("no head from the tracker, %d us ahead: 0x%x, %d", (int)(time - now()), (unsigned)rc, (int)valid);
-        return false;
-    }
+    if (rc || !valid)
+        return rc ? rc : -1;
     memcpy(&p->pos, r + 0x60, 12);
     memcpy(&p->turn, r + 0x70, 16);
-    return true;
+    return 0;
+}
+bool headset_pose(uint64_t time, Pose *p) {
+    static int told;
+    const int rc = tracker_pose(hmd, time, p);
+    if (rc && told++ < 5)
+        say("no head from the tracker, %d us ahead: 0x%x", (int)(time - now()), (unsigned)rc);
+    return !rc;
 }
 
 int headset_show(int picture, uint64_t frame, uint64_t display, const View *v) {

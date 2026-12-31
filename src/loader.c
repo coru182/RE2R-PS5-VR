@@ -28,7 +28,7 @@
 #include "text.h"
 
 #define NAME "re2vr"
-#define VERSION "7"
+#define VERSION "8"
 #define FIRST_FRAMES 60 /* once the game has drawn these, all that is needed from it is in place */
 #ifndef QUIET_S
 #define QUIET_S 60
@@ -186,13 +186,37 @@ static void serve_hooks(uint64_t mem, uint32_t count) {
     }
 }
 
+/* What the game reads of its controller goes through the module, once the player has a Sense controller. The game calls both
+ * functions through a table with their addresses: only those change. */
+static const uint64_t pad_at[2] = PAD_IMPORTS;
+static uint64_t pad_was[2];
+static bool pad_told;
+static void lend_pad(const uint64_t give[2], const uint64_t is[2]) {
+    uint64_t v[2] = {0};
+    if (pad_told)
+        return;
+    pad_told = true;
+    for (int i = 0; i < 2; i++)
+        if (!plat_read(pid, base + pad_at[i], &v[i], 8) || !v[i] || v[i] != is[i]) {
+            say("the game's controller: the place to change has 0x%llx, not 0x%llx, left alone: the buttons of the Sense controllers will do nothing", (unsigned long long)v[i], (unsigned long long)is[i]);
+            return;
+        }
+    for (int i = 0; i < 2; i++)
+        if (plat_write(pid, base + pad_at[i], &give[i], 8))
+            pad_was[i] = v[i];
+    say("the buttons of the Sense controllers %s", pad_was[0] && pad_was[1] ? "go to the game" : "could NOT be added");
+}
+
 /* Everything goes back: first the functions the core took over, then the bridge idles so that nobody is
  * inside, and then its function. */
 static bool unhook(uint64_t mem) {
     bool ok = true;
+    for (int i = 0; i < 2; i++)
+        if (pad_was[i])
+            ok = plat_write(pid, base + pad_at[i], &pad_was[i], 8) && ok;
     for (uint32_t i = 0; i < n_taken; i++)
         ok = plat_write(pid, taken[i].fn, taken[i].old, 8) && ok;
-    if (n_taken)
+    if (n_taken || pad_was[0])
         plat_sleep(200);
     ok = (!mem || set(mem | 8)) && ok;
     plat_sleep(200);
@@ -341,7 +365,7 @@ static void drain(Log *l, uint32_t to) {
             if (!strncmp(l->line, "@keep ", 6))
                 keep(l->line + 6);
             else if (l->line[0] == '@') { /* for the player */
-                static const struct { const char *what, *text; } known[] = {{"rays", T_RAYS}, {"screen", T_ONLY_SCREEN}, {"headset", T_TURN_ON}, {"slow", T_SLOW}, {"first", T_FIRST}, {"third", T_THIRD}};
+                static const struct { const char *what, *text; } known[] = {{"rays", T_RAYS}, {"screen", T_ONLY_SCREEN}, {"headset", T_TURN_ON}, {"slow", T_SLOW}, {"first", T_FIRST}, {"third", T_THIRD}, {"hands", T_HANDS}};
                 static const char *const ways[] = {T_WAYS};
                 const char *text = l->line + 1;
                 const unsigned way = strncmp(text, "way ", 4) ? 0 : (unsigned)text[4] - '0';
@@ -451,6 +475,8 @@ static int follow(uint64_t mem) {
         last_alive = h.alive;
         last_game = h.game_frames;
         serve_hooks(mem, a.hooks);
+        if (h.give[0])
+            lend_pad((const uint64_t[2]){h.give[0], h.give[1]}, (const uint64_t[2]){(uintptr_t)h.f.scePadReadState, (uintptr_t)h.f.scePadGetControllerInformation});
         drain(&vr_log, h.log_len);
         drain(&core_log, a.log_len);
         plat_system_log();

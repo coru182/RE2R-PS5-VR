@@ -175,7 +175,7 @@ static void input(void *context, const uint8_t *unit) {
 }
 
 /* ---- interfaces */
-enum { GUI_LEAVE, GUI_HIDE, GUI_PANEL, GUI_THING, GUI_MENU, N_HOW }; /* the last three are on a panel: in front of the player, over what the game's camera sees, and the menu's */
+enum { GUI_LEAVE, GUI_HIDE, GUI_PANEL, GUI_THING, GUI_AIM, GUI_MENU, N_HOW }; /* the last four are on a panel: in front of the player, over what the game's camera sees, where the gun points, and the menu's */
 enum { N_GUIS = 512, N_NEW = 64 };
 static struct Gui { uint64_t gui, object, view; uint32_t how; float far, size, scale; Vec point; } guis[N_GUIS]; /* changed by scripts, before the drawing. scale: around that point of the world */
 static volatile uint64_t news[N_NEW]; /* the ones nobody has classified */
@@ -282,7 +282,8 @@ static int l_attach(lua_State *L) { /* takes the functions over; true once all o
     lua_pushboolean(L, taken[SCENE] && taken[SCENE]->state == H_ACTIVE);
     return 2;
 }
-/* inside, centre, on, change, the time, how often it wants a picture and what the GPU needs for one, in microseconds */
+/* inside, centre, on, change, the time, how often it wants a picture and what the GPU needs for one, in microseconds, and which of the
+ * Sense controllers are connected: 1 left, 2 right */
 static int l_asks(lua_State *L) {
     const Link *k = &V->link;
     lua_pushboolean(L, (int)k->inside);
@@ -292,7 +293,8 @@ static int l_asks(lua_State *L) {
     lua_pushinteger(L, (lua_Integer)V->f.sceKernelGetProcessTime());
     lua_pushinteger(L, k->every ? k->every : 11111);
     lua_pushinteger(L, k->gpu);
-    return 7;
+    lua_pushinteger(L, k->hands);
+    return 8;
 }
 /* pad(quiet) -> how many times both sticks were tapped, the buttons, the left stick to the right and up, and what the menu kept another
  * time. quiet: the game does not hear the controller. From the first call on, that tap is for the scripts */
@@ -359,9 +361,10 @@ static int l_lens(lua_State *L) { /* outer, inner, top, bottom, distance between
     lua_pushnumber(L, k->gap);
     return 5;
 }
-static int l_pose(lua_State *L) {
+static int l_pose(lua_State *L) { /* place and turn of the head, the left hand and the right one, all of the same moment. A hand that is not seen has neither */
     const Link *k = &V->link;
     float v[7];
+    Place hand[2];
     for (int t = 0; t < 1000; t++) {
         const uint32_t a = __atomic_load_n(&k->lock, __ATOMIC_ACQUIRE);
         if (a & 1) {
@@ -370,13 +373,42 @@ static int l_pose(lua_State *L) {
         }
         memcpy(v, (const void *)k->pos, 12);
         memcpy(v + 3, (const void *)k->turn, 16);
+        memcpy(hand, (const void *)k->hand, sizeof hand);
+        const uint32_t seen = k->seen;
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         if (k->lock != a)
             continue;
         recore_push_vec(L, 3, v);
         recore_push_vec(L, 5, v + 3);
-        return 2;
+        for (int i = 0; i < 2; i++) {
+            if (seen >> i & 1) {
+                recore_push_vec(L, 3, hand[i].pos);
+                recore_push_vec(L, 5, hand[i].turn);
+            } else {
+                lua_pushnil(L);
+                lua_pushnil(L);
+            }
+        }
+        return 6;
     }
+    return 0;
+}
+static int l_doing(lua_State *L) { /* doing(plays, has hands, the left one is on the gun, sine and cosine of how much the head is turned to the left): in every frame. The last two, only if the player walks to where they look */
+    Link *k = &V->link;
+    const bool walk = !lua_isnoneornil(L, 4);
+    if (walk) {
+        k->walk[0] = (float)luaL_checknumber(L, 4);
+        k->walk[1] = (float)luaL_checknumber(L, 5);
+    }
+    k->doing = (lua_toboolean(L, 1) ? DO_PLAY : 0) | (lua_toboolean(L, 2) ? DO_HANDS : 0) | (lua_toboolean(L, 3) ? DO_HOLD : 0) | (walk ? DO_WALK : 0);
+    k->did = V->f.sceKernelGetProcessTime();
+    return 0;
+}
+static int l_shake(lua_State *L) { /* shake(1 left or 2 right, strength up to 255, milliseconds) */
+    static uint32_t times;
+    const lua_Integer i = luaL_checkinteger(L, 1) - 1, strength = luaL_checkinteger(L, 2), ms = luaL_checkinteger(L, 3);
+    luaL_argcheck(L, i == LEFT || i == RIGHT, 1, "not a hand");
+    V->link.shake[i] = ++times << 24 | (uint32_t)(ms & 0xffff) << 8 | (uint32_t)(strength & 255);
     return 0;
 }
 /* shot(how it is shown, head's place, head's turn, outer, inner, top, bottom): the frame about to be built */
@@ -477,8 +509,8 @@ static int l_frames(lua_State *L) { /* being built, finished */
 }
 void eyes_open(Arena *a, lua_State *L) {
     static const luaL_Reg f[] = {{"attach", l_attach}, {"asks", l_asks}, {"lens", l_lens}, {"pose", l_pose}, {"shot", l_shot}, {"eyes", l_eyes}, {"panel", l_panel},
-                                 {"new_gui", l_new_gui}, {"gui", l_gui}, {"far", l_far}, {"forget", l_forget}, {"frames", l_frames}, {"drawn", l_drawn}, {"slow", l_slow}, {"twice", l_twice}, {"pad", l_pad}, {"recentre", l_recentre}, {"inside", l_inside}, {NULL, NULL}};
-    static const struct { const char *name; int v; } names[] = {{"SCREEN", SHOW_SCREEN}, {"INSIDE", SHOW_INSIDE}, {"NOTHING", SHOW_NOTHING}, {"LEAVE", GUI_LEAVE}, {"HIDE", GUI_HIDE}, {"PANEL", GUI_PANEL}, {"THING", GUI_THING}, {"MENU", GUI_MENU}};
+                                 {"new_gui", l_new_gui}, {"gui", l_gui}, {"far", l_far}, {"forget", l_forget}, {"frames", l_frames}, {"drawn", l_drawn}, {"slow", l_slow}, {"twice", l_twice}, {"pad", l_pad}, {"recentre", l_recentre}, {"inside", l_inside}, {"doing", l_doing}, {"shake", l_shake}, {NULL, NULL}};
+    static const struct { const char *name; int v; } names[] = {{"SCREEN", SHOW_SCREEN}, {"INSIDE", SHOW_INSIDE}, {"NOTHING", SHOW_NOTHING}, {"LEAVE", GUI_LEAVE}, {"HIDE", GUI_HIDE}, {"PANEL", GUI_PANEL}, {"THING", GUI_THING}, {"AIM", GUI_AIM}, {"MENU", GUI_MENU}};
     A = a;
     V = (Block *)(void *)((uint8_t *)A + A_VR);
     luaL_newlib(L, f);
@@ -489,4 +521,5 @@ void eyes_open(Arena *a, lua_State *L) {
     lua_pushboolean(L, V->link.spanish != 0);
     lua_setfield(L, -2, "SPANISH");
     lua_setglobal(L, "vr");
+    bones_open(L);
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* A pretend game and a pretend headset, to run the real loader and module on a PC.
  * MODE: ok | stop | wedge | refused | notvr | nohmd | nomem | missing | stuck | frozen | closes | late | only120 | slow | off |
- *       unplugged | remade | dirty | build | open | picture | inside
+ *       unplugged | remade | dirty | build | open | picture | inside | hands
  * The headset side only accepts the order and the parameters described by the reference projects;
  * anything else is counted as a mistake. It says nothing about what a real console answers.
  * It also plays the viewer: the screen has to be where it was when the head moves, seen by both eyes at
@@ -9,7 +9,9 @@
  * a new one for each refresh, or for each two at 120 Hz, handed over when it suits the headset best, and the
  * game's clock has to keep the time.
  * inside: the game also says how it draws each picture, as the scripts do, and each eye has to get its
- * half with the head that it was drawn for. */
+ * half with the head that it was drawn for.
+ * hands: the player has two Sense controllers. The scripts have to get where they are, with the head of the same moment,
+ * and the game their buttons, through its own controller. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <math.h>
@@ -353,13 +355,30 @@ static int v_blank(int h, uint64_t *s) { CHECK(h == 0x99); s[0] = refreshes(f_ti
 static int t_query(const void *p, void *o) { uint32_t *r = o; CHECK(*(const uint32_t *)p == 0x20); r[1] = 32u << 20; r[2] = 0x10000; return 0; }
 static int t_init(const void *p) { const uint32_t *u = p; uint64_t m; memcpy(&m, u + 8, 8); CHECK(u[0] == 0x48 && u[2] == 700 && u[3] == 700 && u[4] == 0x1f00 && u[6] == 0x1f00 && m && u[10] == 32u << 20 && u[11] == 0x10000); H.tracker = 1; return 0; }
 static int t_end(void) { CHECK(H.tracker && !H.device); H.tracker = 0; return 0; }
-static int t_register(int t, int h) { CHECK(!t && h == 0x77 && H.tracker); H.device = 1; return 0; }
-static int t_unregister(int h) { CHECK(h == 0x77 && H.device); H.device = 0; return 0; }
+/* The Sense controllers: how they are connected, and where. */
+enum { LEFT_PAD = 0x63, RIGHT_PAD = 0x64 };
+static struct { int open, asked, registered, connected, unseen, gone; uint8_t shaking; int shakes; } sense[2] = {{.connected = 1}, {.connected = 1}};
+static int side_of(int h) { CHECK(h == LEFT_PAD || h == RIGHT_PAD); return h == RIGHT_PAD; }
+static int t_register(int t, int h) {
+    CHECK(H.tracker);
+    if (t) { const int i = side_of(h); CHECK(t == (i ? 1 : 2) && H.device && sense[i].open && !sense[i].registered); if (i && !sense[i].asked++) return (int)0x8a740009; sense[i].registered = 1; return 0; }
+    CHECK(h == 0x77); H.device = 1; return 0;
+}
+static int t_unregister(int h) {
+    if (h != 0x77) { const int i = side_of(h); CHECK(sense[i].registered); sense[i].registered = 0; return 0; }
+    CHECK(H.device && !sense[0].registered && !sense[1].registered); H.device = 0; return 0;
+}
 static int t_result(const void *p, void *r) {
     const uint32_t *u = p; uint64_t t; memcpy(&t, u + 4, 8); const int64_t ahead = (int64_t)(t - f_time());
-    CHECK(u[0] == 0x20 && u[1] == 0x77 && (t == predicted || (ahead > 15000 && ahead < 95000))); /* for this picture, or for the one to come */
+    CHECK(u[0] == 0x20 && (t == predicted || (ahead > 15000 && ahead < 95000))); /* for this picture, or for the one to come */
     if (IS("inside")) { static int refused; if (t != predicted && ahead > 40000 && refused++ < 100) return (int)0x8a740001; } /* a tracker that does not go that far */
     V3 v; Q4 q; head_at(t, &v, &q);
+    if (u[1] != 0x77) { /* it is in front of the head, to its side; its turn is not quite as long as it should be */
+        const int i = side_of((int)u[1]); const V3 d = rot(q, (V3){i ? 0.2 : -0.2, -0.3, -0.4});
+        CHECK(sense[i].registered);
+        if (sense[i].unseen) return 0;
+        v = (V3){v.x + d.x, v.y + d.y, v.z + d.z}; q = (Q4){0.9 * q.x, 0.9 * q.y, 0.9 * q.z, 0.9 * q.w};
+    }
     const float f[7] = {(float)v.x, (float)v.y, (float)v.z, (float)q.x, (float)q.y, (float)q.z, (float)q.w};
     ((uint32_t *)r)[1] = 1; memcpy((uint8_t *)r + 0x60, f, 12); memcpy((uint8_t *)r + 0x70, f + 3, 16); return 0;
 }
@@ -377,18 +396,132 @@ static uint32_t inside_buttons(uint64_t t) {
     if (k == 10) { const uint64_t d = t - from; worn = d < 700000 || d > 5500000; if (d > 7500000) closed_game = 1; }
     return k < sizeof plan / sizeof *plan ? plan[k].b : 0;
 }
-static int p_handle(int u, int t, int i) { static int early; CHECK(u == 0x1234 && !t && !i); return early++ ? 0x55 : -1; }
+static int p_handle(int u, int t, int i) {
+    static int early;
+    if (IS("hands") && t == 3) { CHECK(u == 0x1234 && !i); sense[0].open = 1; return LEFT_PAD; }
+    CHECK(u == 0x1234 && !t && !i); return early++ ? 0x55 : -1;
+}
+static int p_open(int u, int t, int i, const void *p) {
+    CHECK(u == 0x1234 && (t == 3 || t == 4) && !i && !p && !sense[t - 3].open);
+    if (!IS("hands")) return (int)0x80920007;
+    if (t == 3) return (int)0x80920004; /* something else had it open */
+    sense[1].open = 1; return RIGHT_PAD;
+}
+/* What the player does with them, for how long, what the scripts say meanwhile, and what the game has to see: at the end of each step,
+ * or, for the buttons that are only tapped, at any moment of it. */
+#define DS_L1 0x400u
+#define DS_R1 0x800u
+#define DS_L2 0x100u
+#define DS_R2 0x200u
+#define DS_CROSS 0x4000u
+#define DS_SQUARE 0x8000u
+#define DS_TRIANGLE 0x1000u
+#define DS_PAD 0x100000u
+struct Side { uint32_t b; uint8_t x, y, trigger; };
+#define STILL_ {0, 128, 128, 0}
+static const struct Step {
+    const char *what; int ms, tap; struct Side s[2]; uint32_t doing; int yaw; uint32_t want; uint8_t stick[4], trigger[2]; int own; /* of its own controller: 1 it is asleep, 2 it is in use too */
+} steps[] = {
+    {"nothing", 500, 0, {STILL_, STILL_}, 0, 0, 0, {128, 128, 128, 128}, {0, 0}, 0},
+    {"a menu", 300, 0, {{DS_L1 | DS_SQUARE | DS_L2, 200, 90, 200}, {DS_R1 | DS_CROSS | 8 | DS_R2, 30, 128, 100}}, 0, 0, DS_L1 | DS_SQUARE | DS_L2 | DS_R1 | DS_CROSS | 8, {200, 90, 30, 128}, {200, 100}, 0},
+    {"nothing", 200, 0, {STILL_, STILL_}, 0, 0, 0, {128, 128, 128, 128}, {0, 0}, 0},
+    {"aims", 300, 0, {STILL_, {DS_R1, 128, 128, 0}}, DO_PLAY, 0, DS_L2, {128, 128, 128, 128}, {255, 0}, 0},
+    {"shoots", 300, 0, {STILL_, {DS_R1, 128, 200, 255}}, DO_PLAY, 0, DS_L2 | DS_R2, {128, 128, 128, 200}, {255, 255}, 0},
+    {"another weapon", 300, 0, {STILL_, {4, 100, 10, 0}}, DO_PLAY, 0, 0x10, {128, 128, 128, 128}, {0, 0}, 0},
+    {"it lets go", 300, 1, {STILL_, STILL_}, DO_PLAY, 0, 0, {128, 128, 128, 128}, {0, 0}, 0},
+    {"R1", 400, 1, {STILL_, {4, 128, 128, 0}}, DO_PLAY, 0, DS_R1, {128, 128, 128, 128}, {0, 0}, 0},
+    {"pause", 400, 1, {STILL_, {8, 128, 128, 0}}, DO_PLAY, 0, 8, {128, 128, 128, 128}, {0, 0}, 0},
+    {"the map", 700, 0, {STILL_, {8, 128, 128, 0}}, DO_PLAY, 0, DS_PAD, {128, 128, 128, 128}, {0, 0}, 0},
+    {"the map is open", 300, 0, {STILL_, {8, 128, 128, 0}}, 0, 0, 0, {128, 128, 128, 128}, {0, 0}, 0},
+    {"walks where it looks", 300, 0, {{DS_L1, 128, 0, 0}, {0, 255, 0, 0}}, DO_PLAY | DO_HANDS | DO_HOLD | DO_WALK, 90, 0, {0, 128, 255, 128}, {0, 0}, 0},
+    {"and at half", 300, 0, {{DS_L1, 128, 64, 0}, STILL_}, DO_PLAY | DO_HANDS | DO_WALK, -90, DS_L1, {192, 128, 128, 128}, {0, 0}, 0},
+    {"both kinds", 300, 0, {{0, 128, 0, 0}, {DS_CROSS, 128, 128, 0}}, DO_PLAY, 0, DS_CROSS | DS_TRIANGLE, {128, 0, 255, 128}, {90, 0}, 2},
+    {"its own is asleep", 500, 0, {STILL_, {DS_CROSS, 128, 128, 0}}, DO_PLAY, 0, DS_CROSS, {128, 128, 128, 128}, {0, 0}, 1},
+    {"and with the head turned", 300, 0, {{0, 0, 128, 0}, STILL_}, DO_PLAY | DO_WALK, 180, 0, {255, 128, 128, 128}, {0, 0}, 1},
+    {"both sticks", 400, 1, {{2, 128, 128, 0}, {4, 128, 128, 0}}, DO_PLAY, 0, 2, {128, 128, 128, 128}, {0, 0}, 0},
+    {"the scripts are gone", 900, 0, {STILL_, {DS_R1, 128, 128, 0}}, ~0u, 0, 0, {128, 128, 128, 128}, {0, 0}, 0}, /* it was held to aim: not for what comes after */
+    {"with the system", 300, 0, {STILL_, {DS_CROSS | 0x80000000u, 0, 0, 255}}, 0, 0, 0, {128, 128, 128, 128}, {0, 0}, 0},
+};
+enum { N_STEPS = sizeof steps / sizeof *steps };
+static volatile int step_now; static volatile uint64_t step_at;
+static int s_read(int h, void *d) { /* the library's own read of a Sense controller */
+    const int i = side_of(h); const struct Step *s = &steps[step_now < N_STEPS ? step_now : 0]; uint8_t *to = d;
+    CHECK(sense[i].open);
+    if (sense[i].gone) { sense[i].gone = sense[i].open = 0; return (int)0x80920003; }
+    const struct Side still = STILL_, *is = s->tap && f_time() - step_at > 100000 ? &still : &s->s[i];
+    memset(to, 0, 0x68); memcpy(to, &is->b, 4); to[4] = is->x; to[5] = is->y; to[8 + i] = is->trigger; to[0x40] = (uint8_t)sense[i].connected; return 0;
+}
+static int s_mode(int h, int m) { CHECK(sense[side_of(h)].open && m == 2); return 0; }
+static int s_shake(int h, uint8_t v) { const int i = side_of(h); CHECK(sense[i].open); sense[i].shaking = v; sense[i].shakes++; return 0; }
+static int p_info(int h, void *d) {
+    uint8_t *i = d; CHECK(h == 0x55);
+    memset(i, 0, 0x1c); i[4] = 0x80; i[5] = 7; i[0xc] = steps[step_now < N_STEPS ? step_now : 0].own != 1; return 0;
+}
 static int p_read(int h, void *d) {
     static uint64_t from; static int step;
     CHECK(h == 0x55);
     const uint64_t t = f_time(); uint32_t b = 0;
-    if (IS("inside")) { b = inside_buttons(t); memset(d, 0, 0x78); memcpy(d, &b, 4); return 0; }
+    memset(d, 0, 0x78); memset((uint8_t *)d + 4, 128, 4); ((uint8_t *)d)[0x4c] = 1;
+    if (IS("hands")) {
+        const int own = steps[step_now < N_STEPS ? step_now : 0].own;
+        if (own == 1) memset(d, 0, 0x78);
+        if (own == 2) { static const uint8_t v[10] = {0, 0x10, 0, 0, 150, 100, 255, 128, 90, 0}; memcpy(d, v, 10); }
+        return 0;
+    }
+    if (IS("inside")) { b = inside_buttons(t); memcpy(d, &b, 4); return 0; }
     if (step == 0 && H.submitted > 90) { step = 1; from = t; }
     if (step == 1) { if (t - from < 150000) b = 6; else step = 2; }
     if (step == 2 && H.submitted > 150) { step = 3; from = t; }
     if (step == 3) { if (t - from < 1700000) b = 6 | 0x4000 | 0xc00; else { step = 4; from = t; } }
     if (step == 4 && t - from > 300000) { if (t - from < 2000000) b = 6; else step = 5; }
-    memset(d, 0, 0x78); memcpy(d, &b, 4); return 0;
+    memcpy(d, &b, 4); return 0;
+}
+static const uint64_t import_at[2] = PAD_IMPORTS;
+/* The game reads its controller, once per frame, the way its own code does. */
+static void hands_frame(void) {
+    static uint32_t ever; static int said, lost; static uint32_t taps;
+    uint8_t info[0x1c], d[0x78]; int (*info_of)(int, void *), (*read)(int, void *);
+    memcpy(&read, g + import_at[0], 8); memcpy(&info_of, g + import_at[1], 8);
+    Link *k = link_now(); const uint64_t t = f_time();
+    memset(info, 0xee, sizeof info); memset(d, 0xee, sizeof d);
+    info_of(0x55, info); if (info[0xc]) { CHECK(!read(0x55, d)); CHECK(d[0x4c] && info[5] == 7); }
+    if (!k || !H.submitted || step_now > N_STEPS) return;
+    if (!step_at) { if (read != p_read && sense[1].registered && k->seen == 3) { step_at = t; taps = k->taps; } return; } /* the second one takes two tries */
+    CHECK(info[0xc]);
+    const struct Step *s = &steps[step_now];
+    uint32_t b, a; float head[3], hand[2][3], turn[7]; uint32_t seen; memcpy(&b, d, 4);
+    if (s->doing != ~0u) { k->doing = s->doing; k->walk[0] = (float)sin(s->yaw * M_PI / 180); k->walk[1] = (float)cos(s->yaw * M_PI / 180); k->did = t; }
+    k->listen = 1;
+    ever |= b;
+    /* where they are: in front of the head, both of the same moment */
+    do { while ((a = __atomic_load_n(&k->lock, __ATOMIC_ACQUIRE)) & 1) ; memcpy(head, k->pos, 12); memcpy(turn, k->turn, 16); for (int i = 0; i < 2; i++) memcpy(hand[i], k->hand[i].pos, 12); seen = k->seen; memcpy(turn + 4, k->hand[0].turn + 1, 12); __atomic_thread_fence(__ATOMIC_ACQUIRE); } while (k->lock != a);
+    for (int i = 0; i < 2; i++) if (seen >> i & 1) {
+        const V3 v = rot((Q4){turn[0], turn[1], turn[2], turn[3]}, (V3){i ? 0.2 : -0.2, -0.3, -0.4});
+        CHECK(fabs(head[0] + v.x - hand[i][0]) < 1e-3 && fabs(head[1] + v.y - hand[i][1]) < 1e-3 && fabs(head[2] + v.z - hand[i][2]) < 1e-3);
+    }
+    if (seen & 1) CHECK(!memcmp(turn + 1, turn + 4, 12) || (fabs(turn[1] - turn[4]) < 1e-3 && fabs(turn[2] - turn[5]) < 1e-3 && fabs(turn[3] - turn[6]) < 1e-3)); /* as long as it should be */
+    lost += seen == 2;
+    if (step_now == 1) sense[0].unseen = 1;
+    if (step_now == 2) sense[0].unseen = 0;
+    if (step_now == 3 && !k->shake[1]) k->shake[1] = 1u << 24 | 60u << 8 | 200;
+    const uint64_t in = t - step_at;
+    const bool good = s->tap ? ever == s->want : b == s->want && !memcmp(d + 4, s->stick, 4) && !memcmp(d + 8, s->trigger, 2);
+    if (!good && in > (uint64_t)s->ms * 1000 - (s->tap ? 0 : 100000)) {
+        CHECK(!"what the game sees of the controllers");
+        if (said++ < 20) printf("  %s: buttons %x, all of them %x, want %x; sticks %d %d %d %d, triggers %d %d\n", s->what, b, ever, s->want, d[4], d[5], d[6], d[7], d[8], d[9]);
+    }
+    if (in <= (uint64_t)s->ms * 1000) return;
+    if (step_now == 16) CHECK(k->taps == taps + 1);
+    if (step_now == 2) sense[1].gone = 1; /* the system closes it: it has to be found again */
+    if (step_now == 2) { step_at = 0; }
+    else step_at = t;
+    ever = 0; step_now++;
+    if (step_now == N_STEPS) {
+        CHECK(lost > 5 && lost < 60 && sense[1].shakes == 2 && !sense[1].shaking && k->hands == 1);
+        printf("SIM the Sense controllers did all their steps\n");
+        uint64_t m; memcpy(&m, g + SLOT_AT, 8); ((Block *)(uintptr_t)((m & ~0x3fffull) + A_VR))->stop = 1;
+        step_now++;
+    }
 }
 static int f_protection(void *at, void **from, void **to, int *prot) { *from = (void *)((uintptr_t)at & ~0x3fffull); *to = (uint8_t *)*from + 0x100000; *prot = 0x33; return 0; }
 static const struct { const char *name; void *f; } table[] = {
@@ -402,6 +535,7 @@ static const struct { const char *name; void *f; } table[] = {
     {"sceHmd2ReprojectionGetPredictedDisplayTime", h_predict}, {"sceHmd2ReprojectionSetParam", h_param}, {"sceHmd2ReprojectionSetRenderConfig", h_config}, {"sceHmd2ReprojectionTerminate", h_rterm},
     {"sceVrTracker2QueryMemory", t_query}, {"sceVrTracker2Initialize", t_init}, {"sceVrTracker2Finalize", t_end}, {"sceVrTracker2RegisterDevice", t_register}, {"sceVrTracker2UnregisterDevice", t_unregister},
     {"sceVrTracker2GetResult", t_result}, {"scePadGetHandle", p_handle}, {"scePadReadState", p_read}, {"sceKernelQueryMemoryProtection", f_protection},
+    {"scePadGetControllerInformation", p_info}, {"scePadOpen", p_open}, {"scePadVrControllerReadState", s_read}, {"scePadVrControllerSetVibrationMode", s_mode}, {"scePadVrControllerSetVibration", s_shake},
 };
 /* ---- game */
 static double body(long a, long b, long c, long d, long e, long f, double x, double y) { return (double)(a + b + c + d + e + f) + x + y; }
@@ -432,6 +566,7 @@ static void *loop(void *x) {
         if (G) real_stages_run();
         CHECK(!real_bad);
         calls++;
+        if (IS("hands")) hands_frame();
         if (H.submitted > 250 && !room) room = 1; /* the system finds itself elsewhere */
         if (IS("closes") && H.vr) closed_game = 1;
         if (IS("ok") && H.submitted > 900) closed_game = 1;
@@ -460,6 +595,8 @@ static void start_game(void) {
     memcpy(g + 0x2b6d2d1, ask, sizeof ask);
     uint8_t import[12] = {0x48, 0xB8, [10] = 0xFF, [11] = 0xE0}; void *to = f_avail;
     memcpy(import + 2, &to, 8); memcpy(g + 0x5a15c00, import, 12);
+    void *const pad[2] = {(void *)p_read, (void *)p_info};
+    for (int i = 0; i < 2; i++) memcpy(g + import_at[i], &pad[i], 8);
     if (IS("dirty")) g[SLOT_AT] = 9;
     if (G) memcpy(&app, g + G_APP_AT, 8);
     else { app = calloc(1, 0x1000); memcpy(g + G_APP_AT, &app, 8); }
@@ -494,6 +631,7 @@ uint32_t plat_firmware(void) { return 0x14230000; }
 const char *plat_dir(void) { return getenv("OUT") ? getenv("OUT") : "build/out"; }
 __attribute__((destructor)) static void summary(void) {
     static const uint8_t head[8] = {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56};
+    void *const pad[2] = {(void *)p_read, (void *)p_info};
     for (int i = 0; i < 40 && !calls; i++) usleep(50000);
     usleep(400000); const unsigned long c = calls; usleep(50000);
     printf("SIM shown %d, screen placed %d, read the other way %d, same picture again %d, output started %d\n", H.submitted, placed, switched, repeats, H.starts);
@@ -504,6 +642,6 @@ __attribute__((destructor)) static void summary(void) {
     if (app) printf("SIM the game's limits: %s\n", number(APP_MAX_FPS) == own_fps && output && output[O_SYNC] ? "its own" : "the mod's");
     if (insides) { const Link *k = link_now(); printf("SIM inside %d, hidden %d, centred %u times, head foreseen within %.2f degrees, %.2f at most\n", insides, hiddens, k ? k->centre : 0, error_sum / (insides > 60 ? insides - 60 : 1), error_max); }
     if (real_calls) printf("SIM functions called %ld times, interfaces drawn %ld %ld %ld, blocks given back twice %ld, the controller quiet %ld times and not %ld\n", real_calls, real_drawn[0], real_drawn[1], real_drawn[2], real_again, real_quiet[0], real_quiet[1]);
-    printf("SIM mistakes %d, game alive %d, code restored %d, direct memory left %lld, headset off %d\n", mistakes, calls > c, g && !memcmp(g + UPDATE_AT, head, 8) && real_restored() && g[0x2b6d2d3] == 0x29 && g[0x2b6d2d5] == 0xEA, (long long)given,
+    printf("SIM mistakes %d, game alive %d, code restored %d, direct memory left %lld, headset off %d\n", mistakes, calls > c, g && !memcmp(g + UPDATE_AT, head, 8) && !memcmp(g + import_at[0], pad, 16) && real_restored() && g[0x2b6d2d3] == 0x29 && g[0x2b6d2d5] == 0xEA, (long long)given,
            !(H.hmd2 | H.hmd | H.tracker | H.device | H.reproj | H.vr | H.port | H.buffers));
 }

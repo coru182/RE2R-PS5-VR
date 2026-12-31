@@ -113,6 +113,8 @@ enum {
     PAD_STICKS = 0x1a0,   /* both sticks, as they are and corrected, and both triggers: floats */
     PAD_END = 0x1e8,
 };
+/* Where the game keeps the addresses of two functions of libScePad: scePadReadState and scePadGetControllerInformation. */
+#define PAD_IMPORTS {0x6790110ull, 0x6790118ull}
 enum {
     GUI_OBJECT = 0x10,    /* via.gui.GUI: its GameObject */
     GUI_TARGET = 0x40,    /* the texture it is drawn on, if any */

@@ -12,7 +12,7 @@
 --   m.step(buttons, x, y, seconds)    in every frame, with the controller as the system gives it
 --   m.address()                       of its via.gui.GUI
 -- It goes after core/scene.lua, in the same file.
-do
+;(function() -- with room for its own names
 local UP, RIGHT, DOWN, LEFT, CIRCLE, CROSS = 0x10, 0x20, 0x40, 0x80, 0x2000, 0x4000
 local WAYS = UP | RIGHT | DOWN | LEFT
 local FIRST, NEXT = 0.38, 0.09          -- seconds: held, before it repeats and between repeats
@@ -251,4 +251,4 @@ function new_menu(o)
     end
     return m
 end
-end
+end)()

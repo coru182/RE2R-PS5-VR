@@ -1,0 +1,319 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/* The two Sense controllers. The module's thread opens them, asks the tracker where they are and reads their buttons.
+ * The game does not know that they exist: what they say is added to what it reads of its own controller, as if all came from
+ * there. It has to be on when the game starts; after that it can go to sleep.
+ *
+ * How the system gives them is documented by VIVR and botw-bettervr-ps5 (both GPL-3.0). */
+#include "module.h"
+
+#define NO_HANDLE 0x80920003u    /* it was opened, but not any more */
+#define ALREADY_OPEN 0x80920004u
+#define LOOK_US 2000000u         /* how often to look for the ones that are not there */
+#define OLD_US 300000u           /* what was read this long ago does not count: the headset is off, or the module's thread busy */
+#define SILENT_US 500000u        /* the same for what the scripts say */
+#define LONG_US 350000u          /* a button held */
+#define TAP_US 60000u            /* how long the game gets to see a button that was pressed and let go */
+#define UP 0x10u
+#define RIGHT_ 0x20u
+#define DOWN 0x40u
+#define LEFT_ 0x80u
+#define OPTIONS 0x8u
+#define L2 0x100u
+#define R2 0x200u
+#define TOUCHPAD 0x100000u
+#define SENSE_BUTTONS (0xf000u | L1 | R1 | L3 | R3 | OPTIONS)
+enum { PULLED = 140, LET_GO = 102, FAR = 64 }; /* a trigger, of 255; and a stick, of 128 */
+enum { STATE_BYTES = 0x68, STATE_TRIGGER = 8, STATE_ON = 0x40, PAD_BYTES = 0x50, PAD_ON = 0x4c, INFO_BYTES = 0x1c, INFO_ON = 0xc };
+
+static struct {
+    int pad;
+    bool followed, on;       /* by the tracker; connected, and not with the system */
+    uint32_t buttons, told;  /* told: as the system gives them, the last time they were written down */
+    uint8_t x, y, trigger;
+    uint32_t shaken;
+    uint64_t still_at;       /* when to stop moving. 0: it does not */
+} side[2] = {{.pad = -1}, {.pad = -1}};
+static const char *const name[2] = {"left", "right"};
+
+/* What the game gets: written by the module's thread, read by the game's. */
+static volatile struct { uint64_t at; uint32_t buttons; uint8_t stick[4], trigger[2]; } out;
+
+static int own = -1, player = -1;
+int pad_own(uint64_t t) {
+    static uint64_t asked;
+    if (own >= 0 || !F->scePadGetHandle || t - asked < 1000000)
+        return own;
+    asked = t;
+    F->sceUserServiceGetInitialUser(&player);
+    own = F->scePadGetHandle(player, 0, 0);
+    if (own >= 0)
+        say("controller: 0x%x", (unsigned)own);
+    return own;
+}
+
+/* ---- in the game's threads: what it reads of its controller */
+static bool fresh(uint64_t t) { return out.at && t - out.at < OLD_US; }
+static int state(int handle, uint8_t *d) {
+    const int rc = F->scePadReadState(handle, d);
+    const uint64_t t = now();
+    if (handle != own || !fresh(t) || (!rc && d[3] & 0x80))
+        return rc;
+    if (rc || !d[PAD_ON]) { /* asleep: all still */
+        memset(d, 0, PAD_BYTES);
+        memset(d + 4, STILL, 4);
+    }
+    uint32_t b;
+    memcpy(&b, d, 4);
+    b |= out.buttons;
+    memcpy(d, &b, 4);
+    for (int i = 0; i < 4; i += 2) {
+        const int x = out.stick[i] - STILL, y = out.stick[i + 1] - STILL, dx = d[4 + i] - STILL, dy = d[5 + i] - STILL;
+        if (x * x + y * y > dx * dx + dy * dy) {
+            d[4 + i] = out.stick[i];
+            d[5 + i] = out.stick[i + 1];
+        }
+    }
+    for (int i = 0; i < 2; i++)
+        if (out.trigger[i] > d[8 + i])
+            d[8 + i] = out.trigger[i];
+    if (B->link.doing & DO_WALK && t - B->link.did < SILENT_US) { /* forward is where the player looks, not where the game's camera does */
+        const float s = B->link.walk[0], c = B->link.walk[1], x = (float)(d[4] - STILL), y = (float)(STILL - d[5]);
+        const float to[2] = {x * c - y * s, -(x * s + y * c)};
+        for (int i = 0; i < 2; i++) {
+            const int v = STILL + (int)(to[i] + (to[i] < 0 ? -0.5f : 0.5f));
+            d[4 + i] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+        }
+    }
+    d[PAD_ON] = 1;
+    return 0;
+}
+static int information(int handle, uint8_t *info) { /* with its controller asleep, the game would stop reading: it goes on with what it was told the last time */
+    static uint8_t kept[INFO_BYTES];
+    static volatile bool good;
+    const int rc = F->scePadGetControllerInformation(handle, info);
+    if (handle != own)
+        return rc;
+    if (!rc && info[INFO_ON]) {
+        memcpy(kept, info, INFO_BYTES);
+        good = true;
+    } else if (good && fresh(now())) {
+        memcpy(info, kept, INFO_BYTES);
+        return 0;
+    }
+    return rc;
+}
+
+/* ---- what each button does: what its name says, but these controllers have no cross of directions and no touchpad.
+ *   the right stick, pressed and pushed   the four directions: the weapons
+ * And while the player plays, the right hand has the gun:
+ *   the right grip                        aims, as the left trigger does
+ *   the right stick, pressed and let go   R1: another kind of bullets
+ *   Options, held                         the touchpad: the map
+ *   the left grip                         L1, unless that hand is on the gun */
+static void give(uint64_t t) {
+    static bool playing;
+    static uint32_t old, tapped; /* held since before the game went from a menu to playing, or back: it was for the other one */
+    static uint64_t stick_at, options_at, tapped_at;
+    static bool stick_used, pulled[2];
+    const uint32_t doing = t - B->link.did < SILENT_US ? B->link.doing : 0;
+    uint32_t raw = side[LEFT].buttons | side[RIGHT].buttons, b;
+    uint8_t rx = side[RIGHT].x, ry = side[RIGHT].y, trigger[2] = {side[LEFT].trigger, side[RIGHT].trigger};
+    if (playing != ((doing & DO_PLAY) != 0)) {
+        playing = !playing;
+        old = raw & ~(playing ? L1 | R1 : 0);
+        stick_at = options_at = tapped_at = 0;
+    }
+    old &= raw;
+    raw &= ~old;
+    b = raw;
+    if (raw & R3) {
+        const int x = rx - STILL, y = ry - STILL, ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
+        const uint32_t way = (ax > ay ? ax : ay) < FAR ? 0 : ax > ay ? (x < 0 ? LEFT_ : RIGHT_) : y < 0 ? UP : DOWN;
+        if (!stick_at) {
+            stick_at = t;
+            stick_used = false;
+        }
+        stick_used = stick_used || way || raw & L3;
+        b = (stick_used ? b & ~R3 : b) | way;
+        rx = ry = STILL;
+    } else if (stick_at) {
+        if (playing && !stick_used && t - stick_at < 2 * LONG_US) {
+            tapped = R1;
+            tapped_at = t;
+        }
+        stick_at = 0;
+    }
+    if (playing) {
+        b &= ~(R1 | R3 | OPTIONS | (doing & DO_HOLD ? L1 : 0));
+        if (raw & R1)
+            trigger[LEFT] = 255;
+        if (raw & OPTIONS) {
+            if (!options_at)
+                options_at = t;
+            if (t - options_at >= LONG_US)
+                b |= TOUCHPAD;
+        } else if (options_at) {
+            if (t - options_at < LONG_US) {
+                tapped = OPTIONS;
+                tapped_at = t;
+            }
+            options_at = 0;
+        }
+        if (tapped_at && t - tapped_at < TAP_US)
+            b |= tapped;
+        if (doing & DO_HANDS) /* the head looks up and down */
+            ry = STILL;
+    }
+    for (int i = 0; i < 2; i++) { /* the bits that the controllers have for these are on as soon as a finger touches them */
+        pulled[i] = trigger[i] > (pulled[i] ? LET_GO : PULLED);
+        b |= pulled[i] ? (i ? R2 : L2) : 0;
+    }
+    out.buttons = b;
+    out.stick[0] = side[LEFT].x;
+    out.stick[1] = side[LEFT].y;
+    out.stick[2] = rx;
+    out.stick[3] = ry;
+    out.trigger[0] = trigger[0];
+    out.trigger[1] = trigger[1];
+    __atomic_store_n(&out.at, side[LEFT].on || side[RIGHT].on ? t : 0, __ATOMIC_RELEASE);
+}
+
+/* ---- in the module's thread */
+static void find(int i) {
+    static int told[2];
+    const uint64_t t = now();
+    if (side[i].pad < 0) {
+        int h = F->scePadOpen(player, i == LEFT ? 3 : 4, 0, NULL);
+        const int first = h;
+        if ((uint32_t)h == ALREADY_OPEN)
+            h = F->scePadGetHandle(player, i == LEFT ? 3 : 4, 0);
+        if (h >= 0 || told[i]++ < 2)
+            say("%s Sense controller: open -> 0x%x, 0x%x, in %d us", name[i], (unsigned)first, (unsigned)h, (int)(now() - t));
+        if (h < 0)
+            return;
+        side[i].pad = h;
+        side[i].followed = false;
+        if (F->scePadVrControllerSetVibrationMode)
+            say("  its vibration -> 0x%x", (unsigned)F->scePadVrControllerSetVibrationMode(h, 2));
+    }
+    if (!side[i].followed) {
+        const int rc = F->sceVrTracker2RegisterDevice(i == LEFT ? 2 : 1, side[i].pad);
+        side[i].followed = !rc;
+        if (!rc || told[i]++ < 6)
+            say("  tracker: register the %s one -> 0x%x", name[i], (unsigned)rc);
+    }
+}
+static void forget(int i) {
+    if (side[i].followed)
+        F->sceVrTracker2UnregisterDevice(side[i].pad);
+    side[i].pad = -1;
+    side[i].followed = side[i].on = false;
+}
+static void shake(int i, uint64_t t) {
+    const uint32_t asked = B->link.shake[i];
+    if (!F->scePadVrControllerSetVibration)
+        return;
+    if (asked != side[i].shaken) {
+        side[i].shaken = asked;
+        side[i].still_at = t + (asked >> 8 & 0xffff) * 1000;
+        F->scePadVrControllerSetVibration(side[i].pad, (uint8_t)asked);
+    } else if (side[i].still_at && t > side[i].still_at) {
+        side[i].still_at = 0;
+        F->scePadVrControllerSetVibration(side[i].pad, 0);
+    }
+}
+void hands_read(uint64_t t) {
+    static uint64_t looked;
+    static int changes;
+    uint32_t on = 0;
+    if (!F->scePadOpen || !F->scePadVrControllerReadState || own < 0)
+        return;
+    for (int i = 0; i < 2; i++) {
+        uint8_t d[STATE_BYTES] __attribute__((aligned(16))) = {0};
+        uint32_t b = 0;
+        if (side[i].pad < 0)
+            continue;
+        const int rc = F->scePadVrControllerReadState(side[i].pad, d);
+        if ((uint32_t)rc == NO_HANDLE)
+            forget(i);
+        memcpy(&b, d, 4);
+        const bool here = !rc && d[STATE_ON] & 1 && !(b & PAD_TAKEN);
+        if (here != side[i].on)
+            say("%s Sense controller: %s (0x%x)", name[i], here ? "on" : b & PAD_TAKEN ? "with the system" : "off", (unsigned)rc);
+        if (here && b != side[i].told && changes < 60) {
+            changes++;
+            side[i].told = b;
+            say("  %s Sense: buttons %x, stick %d %d, trigger %d %d", name[i], b, d[4], d[5], d[STATE_TRIGGER], d[STATE_TRIGGER + 1]);
+        }
+        side[i].on = here;
+        side[i].buttons = here ? b & SENSE_BUTTONS : 0;
+        side[i].x = here ? d[4] : STILL;
+        side[i].y = here ? d[5] : STILL;
+        side[i].trigger = !here ? 0 : d[STATE_TRIGGER] > d[STATE_TRIGGER + 1] ? d[STATE_TRIGGER] : d[STATE_TRIGGER + 1];
+        if (here) {
+            on |= 1u << i;
+            shake(i, t);
+        }
+    }
+    B->link.hands = on;
+    give(t);
+    if (on && !B->give[0]) { /* the loader takes it from here */
+        B->give[1] = (uintptr_t)information;
+        __atomic_store_n(&B->give[0], (uintptr_t)state, __ATOMIC_RELEASE);
+    }
+    if (t - looked > LOOK_US) {
+        looked = t;
+        for (int i = 0; i < 2; i++)
+            if (!side[i].followed)
+                find(i);
+    }
+}
+static struct { uint32_t asked, seen; bool was; int told; Pose last; } followed[2];
+bool hands_pose(int i, uint64_t time, Pose *p) {
+    if (!side[i].followed || !side[i].on)
+        return false;
+    const int rc = tracker_pose(side[i].pad, time, p);
+    const float size = rc ? 0 : p->turn.x * p->turn.x + p->turn.y * p->turn.y + p->turn.z * p->turn.z + p->turn.w * p->turn.w;
+    const bool seen = size > 0.25f && size < 4;
+    if ((seen != followed[i].was || !followed[i].asked) && followed[i].told++ < 12)
+        say("the headset %s the %s Sense controller: 0x%x", seen ? "sees" : "does not see", name[i], (unsigned)rc);
+    followed[i].was = seen;
+    followed[i].asked++;
+    if (!seen)
+        return false;
+    const float k = 1 / root(size);
+    p->turn = (Quat){p->turn.x * k, p->turn.y * k, p->turn.z * k, p->turn.w * k};
+    followed[i].seen++;
+    followed[i].last = *p;
+    return true;
+}
+void hands_say(void) {
+    for (int i = 0; i < 2; i++) {
+        const Pose *const p = &followed[i].last;
+        if (followed[i].asked > 1)
+            say("  %s Sense: seen %d times of %d; at %f %f %f, turn %f %f %f %f", name[i], (int)followed[i].seen, (int)followed[i].asked, (double)p->pos.x, (double)p->pos.y, (double)p->pos.z,
+                (double)p->turn.x, (double)p->turn.y, (double)p->turn.z, (double)p->turn.w);
+        followed[i].asked = followed[i].asked != 0;
+        followed[i].seen = 0;
+    }
+}
+uint32_t hands_add(uint8_t sticks[4]) {
+    for (int i = 0; i < 2; i++) {
+        const int x = side[i].x - STILL, y = side[i].y - STILL, dx = sticks[2 * i] - STILL, dy = sticks[2 * i + 1] - STILL;
+        if (side[i].on && x * x + y * y > dx * dx + dy * dy) {
+            sticks[2 * i] = side[i].x;
+            sticks[2 * i + 1] = side[i].y;
+        }
+    }
+    return side[LEFT].buttons | side[RIGHT].buttons;
+}
+void hands_close(void) {
+    out.at = 0;
+    for (int i = 0; i < 2; i++) {
+        if (side[i].still_at)
+            F->scePadVrControllerSetVibration(side[i].pad, 0);
+        side[i].still_at = 0;
+        if (side[i].pad >= 0)
+            forget(i);
+    }
+}

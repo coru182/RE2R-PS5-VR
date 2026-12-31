@@ -12,40 +12,31 @@
 #define OFF_US 4000000u     /* taken off for this long, the TV gets its whole picture back */
 #define TELL_US 2000u       /* the scripts get the head's pose this often */
 #define NEAR_US 20000u      /* how far ahead it is asked for, if the tracker does not go as far as it should */
-#define L3 0x2u
-#define R3 0x4u
-#define L1 0x400u
-#define R1 0x800u
-#define SQUARE 0x8000u
-#define PAD_TAKEN 0x80000000u /* the system is using it */
 
 /* Both sticks pressed: let go soon, or held, alone or with one of these. */
 enum { TAPPED = 1, HELD, HELD_L1, HELD_R1, HELD_SQUARE };
 static int sticks(void) {
     static uint8_t data[1024];
-    static uint64_t since, asked;
-    static int handle = -1;
+    static uint64_t since;
     static bool used;
     const uint64_t t = now();
+    const int handle = pad_own(t);
     uint32_t b = 0;
-    if (!F->scePadGetHandle || !F->scePadReadState)
+    uint8_t stick[4] = {STILL, STILL, STILL, STILL};
+    if (handle < 0 || !F->scePadReadState)
         return 0;
-    if (handle < 0) {
-        int user = -1;
-        if (t - asked < 1000000)
-            return 0;
-        asked = t;
-        F->sceUserServiceGetInitialUser(&user);
-        handle = F->scePadGetHandle(user, 0, 0);
-        if (handle >= 0)
-            say("controller: 0x%x", (unsigned)handle);
-        return 0;
-    }
-    if (!F->scePadReadState(handle, data))
+    if (!F->scePadReadState(handle, data) && data[0x4c]) {
         memcpy(&b, data, 4);
-    B->link.pad[1] = b & PAD_TAKEN ? 0x80808080u : (uint32_t)data[4] | (uint32_t)data[5] << 8 | (uint32_t)data[6] << 16 | (uint32_t)data[7] << 24;
-    B->link.pad[0] = b & PAD_TAKEN ? 0 : b;
-    if ((b & (L3 | R3 | PAD_TAKEN)) != (L3 | R3)) {
+        memcpy(stick, data + 4, 4);
+    }
+    if (b & PAD_TAKEN) {
+        b = 0;
+        memset(stick, STILL, 4);
+    }
+    b |= hands_add(stick);
+    memcpy((void *)&B->link.pad[1], stick, 4);
+    B->link.pad[0] = b;
+    if ((b & (L3 | R3)) != (L3 | R3)) {
         const bool tap = since && !used;
         since = 0;
         return tap ? TAPPED : 0;
@@ -78,19 +69,25 @@ static uint64_t seen_us;       /* when one is seen. The others are whole refresh
 static void tell_pose(uint64_t t, bool at_once) {
     static uint64_t last;
     Link *k = &B->link;
-    Pose p;
+    Pose p, hand[2] = {{{0, 0, 0}, {0, 0, 0, 1}}, {{0, 0, 0}, {0, 0, 0, 1}}};
+    uint32_t seen = 0;
     if (t - last < TELL_US && !at_once)
         return;
     last = t;
+    hands_read(t);
     uint64_t when = t + (uint64_t)ahead_us;
     const float far = (float)(int64_t)(when - seen_us) / refresh_us;
     if (absf(far) < 1000) /* the refresh that is closest to that moment: the head has to move from one picture to the next as evenly as they are seen */
         when = seen_us + (uint64_t)(int64_t)((float)(int)(far + (far < 0 ? -0.5f : 0.5f)) * refresh_us);
-    if (!headset_pose(when, &p) && !headset_pose(t + NEAR_US, &p))
+    if (!headset_pose(when, &p) && !headset_pose(when = t + NEAR_US, &p))
         return;
+    for (int i = 0; i < 2; i++)
+        seen |= hands_pose(i, when, &hand[i]) ? 1u << i : 0;
     __atomic_store_n(&k->lock, k->lock + 1, __ATOMIC_SEQ_CST);
     memcpy(k->pos, &p.pos, 12);
     memcpy(k->turn, &p.turn, 16);
+    memcpy(k->hand, hand, sizeof hand);
+    k->seen = seen;
     __atomic_store_n(&k->lock, k->lock + 1, __ATOMIC_SEQ_CST);
     k->poses++;
 }
@@ -353,6 +350,7 @@ static int show(bool slow) {
                 (int)((t - start) / 1000000), (double)((float)(last - begun_at) / s), (double)((float)shown / s), (int)again, (int)full, (int)failed, (int)inside, (int)ahead_us, (double)(off_sum / (float)(inside ? inside : 1)), (double)off_most, (int)places,
                 (double)head.pos.x, (double)head.pos.y, (double)head.pos.z, (double)head.turn.x, (double)head.turn.y, (double)head.turn.z, (double)head.turn.w, (int)tracked, (int)shown);
             times_say();
+            hands_say();
             told = t;
             begun_at = last;
             shown = again = full = failed = tracked = places = inside = 0;
@@ -429,6 +427,7 @@ static void *run(void *arg) {
     int rc = F->sceKernelAvailableDirectMemorySize(0, 16ll << 30, 0x10000, &at, &size);
     say("largest free block of direct memory -> 0x%x: %d MB", (unsigned)rc, (int)(size >> 20));
     play();
+    hands_close();
     headset_close();
     say("end");
     __atomic_store_n(&B->state, S_DONE, __ATOMIC_RELEASE);

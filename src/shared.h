@@ -67,17 +67,24 @@ typedef struct {
     uint64_t built;          /* when, in microseconds */
 } Shot;
 enum { N_SHOTS = 16 };
+enum { LEFT, RIGHT };
+typedef struct { float pos[3], turn[4]; } Place; /* in the room: x right, y up, z backwards; the turn is x, y, z, w */
+/* What the player is doing: the buttons of the Sense controllers depend on it. */
+enum { DO_PLAY = 1, DO_HANDS = 2, DO_HOLD = 4, DO_WALK = 8 }; /* plays; the character's hands are the player's; the left one is on the gun; the stick goes with the head */
 typedef struct {
     /* from the headset */
-    volatile uint32_t lock;   /* odd while the pose changes */
+    volatile uint32_t lock;   /* odd while the poses change */
     float pos[3], turn[4];    /* where the head is going to be when the next picture is seen */
+    Place hand[2];            /* and each Sense controller, */
+    uint32_t seen;            /* if the headset sees it: a bit for each */
     volatile uint32_t poses;  /* how many there have been */
     volatile uint32_t on;     /* its output works and fov and gap are valid */
     volatile uint32_t inside; /* the player asks to be inside the game */
     volatile uint32_t centre; /* moves every time the player asks for the view to be centred */
     volatile uint32_t change; /* and for the next way of drawing */
     volatile uint32_t taps;   /* both sticks pressed and let go: moves each time, once the scripts listen */
-    volatile uint32_t pad[2]; /* the controller as the system gives it: its buttons; its sticks, a byte for each way */
+    volatile uint32_t pad[2]; /* all the controllers as the system gives them: their buttons; the sticks, a byte for each way */
+    volatile uint32_t hands;  /* which of the Sense controllers are connected: a bit for each */
     uint32_t spanish;         /* the language of the player: from the loader */
     uint32_t kept;            /* what the player chose in the menu another time, 0 if nothing: from the loader */
     float fov[4], gap;
@@ -87,6 +94,10 @@ typedef struct {
     volatile uint32_t slow;   /* the game cannot make one for each refresh: one for each two, at 120 Hz */
     volatile uint32_t listen; /* set in every frame: that tap is for them, to open their menu */
     volatile uint32_t recentre; /* moves every time the view has to be centred */
+    volatile uint32_t doing;  /* DO_*, in every frame */
+    volatile uint64_t did;    /* when that was, in microseconds */
+    volatile float walk[2];   /* sine and cosine of how much the head is turned: for the left stick */
+    volatile uint32_t shake[2]; /* each Sense controller: something that moves, milliseconds and strength. 8, 16 and 8 bits */
     Shot shot[N_SHOTS];
 } Link;
 
@@ -126,6 +137,11 @@ typedef struct { uint64_t size, align; } SizeAlign;
     X(int, SYSMODULE, sceSysmoduleUnloadModule, (unsigned id))                                                  \
     X(int, PAD, scePadGetHandle, (int user, int type, int index))                                               \
     X(int, PAD, scePadReadState, (int handle, void *data))                                                      \
+    X(int, PAD, scePadGetControllerInformation, (int handle, void *info))                                       \
+    X(int, PAD, scePadOpen, (int user, int type, int index, const void *param))                                 \
+    X(int, PAD, scePadVrControllerReadState, (int handle, void *data))                                          \
+    X(int, PAD, scePadVrControllerSetVibrationMode, (int handle, int mode))                                     \
+    X(int, PAD, scePadVrControllerSetVibration, (int handle, uint8_t strength))                                 \
     X(int, KERNEL, sceKernelQueryMemoryProtection, (void *at, void **from, void **to, int *prot))
 
 /* The same for the two headset libraries, which the module loads first. */
@@ -172,6 +188,9 @@ typedef struct {
     volatile uint32_t alive; /* moves while the module's thread does */
     volatile uint32_t stop;
     uint64_t exe, output;    /* the executable's base and its TV output object, checked by the loader */
+    /* Once there is a Sense controller, two functions of the module: from then on the game calls them instead of the system's
+     * scePadReadState and scePadGetControllerInformation. */
+    volatile uint64_t give[2];
     Link link;
     Funcs f;
 } Block;

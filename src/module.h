@@ -2,6 +2,7 @@
 /* The module that runs inside the game, by files:
  *   vr.c       its thread, the buttons and the loop that sends the game's picture to the headset
  *   headset.c  the PS VR2: libraries, tracking, output
+ *   hands.c    its Sense controllers: where they are, and their buttons for the game
  *   pace.c     when the game starts each frame
  *   picture.c  the game's finished pictures
  *   screen.c   the virtual screen they are shown on
@@ -84,8 +85,24 @@ void headset_close(void);
 bool headset_worn(void);
 int headset_begin(uint64_t frame, uint64_t *display); /* 0, or what the system answered */
 bool headset_pose(uint64_t time, Pose *p);
+int tracker_pose(int handle, uint64_t time, Pose *p); /* of anything the tracker follows: 0, what it answered, or -1 if it does not see it */
 int headset_show(int picture, uint64_t frame, uint64_t display, const View *v);
 bool headset_refreshed(uint64_t *at);                 /* when its last refresh was */
+
+/* ---- hands.c */
+#define L3 0x2u /* buttons, as the system gives them */
+#define R3 0x4u
+#define L1 0x400u
+#define R1 0x800u
+#define SQUARE 0x8000u
+#define PAD_TAKEN 0x80000000u /* the system is using it */
+enum { STILL = 128 }; /* a stick in its middle */
+int pad_own(uint64_t t);       /* the player's DualSense, that the game opened. -1: not yet */
+void hands_read(uint64_t t);   /* all the time: finds them, and reads their buttons */
+bool hands_pose(int hand, uint64_t time, Pose *p);
+uint32_t hands_add(uint8_t sticks[4]); /* their buttons as they are. A stick that is pushed further than what is there takes its place */
+void hands_say(void);          /* how it went, for the report */
+void hands_close(void);        /* before the headset */
 
 /* ---- pace.c */
 void pace_set(float picture, float refresh); /* microseconds between pictures and between refreshes. 0: the game's own pace */

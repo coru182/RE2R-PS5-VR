@@ -154,11 +154,15 @@ static bool invoke(void *c, lua_State *L, uint32_t m, uint64_t obj, int first, i
 }
 static bool get_field(void *c, lua_State *L, uint32_t f, uint64_t obj) {
     (void)c;
-    if (thing(obj)) { /* field(address, name) -> the address of another object */
+    if (thing(obj)) { /* field(address, name) -> the address of another object, or a number and true */
         lua_getglobal(L, "field");
         lua_pushinteger(L, (lua_Integer)obj);
         lua_pushstring(L, tdb_field_name(&T, f));
-        lua_call(L, 2, 1);
+        lua_call(L, 2, 2);
+        const bool number = lua_toboolean(L, -1);
+        lua_pop(L, 1);
+        if (number)
+            return true;
         const bool has = lua_isinteger(L, -1);
         const uint64_t a = (uint64_t)lua_tointeger(L, -1);
         lua_pop(L, 1);
@@ -452,6 +456,29 @@ static int l_headset(lua_State *L) { /* headset(position, turn, inside, centre, 
     k->poses++;
     return 0;
 }
+static int l_hands(lua_State *L) { /* hands(position and turn of the left one, and of the right one): nil if it is not seen */
+    Link *k = &V->link;
+    k->seen = 0;
+    for (int i = 0; i < 2; i++) {
+        const float *p = lua_isnoneornil(L, 2 * i + 1) ? NULL : recore_to_vec(L, 2 * i + 1);
+        if (!p)
+            continue;
+        memcpy(k->hand[i].pos, p, 12);
+        memcpy(k->hand[i].turn, recore_to_vec(L, 2 * i + 2), 16);
+        k->seen |= 1u << i;
+    }
+    k->hands = k->seen;
+    return 0;
+}
+static int l_doing(lua_State *L) { /* what the scripts say that the player is doing, sine and cosine, and what each controller has been told to shake with */
+    const Link *k = &V->link;
+    lua_pushinteger(L, k->doing);
+    lua_pushnumber(L, k->walk[0]);
+    lua_pushnumber(L, k->walk[1]);
+    lua_pushinteger(L, k->shake[0]);
+    lua_pushinteger(L, k->shake[1]);
+    return 5;
+}
 static int l_pad(lua_State *L) { /* pad(buttons, stick to the right, up, tapped) -> how many times it was asked to centre, inside, whether the scripts listen */
     Link *k = &V->link;
     k->pad[0] = (uint32_t)luaL_optinteger(L, 1, 0);
@@ -514,6 +541,8 @@ static int l_load(lua_State *L) {
 static int l_stats(lua_State *L) { lua_getfield(L, LUA_REGISTRYINDEX, "recore.stats"); return 1; }
 static int l_time(lua_State *L) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); lua_pushnumber(L, (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6); return 1; }
 
+static int l_trace(lua_State *L) { luaL_traceback(L, L, lua_tostring(L, 1), 1); return 1; }
+
 static char *whole_file(const char *name, size_t *n) {
     FILE *f = fopen(name, "rb");
     if (!f) {
@@ -533,7 +562,7 @@ static char *whole_file(const char *name, size_t *n) {
 int main(int c, char **v) {
     size_t n;
     if (c != 4 && c != 5) {
-        fprintf(stderr, "scene TDB scripts.lua test.lua [person]\n");
+        fprintf(stderr, "scene TDB scripts.lua test.lua [person | hands]\n");
         return 2;
     }
     const uint8_t *d = (uint8_t *)whole_file(v[1], &n);
@@ -567,7 +596,7 @@ int main(int c, char **v) {
     L0 = recore_lua(core);
     static const luaL_Reg f[] = {{"make", l_make}, {"refs", l_refs}, {"poke", l_poke}, {"poke4", l_poke4}, {"pokef", l_pokef}, {"peek4", l_peek4}, {"hooks", l_hooks}, {"projection", l_projection}, {"mirror", l_mirror},
                                  {"draw", l_draw}, {"headset", l_headset}, {"shot", l_shot_of}, {"next_frame", l_next}, {"fire", l_fire}, {"eyes_done", l_done}, {"loud", l_loud}, {"load_script", l_load},
-                                 {"stats", l_stats}, {"now_ms", l_time}, {"pace", l_pace}, {"slow", l_slow}, {"give_back", l_give_back}, {"scene", l_scene}, {"programs", l_programs}, {"input", l_input}, {"pad", l_pad}, {"kept", l_kept}, {"stopped", l_stopped}, {NULL, NULL}};
+                                 {"stats", l_stats}, {"now_ms", l_time}, {"pace", l_pace}, {"slow", l_slow}, {"give_back", l_give_back}, {"scene", l_scene}, {"programs", l_programs}, {"input", l_input}, {"pad", l_pad}, {"kept", l_kept}, {"stopped", l_stopped}, {"hands", l_hands}, {"doing", l_doing}, {NULL, NULL}};
     luaL_newlib(L0, f);
     lua_setglobal(L0, "sim");
     lua_register(L0, "__cost", l_cost);
@@ -577,7 +606,8 @@ int main(int c, char **v) {
     lua_pushstring(L0, v[4]);
     lua_setglobal(L0, "PART");
     const char *test = whole_file(v[3], &n);
-    if (luaL_loadbuffer(L0, test, n, "@test") || lua_pcall(L0, 0, 1, 0)) {
+    lua_pushcfunction(L0, l_trace);
+    if (luaL_loadbuffer(L0, test, n, "@test") || lua_pcall(L0, 0, 1, -2)) {
         printf("WRONG scene: %s\n", lua_tostring(L0, -1));
         return 1;
     }
