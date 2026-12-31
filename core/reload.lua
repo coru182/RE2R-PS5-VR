@@ -14,12 +14,15 @@
 --                          loads, that the game does it; turns, radians per second of the right hand; seen, whether there is a left one;
 --                          shoots, that the trigger has just been pulled; dt. Returns whether that hand is at it
 --   r.used(gun)            whether what the left hand brought is not in it any more
---   r.hand(gun)            where the palm goes, its fingers and its thumb, in the axes of the gun, while it has a part of it
+--   r.asks(gun)            whether it waits for something else of the left hand than to be held
+--   r.button(gun)          the button of loading, for who loads only by hand: the magazine comes out, or it opens and closes
+--   r.hand(gun)            where the middle of the closed hand goes, its fingers and its thumb, in the axes of the gun, while it has a part of it
 --   r.fired(gun)           it has just shot
 --   r.drop(gun)            the left hand opens with what it was bringing
 --   r.ask(equipment)       more than once in a frame: the gun forgets that it has to pump unless it is right before it looks
 --   r.shut(gun)            whether the trigger does nothing
---   r.pose(gun, with, bring)   the parts, where they have to be, once the game has put them where it wants. bring: puts one in the left hand
+--   r.pose(gun, with, bring)   the parts, where they have to be, once the game has put them where it wants. bring: puts one in the left hand,
+--                          see core/hands.lua
 --   r.back()               as the game had them
 --   r.study()              in each frame: a bit more of what the movements say
 -- It goes after core/scene.lua and before core/hands.lua, in the same file, and uses what is in the first one.
@@ -31,7 +34,8 @@ local GRAVITY, LIES, FAR = 9.8, 20, 6   -- metres per second per second; seconds
 -- How near the left hand has to be, in metres: to take the magazine out, to put one in, to go for another shell, to take the slide, the same
 -- when nothing asks for it, to open, and to go on with the slide
 local EJECTS, ENTERS, AGAIN, PULLS, PLAYS, OPENS, LEAVES_IT = 0.13, 0.15, 0.19, 0.2, 0.1, 0.16, 0.36
-local UNDER = 0.03                      -- metres from the end of the magazine to the middle of the hand that has it
+local UNDER, OVER = 0.03, 0.028         -- metres from the end of the magazine to the middle of the hand that has it; and from the middle of the slide to the palm over it
+local SURE = 0.03                       -- and how much closer to the magazine than to where it holds the gun, for a hand that is holding it
 local FULLY, HALF = 0.8, 0.35           -- of how far a slide goes: it has been pulled, and it is back
 local ALONG = 0.07                      -- metres that the hand that pumps can go to a side
 local SLIDES_OUT, GOES_IN, SNAPS, SWINGS = 0.09, 0.12, 0.05, 0.16 -- seconds that each of them takes
@@ -43,17 +47,20 @@ local HINTS, HINT_AGAIN = 2, 900        -- how many times the player is told wha
 -- The parts have the same names in all of the game's guns. _01: the slide, the bolt or the pump. _02: the hammer, or the handle of the bolt.
 -- _03: the trigger. _04: the magazine, or the shell. Metres, in the axes of the gun: x to its left, y up, z to its front.
 --   out: to where the magazine comes out; long: how much of it is inside; pull: how far the slide goes; stays: it does when nothing is left;
---   grab: from the slide to where the hand takes it; port: where the shells go in
-local PISTOL = { kind = "magazine", part = "_04", slide = "_01", out = V3(0, -0.96, -0.28), long = 0.085, pull = 0.04, stays = true, grab = V3(0, 0.02, -0.05) }
-local OPEN = { kind = "opens", part = "_04", port = V3(0.02, 0.05, 0.05), opens = true }
-local SHOTGUN = { kind = "shells", part = "_04", slide = "_01", port = V3(0, -0.02, 0.17), pull = 0.09, grab = V3(0, 0, -0.06) }
-local TANK = { kind = "magazine", part = "_04", out = V3(0, -1, 0), long = 0.1, studied = true }
+--   grab: from the slide to where the hand takes it. That of a pistol, anywhere from its back end to its middle; port: where the shells go in
+-- And for the hand that brings ammunition: mid, from the part to what is in the middle of that hand; up, how it is turned there; wide, it does not
+-- close around it. A shell goes with its front out of the side of the thumb.
+local ON_END = Quaternion.new(cos(rad(-45)), sin(rad(-45)), 0, 0)
+local PISTOL = { kind = "magazine", part = "_04", slide = "_01", out = V3(0, -0.96, -0.28), long = 0.085, pull = 0.04, stays = true, mid = V3(0, -0.04, -0.012) }
+local OPEN = { kind = "opens", part = "_04", port = V3(0.02, 0.05, 0.05), opens = true, mid = V3(0, 0, -0.02), up = ON_END }
+local SHOTGUN = { kind = "shells", part = "_04", slide = "_01", port = V3(0, -0.02, 0.17), pull = 0.09, mid = V3(0, 0, -0.03), up = ON_END }
+local TANK = { kind = "magazine", part = "_04", out = V3(0, -1, 0), long = 0.1, studied = true, mid = V3(0.02, 0, 0), wide = true }
 local KINDS = {
     [0] = PISTOL, [100] = PISTOL, [200] = PISTOL, [400] = PISTOL, [600] = PISTOL, [700] = PISTOL, [3000] = PISTOL, [7000] = PISTOL, [7010] = PISTOL, [7020] = PISTOL, [7030] = PISTOL,
     [300] = OPEN, [800] = OPEN, [3200] = OPEN, [4100] = OPEN,
     [1000] = SHOTGUN, [1100] = SHOTGUN,
-    [2000] = { kind = "magazine", part = "_04", slide = "_01", out = V3(0, -1, 0), long = 0.12, pull = 0.05, grab = V3(0, 0.03, 0) },
-    [2200] = { kind = "magazine", part = "_04", slide = "_02", also = "_01", out = V3(0, -0.97, 0.24), long = 0.1, pull = 0.09, grab = V3(0.02, 0, 0) },
+    [2000] = { kind = "magazine", part = "_04", slide = "_01", out = V3(0, -1, 0), long = 0.12, pull = 0.05, grab = V3(0, 0.02, 0), mid = V3(0, -0.06, -0.01) },
+    [2200] = { kind = "magazine", part = "_04", slide = "_02", also = "_01", out = V3(0, -0.97, 0.24), long = 0.1, pull = 0.09, grab = V3(0.03, 0, 0), mid = V3(0, -0.065, 0.05) },
     [4200] = TANK, [4300] = TANK,
 }
 local PLAIN = { kind = "plain" }
@@ -111,6 +118,23 @@ function new_reload(tools)
         return { j = j:add_ref(), name = name, at = at, turn = turn }
     end
     local function pull(g) return g.pull or g.k.pull end
+    local function along(g, p) -- where a hand that is there takes the slide, wherever that is now
+        local back = g.m.back
+        if g.k.grab then return g.slide.at + g.k.grab - V3(0, 0, back) end
+        return V3(0, g.over, max(g.back_end, min(g.middle, p.z + back)) - back)
+    end
+    local function alive(g) -- the game can make a gun again, with other joints: after the item box
+        if not valid(g.go) then return false end
+        for _, k in ipairs({ "part", "slide", "also" }) do
+            if g[k] and J.get_Valid:call(g[k].j) ~= true then
+                local again = joint(g, g[k].name)
+                if not again then return false end
+                g[k] = again
+                if k == "part" then g.magazine = again.j end
+            end
+        end
+        return true
+    end
     local function ready(g, left) -- all of it in its place
         local stuck = left == 0 and g.k.stays == true and g.slide ~= nil
         g.m = { inside = true, ready = left > 0, stuck = stuck, back = stuck and pull(g) or 0, had = left, swing = 0, n = n, hush = 0, calm = 0 }
@@ -122,11 +146,17 @@ function new_reload(tools)
         if not g.part and k.kind == "magazine" or k.studied or k.opens then k = PLAIN end -- until its movements say how it opens
         g.k, g.number = k, number
         g.out = k.out and k.out:normalized()
+        if g.slide then -- the barrel goes through the middle of it, and the hammer is where it ends
+            local muzzle, hammer = joint(g, "vfx_muzzle1"), joint(g, "_02")
+            g.over = muzzle and muzzle.at.y or g.slide.at.y + 0.01
+            g.back_end = hammer and abs(hammer.at.z + 0.02) < 0.04 and hammer.at.z + 0.01 or -0.01
+            g.middle = max(g.back_end, g.slide.at.z - 0.03)
+        end
         if k.kind == "shells" and not g.slide then g.k = PLAIN end
         R.asked = R.asked or {}
         R.asked[#R.asked + 1] = g
     end
-    function R.by_parts(g) return CHOICE.load == "parts" and g ~= nil and g.k ~= nil and g.k ~= PLAIN and not R.off end
+    function R.by_parts(g) return (CHOICE.load == "parts" or CHOICE.load == "manual") and g ~= nil and g.k ~= nil and g.k ~= PLAIN and not R.off end
     function R.takes(g, some)
         local m = R.by_parts(g) and g.m
         if not m then return some end
@@ -142,11 +172,11 @@ function new_reload(tools)
     end
     function R.stuck(g) -- the trigger was pulled, and it does nothing
         local m, kind = g.m, g.k.kind
-        if kind == "magazine" then hint(not m.inside and "magazine" or m.had > 0 and "slide" or "eject")
+        if kind == "magazine" then hint(not m.inside and "magazine" or m.had > 0 and "slide" or CHOICE.load == "manual" and "release" or "eject")
         elseif kind == "shells" then hint(m.had > 0 and "pump" or "shells")
         else hint(m.open and "close" or "open") end
     end
-    function R.full(g) hint(g.k.kind == "opens" and "open" or "eject") end -- the hand looks for ammunition with the magazine before still in the gun
+    function R.full(g) hint(g.k.kind == "opens" and "open" or CHOICE.load == "manual" and "release" or "eject") end -- the hand looks for ammunition with the magazine before still in the gun
     local function room(g, now)
         local m = g.m
         if now or not m.room or n % 10 == 0 then m.room = ROOM:call(g.o) or 0 end
@@ -161,6 +191,14 @@ function new_reload(tools)
         if not R.by_parts(g) or not g.m or g.m.n < n - 2 then return false end
         local m = g.m
         return not m.ready and (m.had > 0 or (m.room or 0) > 0 or not m.inside or m.open == true) -- with nothing at all to put in it, the game says so
+    end
+    function R.asks(g) -- to be held is not what it waits for
+        local m, kind = g.m, g.k.kind
+        if not m or m.n < n - 2 then return false end
+        local for_more = (m.room or 0) > 0
+        if kind == "magazine" then return not m.inside or not m.ready and (m.had > 0 or for_more) end
+        if kind == "shells" then return m.had == 0 and for_more end
+        return m.open == true or not m.ready and for_more
     end
     function R.pumps(g) return R.by_parts(g) and g.k.kind == "shells" and g.m ~= nil and g.m.n >= n - 2 and not R.no_pump end -- the player, not the character
     function R.fired(g) if g.m then g.m.shot = true end end
@@ -194,6 +232,25 @@ function new_reload(tools)
         sound(g, "out")
         shake(RIGHT, 120, 40) shake(LEFT, 120, 40)
         told(g, "the magazine comes out, with %d in it and room for %d", m.had, m.room or 0)
+    end
+    local function open(g)
+        room(g, true)
+        g.m.open, g.m.ready = true, false
+        eject(g)
+    end
+    local function shut(g, how)
+        g.m.open, g.m.inside = false, true
+        chambered(g, how)
+    end
+    function R.button(g)
+        local m, kind = g.m, g.k.kind
+        if not m or m.n < n - 2 or m.game then return end
+        if kind == "opens" then
+            if m.open then shut(g, "closed with the button") else open(g) end
+        elseif kind == "magazine" and m.inside then
+            room(g, true)
+            eject(g)
+        else hint(kind == "magazine" and "magazine" or m.had > 0 and not m.ready and "pump" or "shells") end
     end
     local function enter(g, clip, k)
         local m = g.m
@@ -250,15 +307,16 @@ function new_reload(tools)
             return under < ENTERS + 0.1
         end
         if not p then return false end
-        local near = g.slide and (p - (g.slide.at + k.grab - V3(0, 0, m.back))):length() or 9
+        local spot = g.slide and along(g, p)
+        local near = spot and (p - spot - TOP * OVER):length() or 9
         if near < (needs and PULLS or PLAYS) and near < other + (needs and 0.05 or -0.03) and (needs or c.pressed) then
             if c.pressed then
-                m.grab = { z = p.z, back = m.back, on = p, pulled = m.back >= FULLY * pull(g) }
+                m.grab = { z = p.z, back = m.back, on = p, at = spot, pulled = m.back >= FULLY * pull(g) }
                 shake(LEFT, 90, 25)
             end
             return true
         end
-        if m.inside and under < (m.eyes == "eject" and EJECTS + 0.03 or EJECTS) and under < other then
+        if m.inside and under < (m.eyes == "eject" and EJECTS + 0.03 or EJECTS) and under + (c.held and SURE or 0) < other then
             m.eyes = "eject"
             if c.pressed then
                 room(g, true)
@@ -326,11 +384,7 @@ function new_reload(tools)
     local function opens(g, c, p, other)
         local m, k = g.m, g.k
         local at = p and (p - k.port):length() or 9
-        local function shut(how)
-            m.open, m.inside = false, true
-            chambered(g, how)
-        end
-        if m.open and not c.clip and c.turns > FLICK then shut("closed with a flick") return false end
+        if m.open and not c.clip and c.turns > FLICK then shut(g, "closed with a flick") return false end
         if c.clip then
             if m.open and not m.inside and c.clip.off and at < ENTERS then
                 enter(g, c.clip, -1)
@@ -340,15 +394,7 @@ function new_reload(tools)
             return at < ENTERS + 0.1
         end
         if not p or at > OPENS or at > other and not m.open then return false end
-        if m.open then
-            if c.pressed then shut("closed") end
-            return true
-        end
-        if c.pressed then
-            room(g, true)
-            m.open, m.ready = true, false
-            eject(g)
-        end
+        if c.pressed then if m.open then shut(g, "closed") else open(g) end end
         return true
     end
     local DOES = { magazine = magazine, shells = shells, opens = opens }
@@ -405,7 +451,7 @@ function new_reload(tools)
         if not (m and g.slide and R.by_parts(g)) or m.n < n - 2 then return nil end
         if g.k.kind == "shells" then return m.back > 0 and "pump" or nil, V3(0, 0, -m.back) end
         if not m.grab then return nil end
-        return "slide", g.slide.at + g.k.grab - V3(0, 0, m.back), V3(-0.94, -0.2, 0.28), V3(-0.28, 0, -0.96)
+        return "slide", m.grab.at - V3(0, 0, m.back - m.grab.back), V3(-0.94, -0.2, 0.28), V3(-0.28, 0, -0.96)
     end
     -- The gun pumps by itself once it is asked, with its own sound and its own shell; the character does not ask in its place.
     function R.ask(equip)
@@ -501,11 +547,12 @@ function new_reload(tools)
         local m, k, part = g.m, g.k, g.part
         local dt = R.posed == n and 0 or S.every / 1e6
         R.posed = n
-        if R.by_parts(g) and m and m.n >= n - 2 and not m.game then
+        if R.by_parts(g) and m and m.n >= n - 2 and not m.game and alive(g) then
+            part = g.part
             if part then
                 if clip then
                     mine(part.j)
-                    bring(part.j)
+                    bring(part.j, part.turn, k.mid, k.up)
                     m.from, m.from_turn = J.get_Position:call(part.j), J.get_Rotation:call(part.j)
                     m.from, m.from_turn = gq:inverse() * (m.from - gp), gq:inverse() * m.from_turn
                 elseif m.goes_in and m.from then -- from the hand to under where it goes, and in
@@ -531,11 +578,11 @@ function new_reload(tools)
                 end
             end
             if g.opened and m.swing > 0 then
-                for _, e in ipairs(g.opened) do
+                for _, e in ipairs(g.opened) do if J.get_Valid:call(e.j) == true then
                     local w = mine(e.j)
                     J.set_LocalPosition:call(e.j, w[2]:lerp(e.pos, m.swing))
                     J.set_LocalRotation:call(e.j, w[3]:slerp(e.turn, m.swing):normalized())
-                end
+                end end
             end
         end
         g.gp, g.gq = gp, gq
@@ -630,21 +677,22 @@ function new_reload(tools)
         if not rest() then return end
         local got = { slid = slid and open(slid) and goes_to(slid, by_name[g.slide.name], FINE // 2) or nil }
         local function sounds(m) -- of what it says to the sound engine: when, and which one
-            local from, set, out = SOUNDS.of:call(g.o), sdk.create_instance(KEYS):add_ref(), {}
+            local from, set, out, others = SOUNDS.of:call(g.o), sdk.create_instance(KEYS):add_ref(), {}, 0
             if not from then return out end
             for t = 0, min(12, LOOK.tracks:call(info, SOUND) or 0) - 1 do
                 for prop = 0, 7 do
                     if LOOK.keys:call(info, SOUND, t, prop, set) ~= true or LOOK.good:call(set) ~= true then break end
                     for k = 0, LOOK.type:call(set) == U32 and min(40, LOOK.count:call(set)) - 1 or -1 do
                         local id = LOOK.value:call(set, k)
-                        if id ~= 0 and SOUNDS.has:call(from, id) == true then out[#out + 1] = { at = LOOK.when:call(set, k), id = id } end
+                        if id ~= 0 and SOUNDS.has:call(from, id) == true then out[#out + 1] = { at = LOOK.when:call(set, k), id = id } else others = others + 1 end
                     end
                 end
             end
             table.sort(out, function(a, b) return a.at < b.at end)
-            local said = {}
+            local said, tracks = {}, {}
             for i, x in ipairs(out) do said[i] = string.format("%x at %.0f", x.id, x.at) end
-            note("  the sounds of %s: %s", m.name, #said > 0 and table.concat(said, ", "):sub(1, 600) or "none")
+            for i = 0, 4 do tracks[i + 1] = string.format("%d", LOOK.tracks:call(info, i) or 0) end -- of each kind: where they could be, if they are somewhere else
+            note("  the sounds of %s: %s", m.name, #said > 0 and table.concat(said, ", "):sub(1, 600) or string.format("none; %d numbers that are not of this gun, tracks %s", others, table.concat(tracks, " ")))
             return out
         end
         if loads and open(loads) then
@@ -707,14 +755,16 @@ function new_reload(tools)
         if got.slid and got.slid.far > 0.01 and got.slid.far < 0.15 then g.pull = got.slid.far end
         if got.part and got.dir then
             local own = made(got.part.j)
-            if got.opened and (k.kind == "plain" or k.kind == "opens") and (not guess or guess.opens) then
-                k.kind, k.port, g.opened = "opens", (guess or OPEN).port, got.opened
+            if got.opened and guess and guess.opens then -- something turns when the others are loaded too: the arms of a rocket launcher
+                for name, v in pairs(guess) do k[name] = v end
+                k.kind, g.opened = "opens", got.opened
                 g.part = joint(g, got.part.name)
                 if own:length() > 0.01 then k.port = own end
             elseif k.kind == "plain" and guess and guess.studied then
-                k.kind, k.long, g.part = "magazine", guess.long, joint(g, got.part.name)
+                for name, v in pairs(guess) do k[name] = v end
+                k.kind, g.part = "magazine", joint(g, got.part.name)
             end
-            if k.kind == "magazine" and (not g.out or got.dir:dot(g.out) > 0.6) then g.out = got.dir end -- if not, the hand of the character took it somewhere else at once
+            if k.kind == "magazine" and (not g.out or got.dir:dot(g.out) > 0.85) then g.out = got.dir end -- if not, the hand of the character took it somewhere else at once
         end
         if k.kind == "plain" then return end
         g.k, g.m = k, g.k.kind == k.kind and g.m or nil

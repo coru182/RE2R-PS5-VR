@@ -80,6 +80,8 @@ enum {
     DO_READY = 64, /* the character has the gun up: a shot leaves at once */
     DO_SHUT = 128, /* the gun is not loaded the way the player has it: its trigger does nothing */
     DO_SNAP = 256, /* the scripts turn the player: the right stick is theirs, to the sides */
+    DO_LOAD = 512, /* the gun is loaded only by hand: the button for that is of the scripts */
+    DO_HOLSTER = 1024, /* the right hand is where a gun is put away: its grip is for that */
 };
 typedef struct {
     /* from the headset */

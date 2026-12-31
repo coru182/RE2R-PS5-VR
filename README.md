@@ -42,8 +42,9 @@ The police station was always meant to be walked through with a flashlight in on
 - **First person or third person**, changed from the menu at any moment
 - **Your whole head**: turn, lean, crouch, take a step. The character walks after you
 - **Your hands** with the Sense controllers: arms, fingers, guns and flashlight go where your hands go, and shots go where the gun points
-- **Guns held with both hands**: bring the left one close and it takes hold
+- **Guns held with both hands**: rest the left one on it and it takes hold
 - **Reloading part by part**, each kind of gun in its own way: magazines and slides, pumps, cylinders. Or straight from the belt, or with the button
+- **Guns put away on your body**: a short one at your right hip, a long one over your right shoulder, and out of there again
 - **A knife that cuts when you swing it**
 - **Comfort**: turning in steps, eye height, crosshair on or off, smoothing, sharpness, vibration
 - **A menu inside the headset**, drawn with the game's own interface, in English and Spanish. It also says what each button does and how each gun is loaded
@@ -74,9 +75,10 @@ The police station was always meant to be walked through with a flashlight in on
 | Reloading from the belt | Works on console |
 | HDR and 120 Hz left on in the console | HDR: works on console. 120 Hz: new in this release, not yet confirmed |
 | Knife by swinging it | Works on console. It went away in some positions: corrected in this release, not yet confirmed |
-| Reloading part by part | New in this release, not yet confirmed on console |
-| Rocket launchers | They shot at a fixed place: corrected in this release, not yet confirmed |
-| Pump shotguns with both hands | The left hand spun after a shot: corrected in this release, not yet confirmed |
+| Reloading part by part | Works on console with a pistol, the magnum, a submachine gun and the shotgun. Revolvers, grenade launcher, flamethrower and spark shot: not yet confirmed |
+| How the left hand holds magazines, shells and slides | Corrected in this release, not yet confirmed |
+| Reloading only by hand, guns put away at the hip or over the shoulder | New in this release, not yet confirmed on console |
+| Rocket launchers, pump shotguns with both hands | Work on console |
 | Turning in steps, crosshair off, vibration, sharpness, choosing the language | New in this release, not yet confirmed on console |
 | Throwing grenades, breaking free, scenes | With the game's own arms and animations |
 | Playing as anyone other than Leon | Untested |
@@ -116,14 +118,14 @@ They follow the ones of [REFramework](https://github.com/praydog/REFramework), t
 | Sense | In first person |
 |---|---|
 | **Right trigger** | Shoot. The gun is always ready: there is no need to aim first |
-| **Right grip** | Aim. Raising the gun to your eyes does it too |
-| **Left hand near the gun** | It takes hold of it. With the left grip pressed, it does not let go |
+| **Right grip** | Aim. Raising the gun to your eyes does it too. At your right hip or over your right shoulder, [put the gun away](#putting-guns-away) or take it out |
+| **Left hand on the gun** | Rest it there, and it takes hold. With the left grip it does so at once, and does not let go |
 | **Left grip** | At the gun or at your belt, to [reload](#reloading). With the hand up, the knife, that cuts when you swing your right hand, or a grenade, that the right trigger throws |
 | **Left trigger**, a tap | Flashlight |
 | **Left trigger** held + **left stick** | The directional buttons: change weapon |
 | **Left stick** / pressed | Walk to where you look / run |
 | **Right stick** / pressed | Turn / another kind of ammunition |
-| **Circle** | Reload, as in the game |
+| **Circle** | Reload, as in the game. If you chose to do it [only by hand](#reloading), the magazine comes out |
 | **Cross** / **Triangle** | Action / inventory |
 | **Options** / held | Pause / map |
 | **L3 + R3**, a tap | The menu of the mod. In the game's own menus, it centres the view |
@@ -133,7 +135,14 @@ In third person, or with the DualSense, each button does what it does in the gam
 
 ## Reloading
 
-With your left hand and its grip. It is the default; **Reload** in the menu changes it to *From the belt*, that only asks for the ammunition, or to *Only with Circle*.
+With your left hand and its grip. **Reload** in the menu says how:
+
+| Option | What it does |
+|---|---|
+| *By hand or with Circle* | The default. Part by part, as below; Circle does all of it by itself, as in the game |
+| *Only by hand* | Part by part too, and Circle is the button of the magazine: it falls out. What opens is opened and closed with it |
+| *From the belt* | Only take the ammunition to the gun; the character does the rest |
+| *Only with Circle* | As in the game |
 
 | Gun | How |
 |---|---|
@@ -143,7 +152,18 @@ With your left hand and its grip. It is the default; **Reload** in the menu chan
 | **Flamethrower, spark shot** | As a magazine, without a slide: the tank comes out and another one goes in |
 | **The rest** | Grip at your belt, and take the ammunition to the gun |
 
-As in a real gun, the slide is only needed when nothing was left in the chamber. A magazine that you take out does not lose its bullets. The controllers vibrate when something is within reach, and a message says what is missing if you pull the trigger of a gun that is not ready.
+As in a real gun, the slide is only needed when nothing was left in the chamber. A magazine that you take out does not lose its bullets. The controllers vibrate when something is within reach, and a message says what is missing if you pull the trigger of a gun that is not ready. While a gun waits to be loaded, the left hand does not take hold of it by itself.
+
+## Putting guns away
+
+With your right hand and its grip, and without looking: the controller vibrates when it is there.
+
+| Place | What goes there |
+|---|---|
+| **Your right hip**, opposite the ammunition | Pistols, revolvers, magnum |
+| **Over your right shoulder** | Shotguns, submachine guns, launchers |
+
+With the gun in your hand, the grip leaves it there. With nothing, or with one of the other kind, it takes out the last one that you had. It is the game that changes the gun, as with the directional buttons. **Put the gun away** in the menu turns it off.
 
 ## The menu
 
@@ -154,7 +174,7 @@ Tap **L3 + R3** while you play. Up and down move, left and right change, **Cross
 | **Camera**, **Picture**, **Centre the view** | First or third person; inside the game or on a big screen; what you are looking at becomes the front |
 | **View** | Eye height, eyes forward, smoothing (less of it, less of a trail), sharpness, crosshair |
 | **Movement** | Turning: smooth, or 30 or 45 degrees at once. Walking to where you look, or to the front |
-| **Hands and guns** | Hands on or off, reload, how it aims, angle of the gun, flashlight, vibration |
+| **Hands and guns** | Hands on or off, reload, put the gun away, how it aims, angle of the gun, flashlight, vibration |
 | **Sense buttons**, **How to reload** | The tables above, in the headset |
 | **Fill the item box** | Things to try. If you save the game afterwards, they stay in it |
 | **Something is wrong?** | Marks the moment in the report, and says how to send it |
@@ -188,7 +208,7 @@ While it works, the mod turns off ray tracing and the effects that do not go wit
 | Path | Contents |
 |---|---|
 | `src/` | The loader and the headset's module: pictures, head, hands and pace |
-| `core/` | Lua inside the game, and the scripts: cameras, menu, hands, reloading |
+| `core/` | Lua inside the game, and the scripts: cameras, menu, hands, reloading, holsters |
 | `tests/` | A simulated game and headset, and what is tested with them on a PC |
 | `docs/` | [How it works](docs/how-it-works.md), the [design notes](docs/DESIGN.md), [building](docs/building.md) |
 | `probe/`, `tools/` | A payload that only reads, to study the headset's libraries |

@@ -223,7 +223,7 @@ static float *muzzle(float *m, void *context, const uint8_t *gun) {
 }
 
 /* ---- interfaces */
-enum { GUI_LEAVE, GUI_HIDE, GUI_PANEL, GUI_THING, GUI_AIM, GUI_MENU, N_HOW }; /* the last four are on a panel: in front of the player, over what the game's camera sees, where the gun points, and the menu's */
+enum { GUI_LEAVE, GUI_HIDE, GUI_PANEL, GUI_THING, GUI_AIM, GUI_MENU, GUI_GAZE, N_HOW }; /* from the third one on they are on a panel: in front of the player, over what the game's camera sees, where the gun points, the menu's, and where the player looks */
 enum { N_GUIS = 512, N_NEW = 64 };
 static struct Gui { uint64_t gui, object, view; uint32_t how; float far, size, scale; Vec point; } guis[N_GUIS]; /* changed by scripts, before the drawing. scale: around that point of the world */
 static volatile uint64_t news[N_NEW]; /* the ones nobody has classified */
@@ -606,8 +606,8 @@ static int l_frames(lua_State *L) { /* being built, finished */
 void eyes_open(Arena *a, lua_State *L) {
     static const luaL_Reg f[] = {{"attach", l_attach}, {"asks", l_asks}, {"lens", l_lens}, {"pose", l_pose}, {"shot", l_shot}, {"eyes", l_eyes}, {"panel", l_panel},
                                  {"new_gui", l_new_gui}, {"gui", l_gui}, {"far", l_far}, {"forget", l_forget}, {"frames", l_frames}, {"drawn", l_drawn}, {"slow", l_slow}, {"twice", l_twice}, {"pad", l_pad}, {"recentre", l_recentre}, {"inside", l_inside}, {"doing", l_doing}, {"shake", l_shake}, {"lamp", l_lamp}, {"muzzle", l_muzzle}, {"shots", l_shots}, {NULL, NULL}};
-    static const struct { const char *name; int v; } names[] = {{"SCREEN", SHOW_SCREEN}, {"INSIDE", SHOW_INSIDE}, {"NOTHING", SHOW_NOTHING}, {"LEAVE", GUI_LEAVE}, {"HIDE", GUI_HIDE}, {"PANEL", GUI_PANEL}, {"THING", GUI_THING}, {"AIM", GUI_AIM}, {"MENU", GUI_MENU},
-        {"DO_PLAY", DO_PLAY}, {"DO_HANDS", DO_HANDS}, {"DO_HOLD", DO_HOLD}, {"DO_GUN", DO_GUN}, {"DO_AIM", DO_AIM}, {"DO_READY", DO_READY}, {"DO_SHUT", DO_SHUT}, {"DO_SNAP", DO_SNAP}};
+    static const struct { const char *name; int v; } names[] = {{"SCREEN", SHOW_SCREEN}, {"INSIDE", SHOW_INSIDE}, {"NOTHING", SHOW_NOTHING}, {"LEAVE", GUI_LEAVE}, {"HIDE", GUI_HIDE}, {"PANEL", GUI_PANEL}, {"THING", GUI_THING}, {"AIM", GUI_AIM}, {"MENU", GUI_MENU}, {"GAZE", GUI_GAZE},
+        {"DO_PLAY", DO_PLAY}, {"DO_HANDS", DO_HANDS}, {"DO_HOLD", DO_HOLD}, {"DO_GUN", DO_GUN}, {"DO_AIM", DO_AIM}, {"DO_READY", DO_READY}, {"DO_SHUT", DO_SHUT}, {"DO_SNAP", DO_SNAP}, {"DO_LOAD", DO_LOAD}, {"DO_HOLSTER", DO_HOLSTER}};
     A = a;
     V = (Block *)(void *)((uint8_t *)A + A_VR);
     luaL_newlib(L, f);

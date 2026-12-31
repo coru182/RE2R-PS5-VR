@@ -35,6 +35,8 @@ static bool spanish; /* what the player reads: see language() in loader.c */
     "No pude llenar el baul. El motivo esta en el informe.")
 #define T_EJECT SAYS("First take the magazine out: your left hand at the butt, and its grip.", \
     "Primero saca el cargador: mano izquierda en la culata y su grip.")
+#define T_RELEASE SAYS("First take the magazine out: with Circle, or your left hand at the butt and its grip.", \
+    "Primero saca el cargador: con Circulo, o la mano izquierda en la culata y su grip.")
 #define T_MAGAZINE SAYS("There is no magazine: your left hand at your belt, its grip, and take it to the gun.", \
     "Falta el cargador: mano izquierda en el cinturon, su grip, y llevalo hasta el arma.")
 #define T_SLIDE SAYS("The slide has to be pulled: take it with the left grip, pull it back and let it go.", \

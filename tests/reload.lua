@@ -3,8 +3,8 @@
 -- them. The guns here have the parts of the game's, with their names and places, and movements that say how each one is loaded.
 return function(W)
 local check, said, lines, new, M, everything, equipment, condition, hand, frame, frames, now, near, points = W.check, W.said, W.lines, W.new, W.M, W.everything, W.equipment, W.condition, W.hand, W.frame, W.frames, W.now, W.near, W.points
-local PLAY, HANDS, HOLD, WALK, GUN, AIM, READY, SHUT = 1, 2, 4, 8, 16, 32, 64, 128
-local GRIP, TRIGGER = 0x400, 0x200
+local PLAY, HANDS, HOLD, WALK, GUN, AIM, READY, SHUT, BUTTON, HOLSTER = 1, 2, 4, 8, 16, 32, 64, 128, 512, 1024
+local GRIP, TRIGGER, CIRCLE, RIGHT_GRIP = 0x400, 0x200, 0x2000, 0x800
 local function V3(x, y, z) return Vector3f.new(x, y, z) end
 local function X(a) a = math.rad(a) / 2 return Quaternion.new(math.cos(a), math.sin(a), 0, 0) end
 local function Y(a) a = math.rad(a) / 2 return Quaternion.new(math.cos(a), 0, math.sin(a), 0) end
@@ -65,7 +65,7 @@ end
 
 -- A gun of the game: its parts, in the axes of the gun. moves: how each part goes in each of its movements.
 local function real(name, how)
-    local w = W.gun(name, how.muzzle, 0, { front = how.front or 15, roll = 61, away = how.away })
+    local w = W.gun(name, how.muzzle, 0, { front = how.front or 5, away = how.away })
     local go, by_hash = w.go, {}
     local function own(name, place, turn, up)
         hashes = hashes + 77
@@ -116,6 +116,35 @@ local function drawn(w, name) -- in the axes of the gun, and how big
     local d, p, q = seen_at[w][name], place(w)
     return q:inverse() * (d[1] - p), (q:inverse() * d[2]):normalized(), d[3], d[1]
 end
+-- Where something is in a hand, or which way it goes there: along the fingers, to the thumb, and out of the palm.
+local function in_hand(side, p, way)
+    local w = side == "L" and now().wrist or now().right
+    local f, u = w[2] * W.FINGERS[side], w[2] * W.THUMB[side]
+    local d = way or p - w[1]
+    return V3(d:dot(f), d:dot(u), d:dot(side == "L" and f:cross(u) or u:cross(f)))
+end
+local function fist(what) -- the left hand is closed as the right one is around the gun
+    local most = 0
+    for i, j in ipairs(W.R_.fingers) do local q = now().fingers[i]:inverse() * W.other_side(j.turn) most = math.max(most, math.deg(2 * math.acos(math.min(1, math.abs(q.w))))) end
+    check(most < 1, "%s: a finger is %.0f degrees from how those of the other hand are", what, most)
+end
+local function half_closed(what) -- between that and how the character has them to hold the gun
+    for i, j in ipairs(W.R_.fingers) do
+        local shut, open = W.other_side(j.turn), W.L.fingers[i].props.BaseLocalRotation * X(60)
+        local function off(a, b) return math.deg(2 * math.acos(math.min(1, math.abs((a:inverse() * b).w)))) end
+        local a, b, all = off(now().fingers[i], shut), off(now().fingers[i], open), off(shut, open) check(math.abs(a - all / 2) < 1.5 and math.abs(b - all / 2) < 1.5, "%s: finger %d, %.0f and %.0f degrees of %.0f", what, i, a, b, all)
+    end
+end
+local function as_the_character(what) -- and only that: around something wide
+    for i, j in ipairs(W.L.fingers) do local q = now().fingers[i]:inverse() * (j.props.BaseLocalRotation * X(60)) check(math.deg(2 * math.acos(math.min(1, math.abs(q.w)))) < 1, "%s: finger %d is not as the character has it", what, i) end
+end
+local function as_the_other(w, name, middle, what, up) -- what the left hand has is in it as the gun in the right one, but in a mirror. middle: from there to what goes in the middle of the hand. up: its front goes to the thumb
+    local d, at, q = seen_at[w][name], place(w)
+    local axes = d[2] * W.back(w, name)
+    local m, front, top = in_hand("L", d[1] + axes * middle), in_hand("L", nil, axes * V3(0, 0, 1)), in_hand("L", nil, axes * V3(0, 1, 0))
+    near(m, in_hand("R", at), what .. ", what is in the middle of the hand", 2e-3) check(m.z > 0.01 and m.x > 0.05 and m.x < 0.11, "%s: it is not between the palm and the fingers: %s", what, tostring(m))
+    if up then points(front, in_hand("R", nil, q * V3(0, 1, 0)), what .. ", its front") else points(front, in_hand("R", nil, q * V3(0, 0, 1)), what .. ", its front") points(top, in_hand("R", nil, q * V3(0, 1, 0)), what .. ", its top") end
+end
 local function home(w, name, what) -- where the gun has it
     local at, _, size = drawn(w, name)
     near(at, w.first[name], what, 1e-4) check(size == 1, "%s: it is not seen", what)
@@ -153,6 +182,11 @@ end)
 local OUT = V3(0, -0.94, -0.34)         -- a bit to another side than what the table says
 local AT_SIDE = V3(-0.04, -0.02, -0.02) -- where the left hand goes when the game holds a pistol with both
 
+if W.part == "holsters" then -- what they do around them
+    return part_of("tests/holsters.lua")(W, { real = real, slides = slides, goes = goes, in_hand = in_hand, fist = fist, as_the_other = as_the_other, home = home, drawn = drawn, since = since, mark = mark, ways = ways, shut = shut, pull = pull, shoot = shoot, equip = equip, hold_with_both = hold_with_both,
+        put_left = put_left, at_gun = at_gun, to_belt = to_belt, away = away, grab = grab, place = place, from = function() return lines_of end })
+end
+
 ---------------------------------------------------------------- a pistol
 local pistol = real("wp0100", { muzzle = cm(0, 8, 16), turned = X(90), has = 5, room = 7, parts = { _01 = cm(0, 7, 6), _02 = cm(0, 5, -1), _03 = cm(0, 5, 9), _04 = cm(0, 1, 0), vfx_muzzle2 = cm(-1, 8, 4) }, moves = {
     { name = "wp0100_IDLE", last = 10, joints = {} }, { name = "wp0100_AIM", tree = true, last = 20 }, { name = "wp0100_FIRE", last = 12, joints = { _01 = slides(0.04, 0, 2, 4, 8), _02 = function(f) return nil, X(f < 6 and 40 or 0) end } },
@@ -188,7 +222,7 @@ mark() local clicks = W.clicks() pull() check(since("@magazine") and W.clicks() 
 mark() to_belt() check(sim.doing() & HOLD == HOLD, "at the belt, the grip is not for a magazine") grab() check(since("takes ammunition: there is room for 8"), "there is no magazine at the belt")
 hand.l, hand.lq = V3(-0.3, -0.35, -0.35), Y(20) W.reach() frames(5)
 do
-    local _, _, size, at = drawn(pistol, "_04") near(at, W.where(hand.l) + W.face() * hand.lq * V3(0, 0.03, 0), "the magazine in the hand", 2e-3) check(size == 1, "nobody sees it")
+    local _, _, size, at = drawn(pistol, "_04") as_the_other(pistol, "_04", V3(0, -0.04, -0.012), "the magazine in the hand") check(size == 1, "nobody sees it") frames(30) fist("the magazine in the hand") _, _, _, at = drawn(pistol, "_04")
     sim.pad(0) frames(2) local _, _, _, a = drawn(pistol, "_04") frames(10) local _, _, _, b = drawn(pistol, "_04") check((a - at):length() < 0.05 and b.y < a.y - 0.03, "out of the hand, it does not fall") frames(100) check(pistol.room == 8 and #pistol.puts == 0, "it goes in from the floor")
 end
 to_belt() grab() mark() put_left(at_gun(pistol, BUTT + cm(6, -14, 4))) frames(5) check(#pistol.puts == 0, "it goes in from too far") put_left(at_gun(pistol, BUTT)) frames(2)
@@ -205,7 +239,8 @@ put_left(at_gun(pistol, OVER + cm(3, 3, 0))) frames(12) check(sim.doing() & HOLD
 put_left(at_gun(pistol, OVER + cm(3, 3, 0))) frames(3) grab() put_left(at_gun(pistol, OVER + cm(3, 3, -2))) frames(12)
 do
     local at = drawn(pistol, "_01") near(at, cm(0, 7, 4), "the slide goes with the hand", 2e-3) check(shut(), "it is ready too soon")
-    local palm = now().wrist[1] + now().wrist[2] * W.FINGERS.L * 0.09 near(palm, at_gun(pistol, OVER + cm(0, 0, -2)), "the hand is not on the slide", 0.012)
+    local w, q = now().wrist, select(2, place(pistol)) local out = (w[2] * W.FINGERS.L):cross(w[2] * W.THUMB.L) near(w[1] + w[2] * W.FINGERS.L * 0.09 + out * 0.028, at_gun(pistol, cm(0, 8, -1)), "the hand is not on the slide", 3e-3)
+    local down = W.angle(out, q * V3(0, -1, 0)) check(down < 50, "the palm is not over the slide: %.0f degrees", down) frames(30) half_closed("on the slide")
     put_left(at_gun(pistol, OVER + cm(3, 3, -9))) frames(12) near(drawn(pistol, "_01"), cm(0, 7, 2.2), "the slide goes further than it can", 2e-3) check(shut(), "it is ready before it goes back")
     put_left(at_gun(pistol, OVER + cm(3, 3, -3.4))) frames(3) near(drawn(pistol, "_01"), cm(0, 7, 2.6), "the slide, almost all back", 2e-3) check(shut(), "it is ready with the slide still back")
     sim.pad(0) frames(2) check(since("its slide is let go, with 12 in it") and heard(pistol) == 0x8003 and not shut(), "it is not loaded") frames(12) home(pistol, "_01", "the slide, in its place")
@@ -303,7 +338,7 @@ do
     -- While it is pumped that hand is not let go, as far as it can get; and one that comes then does not take it.
     local p, q = place(shotgun) condition.props.IsPumpAction = true for k = 1, 30 do put_left(p + q * (support + V3(0.42, 0, 0) * math.min(1, k / 10))) frame() end check(not since("lets go of the wp1000"), "in a pump, it lets go") condition.props.IsPumpAction = false frames(10)
     check(since("lets go of the wp1000"), "it does not let go of it, that far away") condition.props.IsHold, condition.props.EnableAttack, condition.props.IsPumpAction = false, false, true W.both(nil) away() mark() put_left(at_gun(shotgun, support)) frames(15) check(not since("takes the wp1000") and sim.doing() & HOLD == 0, "it takes it in the middle of a pump")
-    condition.props.IsPumpAction = false frames(15) check(since("takes the wp1000"), "it does not take it after that") hold() shotgun.o.props.BulletNumber, shotgun.room = 0, 6 frames(3)
+    condition.props.IsPumpAction = false frames(60) check(not since("takes the wp1000"), "with nothing in it, the hand that comes takes it") shotgun.o.props.BulletNumber, shotgun.room = 1, 5 frames(60) check(since("takes the wp1000"), "it does not take it after that") hold() shotgun.o.props.BulletNumber, shotgun.room = 0, 6 frames(3)
 end
 -- Shells, one by one: the hand has some of them, and goes back for each one. Then it is pumped.
 check(shotgun.o.props.BulletNumber == 0 and shut(), "empty, it shoots") mark() pull() check(since("@shells"), "it does not say that there are none") local PORT = cm(0, -2, 17) + cm(2, -3, 0)
@@ -345,7 +380,7 @@ revolver.o.props.BulletNumber, revolver.room = 6, 0 frames(60) put_left(at_gun(r
 local burner = real("wp4200", { muzzle = cm(0, 5, 45), front = 5, has = 1, room = 99, parts = { _03 = cm(0, 0, 5), _06 = cm(0, -4, 12) }, moves = {
     { name = "wp4200_RELOAD", last = 80, joints = { _06 = goes(V3(0, -0.19, -0.02), 10, 20, 50, 58) }, sounds = { { 12, 0x8041 }, { 56, 0x8042 } } } } })
 mark() equip(burner) hold_with_both(burner, AHEAD) frames(150) check(since("so it is loaded as what has a magazine: its way out 0.00 -0.99 -0.10"), "how the flamethrower is loaded") shoot(burner) check(shut(), "an empty flamethrower")
-local TANK = cm(0, -4, 12) + V3(0, -0.99, -0.1) * 0.13 put_left(at_gun(burner, TANK)) frames(2) grab() check(heard(burner) == 0x8041, "its tank does not come out") away() to_belt() grab() put_left(at_gun(burner, TANK)) frames(6)
+local TANK = cm(0, -4, 12) + V3(0, -0.99, -0.1) * 0.13 put_left(at_gun(burner, TANK)) frames(2) grab() check(heard(burner) == 0x8041, "its tank does not come out") away() to_belt() grab() frames(30) as_the_other(burner, "_06", V3(0.02, 0, 0), "a tank in the hand") as_the_character("around a tank") put_left(at_gun(burner, TANK)) frames(6)
 check(burner.o.props.BulletNumber == 100 and heard(burner) == 0x8042 and not shut(), "with a tank in it, it does not work: %d", burner.o.props.BulletNumber) frames(30) home(burner, "_06", "the tank") away()
 
 ---------------------------------------------------------------- what the movements say, when it cannot be
@@ -389,7 +424,7 @@ local function press(b) sim.pad(b) frames(2) sim.pad(0) frames(1) end
 local function choose(name, way, k) sim.pad(6) frames(3) sim.pad(0, 0, 0, true) frames(3) W.to_option(press, "Hands and guns", name) for _ = 1, k or 1 do press(way) end press(0x2000) press(0x2000) frames(12) end
 -- From the belt: it goes in, with the one before in the gun, as in version 11; and nothing has to be pulled.
 local function kept_load() local v for i = lines_of, #lines do v = tonumber(lines[i]:match("@keep (%d+)")) or v end return v and v >> 26 & 3 end
-mark() choose("Reload", 0x20) check(since("the player chooses: load belt") and kept_load() == 2, "from the belt is not chosen, or kept") to_belt() grab() check(since("takes ammunition: there is room for 9"), "from the belt, there is none") put_left(at_gun(second, cm(3, 3, 2))) frames(8) sim.pad(0) frames(120) check(second.loads == 1 and second.o.props.BulletNumber == 12 and not shut() and not since("comes out"), "from the belt: %d", second.o.props.BulletNumber) away()
+mark() choose("Reload", 0x20, 2) check(since("the player chooses: load belt") and kept_load() == 2, "from the belt is not chosen, or kept") to_belt() grab() check(since("takes ammunition: there is room for 9"), "from the belt, there is none") put_left(at_gun(second, cm(3, 3, 2))) frames(8) sim.pad(0) frames(120) check(second.loads == 1 and second.o.props.BulletNumber == 12 and not shut() and not since("comes out"), "from the belt: %d", second.o.props.BulletNumber) away()
 put_left(at_gun(second, BUTT)) frames(2) grab() check(not since("comes out"), "from the belt, the magazine comes out") away() for _ = 1, 12 do shoot(second) end check(not shut(), "from the belt, the trigger does nothing with an empty gun")
 -- With Circle only.
 mark() choose("Reload", 0x20) check(since("the player chooses: load button") and kept_load() == 1, "with Circle only is not chosen, or kept") to_belt() grab() check(not since("takes ammunition") and sim.doing() & HOLD == 0, "with Circle only, there is ammunition at the belt") away() choose("Reload", 0x20) check(since("the player chooses: load parts") and kept_load() == 0 and shut(), "part by part again")

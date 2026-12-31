@@ -39,9 +39,9 @@ build/core.so: $(CORE_SRC:core/%.c=build/core/%.o) $(LUA_SRC:$(LUA)/%.c=build/co
 	$(LD) -shared -Bsymbolic -z norelro -z now -e core_frame -o $@ $^
 
 # The scripts go together: what is inside the game first, so that the lines of its messages are the ones of its file.
-build/scripts.lua: core/scene.lua core/menu.lua core/reload.lua core/hands.lua core/box.lua
+build/scripts.lua: core/scene.lua core/menu.lua core/reload.lua core/holster.lua core/hands.lua core/box.lua
 	@mkdir -p build
-	cat core/scene.lua core/menu.lua core/reload.lua core/hands.lua core/box.lua > $@
+	cat core/scene.lua core/menu.lua core/reload.lua core/holster.lua core/hands.lua core/box.lua > $@
 INSIDE := build/vr.so build/core.so build/scripts.lua
 BLOBS := -DVR_SO='"build/vr.so"' -DCORE_SO='"build/core.so"' -DSCENE='"build/scripts.lua"'
 re2vr.elf: src/loader.c src/plat_ps5.c src/bridge.S $(INSIDE) $(HEADERS)
@@ -67,6 +67,7 @@ scene-test: build/scene build/scripts.lua
 	build/scene $(TDB) build/scripts.lua tests/scene.lua person
 	build/scene $(TDB) build/scripts.lua tests/scene.lua hands
 	build/scene $(TDB) build/scripts.lua tests/scene.lua reload
+	build/scene $(TDB) build/scripts.lua tests/scene.lua holsters
 clean:
 	rm -rf *.elf build
 .PHONY: all test real-test scene-test clean

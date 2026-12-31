@@ -47,14 +47,14 @@ Siguen los de [REFramework](https://github.com/praydog/REFramework), el mod de V
 | Sense | En primera persona |
 |---|---|
 | **Gatillo derecho** | Disparar. El arma siempre está lista: no hace falta apuntar antes |
-| **Grip derecho** | Apuntar. Levantar el arma hasta los ojos también apunta |
-| **Mano izquierda cerca del arma** | La sostiene. Con el grip izquierdo apretado, no la suelta |
+| **Grip derecho** | Apuntar. Levantar el arma hasta los ojos también apunta. En la cadera derecha o sobre el hombro derecho, [guardar el arma](#guardar-el-arma) o sacarla |
+| **Mano izquierda en el arma** | Apoyala ahí y la sostiene. Con el grip izquierdo la agarra enseguida y no la suelta |
 | **Grip izquierdo** | En el arma o en el cinturón, para [recargar](#recargar). Con la mano arriba, el cuchillo, que corta al mover la derecha, o una granada, que se tira con el gatillo derecho |
 | **Gatillo izquierdo**, un toque | Linterna |
 | **Gatillo izquierdo** apretado + **stick izquierdo** | La cruceta: cambiar de arma |
 | **Stick izquierdo** / apretado | Caminar hacia donde mirás / correr |
 | **Stick derecho** / apretado | Girar / otro tipo de munición |
-| **Círculo** | Recargar, como en el juego |
+| **Círculo** | Recargar, como en el juego. Si elegiste recargar [solo a mano](#recargar), suelta el cargador |
 | **Cruz** / **Triángulo** | Acción / inventario |
 | **Options** / mantenido | Pausa / mapa |
 | **L3 + R3**, un toque | El menú del mod. En los menús del juego, centra la vista |
@@ -64,7 +64,14 @@ En tercera persona, o con el DualSense, cada botón hace lo del juego.
 
 ## Recargar
 
-Con la mano izquierda y su grip. Es lo que viene puesto; con **Recarga**, en el menú, podés elegir *Del cinturón*, que solo pide llevar la munición, o *Solo con Círculo*.
+Con la mano izquierda y su grip. Con **Recarga**, en el menú, elegís cómo:
+
+| Opción | Qué hace |
+|---|---|
+| *A mano o con Círculo* | La que viene puesta. Por partes, como abajo; Círculo hace todo solo, como en el juego |
+| *Solo a mano* | También por partes, y Círculo es el botón del cargador: cae. Lo que se abre, se abre y se cierra con él |
+| *Del cinturón* | Solo llevás la munición hasta el arma; el personaje hace el resto |
+| *Solo con Círculo* | Como en el juego |
 
 | Arma | Cómo |
 |---|---|
@@ -74,7 +81,18 @@ Con la mano izquierda y su grip. Es lo que viene puesto; con **Recarga**, en el 
 | **Lanzallamas y Spark Shot** | Como un cargador, sin corredera: sale el tanque y entra otro |
 | **Las demás** | Grip en el cinturón, y llevá la munición hasta el arma |
 
-Como en un arma de verdad, la corredera solo hace falta si no quedaba nada en la recámara. Un cargador que sacás no pierde sus balas.
+Como en un arma de verdad, la corredera solo hace falta si no quedaba nada en la recámara. Un cargador que sacás no pierde sus balas. Mientras el arma espera que la cargues, la mano izquierda no la agarra sola.
+
+## Guardar el arma
+
+Con la mano derecha y su grip, sin mirar: el control vibra cuando estás en el lugar.
+
+| Lugar | Qué va ahí |
+|---|---|
+| **La cadera derecha**, del otro lado de la munición | Pistolas, revólveres y magnum |
+| **Sobre el hombro derecho** | Escopetas, subfusiles y lanzadores |
+
+Con el arma en la mano, el grip la deja ahí. Sin nada, o con una del otro tipo, saca la última que tuviste. El cambio lo hace el juego, como con la cruceta. Con **Guardar el arma**, en el menú, se apaga.
 
 ## Si algo falla
 

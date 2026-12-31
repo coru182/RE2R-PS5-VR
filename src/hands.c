@@ -137,9 +137,10 @@ static int information(int handle, uint8_t *info) { /* with its controller aslee
  *   the right stick, pressed and let go   R1: another kind of bullets
  *   Options, held                         the touchpad: the map
  *   the left grip                         L1, unless that hand is on the gun or going for it. With it, the right one is only a fist: it does not aim
+ *   the right grip, at the hip or over the shoulder   nothing for the game: the scripts put the gun away, or take one out
  * And with the hands of the player, as in REFramework, the VR mod of the PC:
  *   the right trigger                     shoots; if the character was not aiming, it does first
- *   Circle                                reloads, as Square does
+ *   Circle                                reloads, as Square does, unless the player does that only by hand: then the scripts take the magazine out
  *   the left trigger, held                the left stick is the four directions: the weapons
  *   the left trigger, pressed and let go  the flashlight */
 static uint32_t direction(int x, int y, int far) {
@@ -189,7 +190,7 @@ static void give(uint64_t t) {
     static uint32_t old, tapped; /* held since before the game went from a menu to playing, or back: it was for the other one */
     static uint64_t stick_at, options_at, tapped_at, lamp_at, shot_at, grip_at;
     static uint8_t deepest;
-    static bool stick_used, lamp_used, grips, pulled[2];
+    static bool stick_used, lamp_used, grips, pulled[2], squeezes, puts_away; /* the right grip: pressed; and pressed where a gun is put away, it goes on being for that until it is let go */
     const uint32_t doing = t - B->link.did < SILENT_US ? B->link.doing : 0;
     uint32_t raw = side[LEFT].buttons | side[RIGHT].buttons, b;
     uint8_t lx = side[LEFT].x, ly = side[LEFT].y, rx = side[RIGHT].x, ry = side[RIGHT].y, trigger[2] = {side[LEFT].trigger, side[RIGHT].trigger};
@@ -225,11 +226,13 @@ static void give(uint64_t t) {
         grip_at = t;
     }
     const bool other = left_grip(t, raw & L1, doing);
+    puts_away = playing && raw & R1 && (puts_away || (doing & DO_HOLSTER && !squeezes));
+    squeezes = raw & R1;
     if (playing) {
         b = (b & ~(R1 | R3 | OPTIONS | L1)) | (other ? L1 : 0);
         const uint32_t gun = other ? 0 : doing & (DO_GUN | DO_AIM | DO_READY); /* with a knife or something to throw in the hand, the trigger is for that */
         const bool shut = gun && doing & DO_SHUT;
-        bool aims = (raw & R1 && !other) || gun & DO_AIM;
+        bool aims = (raw & R1 && !other && !puts_away) || gun & DO_AIM;
         if (raw & OPTIONS) {
             if (!options_at)
                 options_at = t;
@@ -247,7 +250,7 @@ static void give(uint64_t t) {
         if (doing & DO_HANDS) {
             ry = STILL; /* the head looks up and down */
             if (raw & CIRCLE)
-                b = (b & ~CIRCLE) | SQUARE;
+                b = (b & ~CIRCLE) | (doing & DO_LOAD ? 0 : SQUARE);
             if (pulls[LEFT]) {
                 const uint32_t way = direction(lx - STILL, ly - STILL, FARTHER);
                 if (!lamp_at) {

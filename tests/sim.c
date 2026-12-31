@@ -470,6 +470,15 @@ static const struct Step {
     {"both kinds", 300, 0, {{0, 128, 0, 0}, {DS_CROSS, 128, 128, 0}}, DO_PLAY, 0, DS_CROSS | DS_TRIANGLE, {128, 0, 255, 128}, {90, 0}, 2, 0, 0},
     {"with its hands", 300, 0, {STILL_, {DS_R1, 128, 0, 0}}, DO_PLAY | DO_HANDS | DO_GUN, 0, DS_L2, {128, 128, 128, 128}, {255, 0}, 0, 0, 0},
     {"it lets go of it", 300, 0, {STILL_, STILL_}, DO_PLAY | DO_HANDS | DO_GUN, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"the right hand, where a gun is put away", 200, 0, {STILL_, STILL_}, DO_PLAY | DO_HANDS | DO_GUN | DO_HOLSTER, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"its grip, there", 200, 0, {STILL_, {DS_R1, 128, 128, 0}}, DO_PLAY | DO_HANDS | DO_GUN | DO_HOLSTER, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"and with the other gun, already out of there", 200, 0, {STILL_, {DS_R1, 128, 128, 0}}, DO_PLAY | DO_HANDS | DO_GUN, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0}, /* it goes on being for that */
+    {"it lets go of that", 200, 0, {STILL_, STILL_}, DO_PLAY | DO_HANDS | DO_GUN, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"the grip again, to aim", 200, 0, {STILL_, {DS_R1, 128, 128, 0}}, DO_PLAY | DO_HANDS | DO_GUN, 0, DS_L2, {128, 128, 128, 128}, {255, 0}, 0, 0, 0},
+    {"it aims with the gun at the shoulder", 200, 0, {STILL_, {DS_R1, 128, 128, 0}}, DO_PLAY | DO_HANDS | DO_GUN | DO_HOLSTER, 0, DS_L2, {128, 128, 128, 128}, {255, 0}, 0, 0, 0},
+    {"it does not aim any more", 200, 0, {STILL_, STILL_}, DO_PLAY | DO_HANDS | DO_GUN | DO_HOLSTER, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"it reloads only by hand", 200, 0, {STILL_, {DS_CIRCLE, 128, 128, 0}}, DO_PLAY | DO_HANDS | DO_GUN | DO_LOAD, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0}, /* the scripts do it */
+    {"and lets go of the button", 200, 0, {STILL_, STILL_}, DO_PLAY | DO_HANDS | DO_GUN | DO_LOAD, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
     {"it holds it as if it aimed", 300, 0, {STILL_, STILL_}, DO_PLAY | DO_HANDS | DO_GUN | DO_AIM, 0, DS_L2, {128, 128, 128, 128}, {255, 0}, 0, 0, 0},
     {"reloads", 300, 0, {STILL_, {DS_CIRCLE, 128, 128, 0}}, DO_PLAY | DO_HANDS | DO_GUN, 0, DS_SQUARE, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
     {"the flashlight", 400, 1, {{0, 128, 128, 250}, STILL_}, DO_PLAY | DO_HANDS | DO_GUN, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 1},

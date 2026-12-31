@@ -30,7 +30,7 @@
 
 #define NAME "re2vr"
 #define VERSION "0.1.0-alpha"
-#define BUILD "13"
+#define BUILD "14"
 #define FIRST_FRAMES 60 /* once the game has drawn these, all that is needed from it is in place */
 #ifndef QUIET_S
 #define QUIET_S 60
@@ -433,7 +433,7 @@ static void drain(Log *l, uint32_t to) {
                 keep(l->line + 6);
             else if (l->line[0] == '@') { /* for the player */
                 const struct { const char *what, *text; } known[] = {{"rays", T_RAYS}, {"screen", T_ONLY_SCREEN}, {"headset", T_TURN_ON}, {"slow", T_SLOW}, {"first", T_FIRST}, {"third", T_THIRD}, {"hands", T_HANDS}, {"box", T_BOX}, {"nobox", T_NO_BOX},
-                    {"eject", T_EJECT}, {"magazine", T_MAGAZINE}, {"slide", T_SLIDE}, {"pump", T_PUMP}, {"shells", T_SHELLS}, {"open", T_OPEN}, {"close", T_CLOSE}, {"marked", T_NOTED}};
+                    {"eject", T_EJECT}, {"release", T_RELEASE}, {"magazine", T_MAGAZINE}, {"slide", T_SLIDE}, {"pump", T_PUMP}, {"shells", T_SHELLS}, {"open", T_OPEN}, {"close", T_CLOSE}, {"marked", T_NOTED}};
                 const char *const ways[] = {T_WAYS};
                 const char *text = l->line + 1;
                 const unsigned way = strncmp(text, "way ", 4) ? 0 : (unsigned)text[4] - '0';

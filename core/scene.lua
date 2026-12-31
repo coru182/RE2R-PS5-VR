@@ -17,10 +17,11 @@ local S = { calm = 0, hide = 0, blink = 0, way = 1, split = false, off = false, 
 local main, second                       -- the game's camera and ours: go, cam, out, joint
 -- What the player chooses. up and front: of the eyes, in centimetres. blend: one of BLENDS. hands: the player's, not the game's. tilt: of
 -- what they hold, in degrees. walk: to where the player looks. raise: the character aims when the gun goes up. torch: the flashlight goes
--- along where the hand points, not as the character holds it. load: "parts", the gun by its parts; "belt", the left hand takes ammunition from
--- the belt to the gun and that is all; "button", neither. turn: degrees that the right stick turns at once, 0 if it does it little by little.
--- cross: the crosshair is seen. buzz: how much the controllers move, 2 all, 1 half, 0 nothing
-local CHOICE = { first = true, up = 0, front = 0, blend = 1, hands = true, tilt = 0, walk = true, raise = true, torch = false, load = "parts", turn = 0, cross = true, buzz = 2, crisp = true }
+-- along where the hand points, not as the character holds it. load: "parts", the gun by its parts, or with the button, and then the game does it;
+-- "manual", only by its parts: the button takes the magazine out; "belt", the left hand takes ammunition from the belt to the gun and that is all;
+-- "button", nothing but it. holster: the guns are put away at the hip and over the shoulder. turn: degrees that the right stick turns at once, 0
+-- if it does it little by little. cross: the crosshair is seen. buzz: how much the controllers move, 2 all, 1 half, 0 nothing
+local CHOICE = { first = true, up = 0, front = 0, blend = 1, hands = true, tilt = 0, walk = true, raise = true, torch = false, load = "parts", holster = true, turn = 0, cross = true, buzz = 2, crisp = true }
 __vr = S
 
 ---------------------------------------------------------------- tools
@@ -493,10 +494,10 @@ local function classify(a)
     local g = sdk.to_managed_object(sdk.to_ptr(a))
     local go = g and g:call("get_GameObject")
     if not go then return end
-    local what, mesh, list = nil, false, {}
+    local what, by, mesh, list = nil, nil, false, {}
     for _, x in ipairs(parts(go)) do
         local name = x:get_type_definition():get_full_name()
-        what = what or name:match("^app%.ropeway%.gui%.(%w+)$")
+        if not what then what, by = name:match("^app%.ropeway%.gui%.(%w+)$"), x end
         mesh = mesh or name == RENDER .. "Mesh"
         list[#list + 1] = name:gsub("^app%.ropeway%.", "")
     end
@@ -504,6 +505,7 @@ local function classify(a)
     if mesh then how = vr.LEAVE
     elseif menu and menu.address() == a then how, far, size = vr.MENU, MENU_FAR, MENU_SIZE
     elseif HIDDEN[what] then how = vr.HIDE
+    elseif what == "ShortcutBehavior" then how, guis.weapons = vr.GAZE, { o = by:add_ref(), go = go:add_ref(), x = 960, y = 386 }
     elseif what == "ReticleBehavior" then how, far, size = vr.THING, aim, 1 guis.reticles[a] = how
     elseif ON_THINGS[what] then how, far, size = vr.THING, ICON_FAR, 1 guis.icons[a] = { go = go:add_ref(), place = go:call("get_Transform"):add_ref() } end
     vr.gui(a, how, far, size)
@@ -516,7 +518,7 @@ local function classify(a)
 end
 local function forget()
     vr.forget()
-    guis.known, guis.reticles, guis.icons = 0, {}, {}
+    guis.known, guis.reticles, guis.icons, guis.weapons = 0, {}, {}, nil
 end
 -- What the game draws over something of the scene goes where that is, so both eyes see it there. Seen from the eyes of the character it
 -- is closer than for the game's camera: it is made smaller around that point, to look as big as the game wants.
@@ -565,6 +567,43 @@ local function reticle(pos, turn, eye, wide, high)
     local far = hit and (hit - pos):dot(turn * FRONT) or 10
     aim = aim + (max(0.7, min(20, far)) - aim) * 0.3
     for a in pairs(guis.reticles) do over(a, aim, pos + turn * FRONT * aim, pos, eye) end
+end
+
+-- The weapons of the four directions, while the player changes from one to another: in the middle of where they look, wherever that is. It goes
+-- there by itself, a bit after the head.
+local LAGS, FOLLOWS = 10, 0.25           -- degrees that it can be behind, and seconds that it takes
+local AS_WIDE, AS_HIGH = 0.7646, 0.43    -- tangents: what the game's camera sees most of the time. It is less when the character aims, and this stays as big
+local function middle_of(w) -- of the four that are seen, in pixels of 1920 by 1080
+    for _, k in ipairs({ "PanelMain", "PanelSub" }) do
+        local panel, at = w.o:get_field(k), {}
+        if panel and panel:call("get_ActualVisible") == true then
+            for i, side in ipairs({ "Left", "Right", "Top", "Bottom" }) do
+                local slot = w.o:get_field(k .. "Slot" .. side)
+                at[i] = slot and slot:call("get_GlobalPosition")
+                if not at[i] then return nil end
+            end
+            local x, y, wide, high = (at[1].x + at[2].x) / 2, (at[3].y + at[4].y) / 2, abs(at[1].x - at[2].x), abs(at[3].y - at[4].y)
+            if wide > 50 and wide < 800 and high > 50 and high < 800 and x > 200 and x < 1720 and y > 100 and y < 980 then return x, y end
+            return nil
+        end
+    end
+end
+local function weapons(v)
+    local w = guis.weapons
+    if not w then return end
+    if n % 10 == 0 then
+        if not valid(w.go) then guis.weapons = nil return end
+        local x, y = middle_of(w)
+        if x and abs(x - w.x) + abs(y - w.y) > 25 then -- the one that is chosen can move a bit
+            w.x, w.y, w.told = x, y, (w.told or 0) + 1
+            if w.told <= 5 then note("the middle of the weapons to choose from is at %.0f %.0f", x, y) end
+        end
+    end
+    local to = vr.facing(v.faced * Vector3f.new(0, 0, 1), Vector3f.new(0, 4, 0) + v.faced * Vector3f.new(0, 1, 0)) -- almost without leaning to a side
+    local off = w.turn and deg(2 * math.acos(min(1, abs((w.turn:inverse() * to).w)))) or 180
+    w.turn = off > 90 and to or w.turn:slerp(to, max(min(1, S.every / 1e6 / FOLLOWS), (off - LAGS) / max(off, 0.01))):normalized()
+    local q, far = v.face * w.turn, HUD_FAR * HUD_SIZE
+    vr.panel(vr.GAZE, v.at - q * Vector3f.new((w.x / 960 - 1) * AS_WIDE * far, (1 - w.y / 540) * AS_HIGH * far, 0), q, AS_WIDE, AS_HIGH)
 end
 
 ---------------------------------------------------------------- the eyes of the character
@@ -810,6 +849,7 @@ local function look(count) -- both cameras go to the player's eyes, just before 
     if S.eyes then vr.panel(vr.PANEL, v.from, v.face, wide, high) else vr.panel(vr.PANEL, pos, turn, wide, high) end
     reticle(pos, turn, at, wide, high)
     icons(pos, turn, at)
+    try("the weapons to choose from", weapons, v)
     if menu and menu.open then -- where the player was looking when it opened
         S.board = S.board or { at = v.moved, yaw = yaw_of(v.faced, 0) }
         vr.panel(vr.MENU, v.from + v.face * S.board.at, around_y(v.yaw + S.board.yaw), 0.83, 0.467)
@@ -857,19 +897,20 @@ local function remember() -- for when the game is opened another time: the loade
         note("the player reads %s", c.spanish and "Spanish" or "English")
     end
     log.info("@keep " .. (1 | (c.first and 0 or 2) | c.blend << 2 | (c.up + 64) << 4 | (c.front + 64) << 11 | (c.hands and 0 or 1) << 18 | (c.walk and 0 or 1) << 19 | (c.tilt // 5 & 15) << 20 | (c.raise and 0 or 1) << 24 | (c.torch and 1 or 0) << 25
-        | (c.load == "button" and 1 or 0) << 26 | (c.load == "belt" and 1 or 0) << 27 | (S.reads or 0) << 28 | (c.turn // 15 + 1) // 2 << 30 | (c.cross and 0 or 1) << 32 | (2 - c.buzz) << 33 | (c.crisp and 0 or 1) << 35 | (c.spanish and 2 or 1) << 36))
+        | ({ parts = 0, button = 1, belt = 2, manual = 3 })[c.load] << 26 | (S.reads or 0) << 28 | (c.turn // 15 + 1) // 2 << 30 | (c.cross and 0 or 1) << 32 | (2 - c.buzz) << 33 | (c.crisp and 0 or 1) << 35 | (c.spanish and 2 or 1) << 36
+        | (c.holster and 0 or 1) << 38))
 end
 local function remind(v)
     local b, up, front, tilt = v >> 2 & 3, (v >> 4 & 127) - 64, (v >> 11 & 127) - 64, ((v >> 20 & 15 ~ 8) - 8) * 5
     local turn, buzz = ({ [0] = 0, 30, 45 })[v >> 30 & 3], 2 - (v >> 33 & 3)
-    if v & 1 == 0 or v >> 36 > 2 or not BLENDS[b] or abs(up) > 30 or abs(front) > 30 or abs(tilt) > 30 or not turn or buzz < 0 then return end
+    if v & 1 == 0 or v >> 36 & 3 > 2 or v >> 39 ~= 0 or not BLENDS[b] or abs(up) > 30 or abs(front) > 30 or abs(tilt) > 30 or not turn or buzz < 0 then return end
     local c = CHOICE
     c.first, c.blend, c.up, c.front, c.hands, c.walk, c.tilt, c.raise, c.torch = v & 2 == 0, b, up, front, v >> 18 & 1 == 0, v >> 19 & 1 == 0, tilt, v >> 24 & 1 == 0, v >> 25 & 1 == 1
-    c.load, c.turn, c.cross, c.buzz, S.reads = v >> 26 & 1 == 1 and "button" or v >> 27 & 1 == 1 and "belt" or "parts", turn, v >> 32 & 1 == 0, buzz, v >> 28 & 3
-    c.crisp, c.spanish = v >> 35 & 1 == 0, ({ false, true })[v >> 36]
-    note("chosen another time: %s, eyes %+d and %+d cm, blend %d, hands %s at %+d degrees, aims %s, walks to %s, flashlight %s, loads by %s, turns %s, crosshair %s, vibration %d, %s", c.first and "first person" or "third person", up, front, b,
+    c.load, c.turn, c.cross, c.buzz, S.reads = ({ [0] = "parts", "button", "belt", "manual" })[v >> 26 & 3], turn, v >> 32 & 1 == 0, buzz, v >> 28 & 3
+    c.crisp, c.spanish, c.holster = v >> 35 & 1 == 0, ({ false, true })[v >> 36 & 3], v >> 38 & 1 == 0
+    note("chosen another time: %s, eyes %+d and %+d cm, blend %d, hands %s at %+d degrees, aims %s, walks to %s, flashlight %s, loads by %s, turns %s, crosshair %s, vibration %d, %s, %s", c.first and "first person" or "third person", up, front, b,
         c.hands and "of the player" or "of the game", tilt, c.raise and "with the gun up" or "with a button", c.walk and "where the player looks" or "the front", c.torch and "along the hand" or "as it is held", "the " .. c.load,
-        turn == 0 and "little by little" or turn .. " degrees at once", c.cross and "on" or "off", buzz, c.crisp and "sharper than the game" or "as sharp as in the game")
+        turn == 0 and "little by little" or turn .. " degrees at once", c.cross and "on" or "off", buzz, c.crisp and "sharper than the game" or "as sharp as in the game", c.holster and "guns are put away on the body" or "guns are not put away on the body")
 end
 local function mark() -- the player says that something is wrong: how everything is at that moment, for whoever reads the report
     S.marks = (S.marks or 0) + 1
@@ -921,9 +962,12 @@ local function options()
             choice("hands", T("Hands", "Manos"), T("Yours: with the Sense controllers, in first person, the arms go where your hands are and the gun shoots where you point it.",
                 "Las tuyas: con los controles Sense, en primera persona, los brazos van con tus manos y el arma tira a donde apuntás."),
                 { values = { { true, T("Yours", "Las tuyas") }, { false, T("The game's", "Las del juego") } } }, function() if S.hands then S.hands.leave() end end),
-            choice("load", T("Reload", "Recarga"), T("Part by part: as a real gun, see How to reload. From the belt: only take the ammunition to the gun. Circle always reloads.",
-                "Por partes: como un arma de verdad, mirá Cómo recargar. Del cinturón: solo llevás la munición hasta el arma. Círculo recarga siempre."),
-                { values = { { "parts", T("Part by part", "Por partes") }, { "belt", T("From the belt", "Del cinturón") }, { "button", T("Only with Circle", "Solo con Círculo") } } }),
+            choice("load", T("Reload", "Recarga"), T("By hand: part by part, see How to reload. Only by hand: Circle drops the magazine. From the belt: only take the ammunition to the gun.",
+                "A mano: por partes, mirá Cómo recargar. Solo a mano: Círculo suelta el cargador. Del cinturón: solo llevás la munición hasta el arma."),
+                { values = { { "parts", T("By hand or with Circle", "A mano o con Círculo") }, { "manual", T("Only by hand", "Solo a mano") }, { "belt", T("From the belt", "Del cinturón") }, { "button", T("Only with Circle", "Solo con Círculo") } } }),
+            choice("holster", T("Put the gun away", "Guardar el arma"), T("With the right grip: a short gun at your right hip, a long one over your right shoulder. There, and the same way, you take it out.",
+                "Con el grip derecho: un arma corta en la cadera derecha, una larga sobre el hombro derecho. Ahí mismo, y de la misma forma, la sacás."),
+                { values = { { true, T("At the hip or shoulder", "En la cadera o el hombro") }, { false, T("No", "No") } } }),
             choice("raise", T("Aim", "Apuntar"), T("By yourself: with the gun in front of your eyes the character aims, without any button. It walks slowly while it does.", "Al levantarla: con el arma a la altura de los ojos el personaje apunta sin tocar nada. Mientras apunta, camina despacio."),
                 { values = { { true, T("Raising the gun", "Al levantar el arma") }, { false, T("With the button", "Con el botón") } } }),
             choice("tilt", T("Gun angle", "Ángulo del arma"), T("Higher or lower than where your hand points, for the gun to be where you feel it.", "Más arriba o más abajo que tu mano, para que el arma quede donde la sentís."), { low = -30, high = 30, by = 5, unit = T(" degrees", " grados") }),
@@ -935,7 +979,8 @@ local function options()
         { T("Sense buttons", "Botones de los Sense"), help = T("What each one does while you play in first person with your hands.", "Qué hace cada uno mientras jugás en primera persona con tus manos."), page = {
             { T("Right trigger", "Gatillo derecho"), T("Shoot: the character aims by itself", "Disparar: el personaje apunta solo") },
             { T("Right grip", "Grip derecho"), T("Aim", "Apuntar") },
-            { T("Circle", "Círculo"), T("Reload", "Recargar") },
+            { T("Right grip at your hip or shoulder", "Grip derecho en la cadera o el hombro"), T("Put the gun away, or take it out", "Guardar el arma, o sacarla") },
+            { T("Circle", "Círculo"), T("Reload. If only by hand: magazine out", "Recargar. Si es solo a mano: soltar el cargador") },
             { T("R3, a tap", "R3, un toque"), T("Change ammunition", "Cambiar la munición") },
             { T("Left trigger, a tap", "Gatillo izquierdo, un toque"), T("Flashlight", "Linterna") },
             { T("Left trigger + left stick", "Gatillo izquierdo + stick izquierdo"), T("Change weapon", "Cambiar de arma") },
@@ -957,7 +1002,8 @@ local function options()
             { T("2", "2"), T("Grip at your belt, and take the rounds to it", "Grip en el cinturón, y llevá las balas hasta ahí") },
             { T("3", "3"), T("Grip again, or a flick of the wrist: it closes", "Grip otra vez, o sacudir la muñeca: se cierra") },
             { T("The rest", "Las demás"), T("Grip at your belt, and take it to the gun", "Grip en el cinturón, y llevá la munición al arma") },
-            { T("Always", "Siempre"), T("Circle reloads as in the game", "Círculo recarga como en el juego") } } },
+            { T("Circle", "Círculo"), T("All of it, as in the game", "Todo eso solo, como en el juego") },
+            { T("Circle, if only by hand", "Círculo, si es solo a mano"), T("The magazine falls, or the gun opens", "Cae el cargador, o se abre el arma") } } },
         { T("Fill the item box", "Llenar el baúl"), help = T("X: guns, ammunition, knives, grenades and medicine to try. Open any item box to take them. If you save the game, they stay in it.",
             "X: armas, balas, cuchillos, granadas y curas para probar. Abrí cualquier baúl para sacarlas. Si guardás la partida, quedan ahí."), act = function() log.info(try("item box", fill_box) and "@box" or "@nobox") end },
         group(T("Something is wrong?", "¿Algo anda mal?"), T("Tell what failed: mark the moment, and then send the report.", "Avisá qué falló: marcá el momento y después mandá el informe."), {

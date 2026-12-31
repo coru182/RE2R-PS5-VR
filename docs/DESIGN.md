@@ -236,7 +236,9 @@ Seen on a PS5 Pro with 14.23 (version 7): both first and third person work.
   what it bends around from how the character is made, or from how its animations bend it, and the forearm takes half of the
   turn of the hand. Which way the fingers and the thumb point is measured in the skeleton, so nothing depends on the axes of
   one character. It is measured in the knuckles: the fingers are made bent, and version 8, which looked at their tips, turned
-  the hand on its side.
+  the hand on its side. The side of the thumb goes from the knuckle of the last finger that there is to the one of the index finger. The joints are called
+  `thumb_`, `index_`, `middle_`, `ring_` and `little_`; up to build 13 the scripts asked for a `pinky` that no character has, and
+  used a guess that was 61 degrees off, in both hands: the gun has its own way of being held, so it only showed in everything else.
 - **The body** hangs from the joint `COG`. It goes under the player's head, up to 80 cm to the sides, 20 up and 40 down, and its
   chest goes after the head when it turns more than 40 degrees, or slowly.
 - **The gun.** The game has five ways of deciding where a bullet goes (`FireBulletParam.FireBulletType`): from the camera, which is
@@ -262,8 +264,10 @@ Seen on a PS5 Pro with 14.23 (version 7): both first and third person work.
   hook that function (`sdk.hook`): before it, the gun goes where it was last seen, and after it, back to where the game had it.
 - **Two hands.** Where the left hand goes on each gun, and how its fingers are, is learnt from the game when it aims. If the
   player brings that hand to a gun that has not been aimed yet, the character aims for that. From then on the hand takes the gun
-  within 18 cm of that place, aiming or not, and lets go at 27, or at 60 with its grip pressed. Guns whose grip for the left hand
-  is more than 20 cm ahead go from one hand to the other.
+  within 18 cm of that place, aiming or not, and lets go at 27, or at 60 with its grip pressed. Without the grip it has to rest there for
+  0.2 s, slower than 0.3 m/s: a pistol is held a few centimetres from its magazine, and a hand that went for that one got hold of
+  the gun. While the gun waits to be loaded, only the grip does it. Guns whose grip for the left hand is more than 20 cm ahead go
+  from one hand to the other.
 - **Aiming.** With the gun less than 28 cm under the eyes and along the look, the character aims, as if the button was pressed.
 - **Ammunition by hand.** REFramework does not have it for RE2, so this is our own. The left grip, closed between 46 and 85 cm under the
   eyes and up to 35 cm away from them, takes ammunition if there is room in the gun (`Gun.getReloadableBulletNumber`, which counts what the
@@ -330,6 +334,28 @@ knife went away in some positions.
 - **What is in the hand.** Version 10 looked at how far a gun is from the wrist and which way it points to know if it is held. The rocket
   launcher rests on the shoulder, so it was taken as put away. The game says it: a thing that is put away hangs from a joint of the body
   (`Implement.get_AttachJoint`), and one in the hand hangs from the arm or from below it.
+- **How the left hand has something.** One hand is the other one in a mirror, and so are the axes of their joints. The game says how the right one
+  has the butt of a gun: where that is in its wrist, and how each finger is bent. Seen in a mirror (x of each turn as it is, y and z the other way
+  around; the signs are looked for in the skeleton, not assumed) that is a left hand with something as thick in the fist. The middle of a
+  magazine goes where the origin of the gun is in the right hand, turned as the gun. A shell goes on its end, its front out of the side of
+  the thumb. Around a tank the fingers are the ones of the hand that holds the gun, more open. Build 13 put all of it over the bones of the
+  palm, with the wrong side of the thumb and the hand open.
+- **The slide** is wide: a hand can take it anywhere from its middle to its back end (where the hammer is, if there is one), at the height of the
+  barrel, which goes through the middle of it. It takes it where it is along that line, so nothing jumps, and the palm goes on top, leaning up to 35 degrees to
+  how the player has it. The bones of a palm are 2.8 cm from what it closes around.
+- **The parts can be made again.** Coming back from the item box the game gives the same gun other joints, and the ones of before say
+  nothing or raise an exception. Each frame asks whether they are still there (`via.Joint.get_Valid`), and looks for them again by their name.
+- **Only by hand.** The scripts say so (`DO_LOAD`), and Circle is not Square any more: it is read by them, and takes the magazine out, or
+  opens and closes what opens. With a gun that they do not load by its parts it is the game's.
+- **Where the guns are put away** (`core/holster.lua`): two boxes in the axes of the chest, from the eyes: at the right hip, opposite
+  the belt of the left hand, and over the right shoulder. The headset does not see a hand behind the head, so there the last
+  place where it was seen counts, for two seconds and with some margin. While the hand is in one, its grip does not aim (`DO_HOLSTER`), and once pressed
+  there it goes on being for that until it is let go. The change is the game's: `survivor.Inventory.unequipSlot` and `equipSlot`, what
+  the directional buttons end up calling, only when it lets the player change (`PlayerCondition.get_EnabledUpdateShortcut`). What is taken
+  out is the last one of that kind that the hand had, found again by its type if it is in another place of the inventory; then one of the four directions; then any.
+- **The weapons of the four directions** (`GUI_Shortcut`) are at the right of the picture, up, which in a headset is outside of what is seen
+  without turning the eyes. That interface has its own panel: the middle of the four (`ShortcutBehavior`, `PanelMain`, in pixels of the layout) goes to the
+  middle of where the player looks, and follows the head from 10 degrees behind.
 - **Stutters.** With the pace of version 11, 900 of 900 pictures were in time in every ten seconds of quiet play. The ones that were lost came with a
   long frame of the game itself: a menu that opens, a change of camera, an explosion. After each of them the clock of the pace started again
   from that moment, out of step with the headset, took up to half a second to get back, and the game's own clock jumped by a quarter of a frame meanwhile.
@@ -349,7 +375,12 @@ knife went away in some positions.
 - **The loader never waits for whoever sent it.** Its output goes to the program that sent the payload. If that one stays connected without
   reading, writing to it stops the loader, and with it the report and the messages: seen once, for almost seven minutes.
 
-Not seen on a console yet: all of this stage.
+Seen on a PS5 Pro with 14.23, with build 13: magazines go out and in with a pistol, the magnum and a submachine gun, shells go in one by one and the shotgun
+is pumped by hand and shoots after it, the rocket launcher shoots where it points, and the headset starts with HDR on in the console. The
+left hand had things turned and out of the fist, took hold of the gun when it went to load it, and the weapons to choose from were
+hard to see. The animations of the guns have no sounds: parts click.
+
+Not seen on a console yet: what build 14 changes of that, the holsters, loading only by hand, and guns that open.
 
 ## A block of video memory, given back twice
 
@@ -363,8 +394,8 @@ Exit codes: 10 it was shown; 8 the game crashed; 11 the libraries do not see a P
 
 ## Open questions, in order
 
-1. **Whether each gun loads by its parts** as it should: which joints a revolver or a grenade launcher opens, how a magazine looks in the hand,
-   and whether a shotgun shoots after the pump. The report says how each gun moves and what was done with it.
+1. **Whether each gun loads by its parts** as it should: which joints a revolver or a grenade launcher opens, and how each kind of magazine looks in
+   the hand. The report says how each gun moves and what was done with it. And where the sounds of a reload are: not in the animations of the gun.
 2. **Whether a standard PS5 keeps the pace**, and how small the picture gets there.
 3. **Other firmware.** The record of the process is found by its contents and the libraries by their names, so nothing else is known to depend on it.
 4. **What happens when the gun goes through a wall**: the shot would leave from behind it.

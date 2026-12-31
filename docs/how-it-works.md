@@ -10,7 +10,7 @@ flowchart LR
   subgraph G["Game process"]
     B["bridge.S<br/>called once per frame"] --> V["Headset's module<br/>vr.c, headset.c, pace.c, hands.c"]
     B --> C["Script core<br/>core/, Lua 5.4"]
-    C --> S["Scripts<br/>scene, menu, hands, reload"]
+    C --> S["Scripts<br/>scene, menu, hands, reload, holster"]
     S <--> E["RE Engine"]
     V <--> H["libSceHmd2<br/>libSceVrTracker2"]
     V <-- "where the head and the hands are,<br/>which picture is of which head" --> C
@@ -54,7 +54,7 @@ The rest of the time the game does not know: it moves the character, plays its a
 
 ## 6. Reloading
 
-All the guns of the game name their parts the same way: slide, trigger, magazine. Where each part goes, when, and with which sound is in the animation that the game plays when the character reloads. The scripts read those animations a few samples per frame, the first time that each gun is in the hand, and from then on move the parts with the hand of the player. The bullets go in with the game's own function, so what it counts is what there is.
+All the guns of the game name their parts the same way: slide, trigger, magazine. Where each part goes, and when, is in the animation that the game plays when the character reloads. The scripts read those animations a few samples per frame, the first time that each gun is in the hand, and from then on move the parts with the hand of the player. The bullets go in with the game's own function, so what it counts is what there is.
 
 ## 7. Safety
 
