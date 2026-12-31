@@ -69,6 +69,7 @@ typedef struct {
     uint64_t built;          /* when, in microseconds */
 } Shot;
 enum { N_SHOTS = 16 };
+enum { EYES_OFF, EYES_ON, EYES_NONE }; /* none: it cannot be known here */
 enum { LEFT, RIGHT };
 typedef struct { float pos[3], turn[4]; } Place; /* in the room: x right, y up, z backwards; the turn is x, y, z, w */
 /* What the player is doing: the buttons of the Sense controllers depend on it. */
@@ -105,7 +106,11 @@ typedef struct {
     float fov[4], gap;
     volatile uint32_t every;  /* microseconds between two of the pictures that it asks the game for */
     volatile uint32_t gpu;    /* microseconds that the GPU needs for one */
+    volatile uint32_t eyes;   /* EYES_*: whether it says where the player looks */
+    volatile uint64_t gaze;   /* and where: two floats, how far to the right and up of straight ahead of the head, as tangents */
+    volatile uint64_t gazed;  /* when both eyes were last seen, in microseconds */
     /* from the scripts */
+    volatile uint64_t follow; /* the last time they wanted to know that. The eyes are not looked at if nobody asks */
     volatile uint32_t slow;   /* the game cannot make one for each refresh: one for each two, at 120 Hz */
     volatile uint32_t listen; /* set in every frame: that tap is for them, to open their menu */
     volatile uint32_t recentre; /* moves every time the view has to be centred */
@@ -186,18 +191,25 @@ typedef struct { uint64_t size, align; } SizeAlign;
     X(int, TRACKER, sceVrTracker2UnregisterDevice, (int handle))                                                \
     X(int, TRACKER, sceVrTracker2GetResult, (const void *param, void *result))
 
+/* And where the player looks, which it can go without. Their names and what they take: VIVR and botw-bettervr-ps5. */
+#define GAZE_FUNCS(X)                                                                                           \
+    X(int, HMD2, sceHmd2InternalGazeStart, (void))                                                              \
+    X(int, HMD2, sceHmd2InternalGazeStop, (void))                                                               \
+    X(int, HMD2, sceHmd2GazeGetResult, (const void *param, void *result))
+
 enum { LIB_KERNEL, LIB_SYSMODULE, LIB_USER, LIB_PAD, LIB_VIDEO, LIB_HMD2, LIB_TRACKER };
 typedef struct {
 #define X(ret, lib, name, args) ret(*name) args;
     SYSTEM_FUNCS(X)
     EXTRA_FUNCS(X)
     VR_FUNCS(X)
+    GAZE_FUNCS(X)
 #undef X
 } Funcs;
 #define X(ret, lib, name, args) +1
-enum { N_SYSTEM = 0 SYSTEM_FUNCS(X), N_EXTRA = 0 EXTRA_FUNCS(X), N_VR = 0 VR_FUNCS(X), FIRST_VR = N_SYSTEM + N_EXTRA };
+enum { N_SYSTEM = 0 SYSTEM_FUNCS(X), N_EXTRA = 0 EXTRA_FUNCS(X), N_VR = 0 VR_FUNCS(X), N_GAZE = 0 GAZE_FUNCS(X), FIRST_VR = N_SYSTEM + N_EXTRA };
 #undef X
-_Static_assert(sizeof(Funcs) == 8 * (FIRST_VR + N_VR), "Funcs");
+_Static_assert(sizeof(Funcs) == 8 * (FIRST_VR + N_VR + N_GAZE), "Funcs");
 
 typedef struct {
     uint64_t magic;

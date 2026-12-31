@@ -97,6 +97,16 @@ Con la mano derecha y su grip, sin mirar: el control vibra cuando estás en el l
 
 Con el arma en la mano, el grip la deja ahí. Sin nada, o con una del otro tipo, saca la última que tuviste. El cambio lo hace el juego, como con la cruceta. Con **Guardar el arma**, en el menú, se apaga.
 
+## Más nítida donde mirás
+
+El juego dibuja la imagen al 90% y después la agranda y la afila, toda por igual. Con esta opción, la parte que mirás queda más nítida que el resto, y sigue tus ojos. Es la misma imagen que dibujó el juego: no tiene más detalle, se ve mejor. Es nueva y **todavía nadie la probó en una consola**.
+
+1. En la consola: **Ajustes**, **Accesorios**, **PlayStation VR2**, **Seguimiento ocular**. Activalo, y ajustalo una vez con el visor puesto.
+2. En el juego, **L3 + R3**, **Vista**, **Más nítida donde mirás**.
+3. *Con lupa, para probar* agranda lo que mirás. Si la lupa cae en otro lado, ajustá otra vez el seguimiento ocular. Después elegí *Sí* o *Sí, más*.
+
+El mod mira tus ojos solo con la opción prendida. A dónde mirás se usa para la imagen siguiente y no se guarda: el informe dice cuántas veces se vieron los dos ojos, y el último lugar.
+
 ## Si algo falla
 
 Apenas pase, abrí el menú, **¿Algo anda mal?**, **Marcar este momento**. Después cerrá el juego, copiá `/data/re2vr/re2vr.txt` de la consola y [abrí un reporte](../../issues/new/choose) con ese archivo. Si ya habías abierto el juego de nuevo, es `re2vr_prev.txt`. No tiene nombres, cuentas ni direcciones de red: [qué tiene](docs/reporting.md) (en inglés).
@@ -112,6 +122,8 @@ Apenas pase, abrí el menú, **¿Algo anda mal?**, **Marcar este momento**. Desp
 | *No pude apagar el trazado de rayos* | Apagalo en el juego: Opciones, Gráficos |
 | Las manos no son las tuyas | Prendé los dos Sense. Solo funcionan en primera persona |
 | El arma apunta más arriba o más abajo que tu mano | Menú, Manos y armas, Ángulo del arma |
+| *El visor no ve tus ojos* | Mientras tanto queda más nítido el medio. Mirá [cómo prender el seguimiento ocular](#más-nítida-donde-mirás) |
+| *No pude hacer la imagen más nítida donde mirás* | Lo demás sigue igual. Contalo, con el archivo: dice por qué |
 | No se ve bien por la mira del LE 5 | Contalo, con el archivo: dice cómo está hecho el modelo |
 | Un arma sale torcida en la mano, o la linterna no alumbra | Contá con qué arma, con el archivo: dice cómo va cada una en la mano |
 | Se ve el cuello o la ropa por dentro | Menú, Vista, Ojos hacia adelante |

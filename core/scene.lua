@@ -20,9 +20,9 @@ local main, second                       -- the game's camera and ours: go, cam,
 -- along where the hand points, not as the character holds it. load: "parts", the gun by its parts, or with the button, and then the game does it;
 -- "manual", only by its parts: the button takes the magazine out; "belt", the left hand takes ammunition from the belt to the gun and that is all;
 -- "button", nothing but it. holster: the guns are put away at the hip and over the shoulder. turn: degrees that the right stick turns at once, 0
--- if it does it little by little. cross: the crosshair is seen. buzz: how much the controllers move, 2 all, 1 half, 0 nothing. messages: the player is told
+-- if it does it little by little. gaze: the picture is sharper where the player looks, 1 yes, 2 more, 3 with a lens there. cross: the crosshair is seen. buzz: how much the controllers move, 2 all, 1 half, 0 nothing. messages: the player is told
 -- how it goes and what a gun needs, and not only what fails: it is the loader who does it, see chosen() in src/loader.c
-local CHOICE = { first = true, up = 0, front = 0, blend = 1, hands = true, tilt = 0, walk = true, raise = true, torch = false, load = "parts", holster = true, turn = 0, cross = true, buzz = 2, crisp = true, messages = true }
+local CHOICE = { first = true, up = 0, front = 0, blend = 1, hands = true, tilt = 0, walk = true, raise = true, torch = false, load = "parts", holster = true, turn = 0, cross = true, buzz = 2, crisp = true, gaze = 0, messages = true }
 __vr = S
 
 ---------------------------------------------------------------- tools
@@ -240,7 +240,7 @@ local function hold(m, s) put(OUTPUT, m.out, S.want) put(OUTPUT, s.out, S.want) 
 local function choose(m) -- from what the game had
     local w, had = WAYS[S.way], m.had
     S.want = { quality = w.now or w.quality, half = w.half and had.half or false, method = w.half and had.method or NORMAL, smooth = (w.alone or BLENDS[CHOICE.blend].alone) and FXAA or had.smooth,
-        sharp = not w.half and (S.sharp or CHOICE.crisp and S.can_sharpen and SHARP) or had.sharp }
+        sharp = not w.half and (S.sharp or (CHOICE.crisp or CHOICE.gaze > 0) and S.can_sharpen and SHARP) or had.sharp }
 end
 local function memory() -- MB: in use, and all there is
     local t = RENDER .. "Renderer"
@@ -930,17 +930,18 @@ local function remember() -- for when the game is opened another time: the loade
     end
     log.info("@keep " .. (1 | (c.first and 0 or 2) | c.blend << 2 | (c.up + 64) << 4 | (c.front + 64) << 11 | (c.hands and 0 or 1) << 18 | (c.walk and 0 or 1) << 19 | (c.tilt // 5 & 15) << 20 | (c.raise and 0 or 1) << 24 | (c.torch and 1 or 0) << 25
         | ({ parts = 0, button = 1, belt = 2, manual = 3 })[c.load] << 26 | (S.reads or 0) << 28 | (c.turn // 15 + 1) // 2 << 30 | (c.cross and 0 or 1) << 32 | (2 - c.buzz) << 33 | (c.crisp and 0 or 1) << 35 | (c.spanish and 2 or 1) << 36
-        | (c.holster and 0 or 1) << 38 | (c.messages and 0 or 1) << 39 | (S.holds or 0) << 40 | (S.twins or 0) << 42 | (S.glass or 0) << 44))
+        | (c.holster and 0 or 1) << 38 | (c.messages and 0 or 1) << 39 | (S.holds or 0) << 40 | (S.twins or 0) << 42 | (S.glass or 0) << 44 | c.gaze << 46 | (S.gazes or 0) << 48))
 end
 local function remind(v)
     local b, up, front, tilt = v >> 2 & 3, (v >> 4 & 127) - 64, (v >> 11 & 127) - 64, ((v >> 20 & 15 ~ 8) - 8) * 5
     local turn, buzz = ({ [0] = 0, 30, 45 })[v >> 30 & 3], 2 - (v >> 33 & 3)
-    if v & 1 == 0 or v >> 36 & 3 > 2 or v >> 46 ~= 0 or not BLENDS[b] or abs(up) > 30 or abs(front) > 30 or abs(tilt) > 30 or not turn or buzz < 0 then return end
+    if v & 1 == 0 or v >> 36 & 3 > 2 or v >> 50 ~= 0 or not BLENDS[b] or abs(up) > 30 or abs(front) > 30 or abs(tilt) > 30 or not turn or buzz < 0 then return end
     local c = CHOICE
     c.first, c.blend, c.up, c.front, c.hands, c.walk, c.tilt, c.raise, c.torch = v & 2 == 0, b, up, front, v >> 18 & 1 == 0, v >> 19 & 1 == 0, tilt, v >> 24 & 1 == 0, v >> 25 & 1 == 1
     c.load, c.turn, c.cross, c.buzz, S.reads = ({ [0] = "parts", "button", "belt", "manual" })[v >> 26 & 3], turn, v >> 32 & 1 == 0, buzz, v >> 28 & 3
     c.crisp, c.spanish, c.holster, c.messages = v >> 35 & 1 == 0, ({ false, true })[v >> 36 & 3], v >> 38 & 1 == 0, v >> 39 & 1 == 0
-    S.holds, S.twins, S.glass = v >> 40 & 3, v >> 42 & 3, v >> 44 & 3
+    S.holds, S.twins, S.glass, c.gaze, S.gazes = v >> 40 & 3, v >> 42 & 3, v >> 44 & 3, v >> 46 & 3, v >> 48 & 3
+    if c.gaze > 0 then note("chosen another time: sharper where the player looks, way %d", c.gaze) end
     note("chosen another time: %s, eyes %+d and %+d cm, blend %d, hands %s at %+d degrees, aims %s, walks to %s, flashlight %s, loads by %s, turns %s, crosshair %s, vibration %d, %s, %s, messages %s", c.first and "first person" or "third person", up, front, b,
         c.hands and "of the player" or "of the game", tilt, c.raise and "with the gun up" or "with a button", c.walk and "where the player looks" or "the front", c.torch and "along the hand" or "as it is held", "the " .. c.load,
         turn == 0 and "little by little" or turn .. " degrees at once", c.cross and "on" or "off", buzz, c.crisp and "sharper than the game" or "as sharp as in the game", c.holster and "guns are put away on the body" or "guns are not put away on the body", c.messages and "on" or "only of what fails")
@@ -952,6 +953,55 @@ local function mark() -- the player says that something is wrong: how everything
     if S.split then try("mark", function() numbers("left", main) what_is_drawn(main) end) end
     if S.hands then try("mark, hands", function() note("%s", S.hands.report()) end) end
     log.info("@marked")
+end
+-- The eyes of the player are looked at only if they choose it. It is written down before the first time, as with the rest of what the game
+-- does not do by itself: if it is the last thing that happens twice, it is not tried again until the player chooses it again.
+local TWICE, GOES = 2, 3                 -- S.gazes: 0 never tried, 1 and 2 the times that it did not get to the end, 3 it works
+local WRITTEN, ENOUGH, NO_EYES = 180, 450, 900 -- frames: for the loader to write it down, that it has to work for, and that the eyes can be missing for
+local function follow_eyes()
+    local g = S.gaze or {}
+    S.gaze = g
+    if CHOICE.gaze == 0 or g.off then
+        if g.on then vr.follow(0) note("not sharper where the player looks from now on: %s", vr.followed()) end
+        g.on, g.since = nil, nil
+        return
+    end
+    if not g.since then
+        if not S.split then return end
+        if S.gazes == TWICE then
+            g.off = true
+            note("the game did not get to the end of this the last times: it is not made sharper where the player looks")
+            return log.info("@noeyes")
+        end
+        g.since, g.seen = n, nil
+        if S.gazes ~= GOES then
+            S.gazes = (S.gazes or 0) + 1
+            remember()
+        end
+    end
+    if S.gazes ~= GOES and n - g.since < WRITTEN then return end
+    local works, seen = vr.follow(CHOICE.gaze)
+    g.on = g.on or n
+    if works == nil then
+        g.off = true
+        note("it cannot be made sharper where the player looks: %s", vr.followed())
+        return log.info("@noeyes")
+    end
+    if works and not g.works then
+        g.works = n
+        note("sharper where the player looks: %s", vr.followed())
+    end
+    if g.works and S.gazes ~= GOES and n - g.works > ENOUGH then
+        S.gazes = GOES
+        remember()
+    end
+    if seen then g.seen = n end
+    if g.works and not g.told and n - max(g.seen or 0, g.works) > NO_EYES then
+        g.told = true
+        note("the headset does not see the eyes of the player: it is the middle of the view that is sharper")
+        log.info("@eyes")
+    end
+    if n % 900 == 0 and S.split then note("%s; the eyes %s", vr.followed(), seen and "are seen" or "are NOT seen") end
 end
 local function options()
     if CHOICE.spanish == nil then remember() end
@@ -984,6 +1034,13 @@ local function options()
             choice("crisp", T("Sharpness", "Nitidez"), T("The picture is made a little bigger for the headset. The sharper way keeps more detail, with harder outlines.",
                 "La imagen se agranda un poco para el visor. La forma más nítida conserva más detalle, con bordes más marcados."),
                 { values = { { true, T("Sharper", "Más nítida") }, { false, T("As in the game", "Como en el juego") } } }, function() if S.split then choose(main) end end),
+            choice("gaze", T("Sharper where you look", "Más nítida donde mirás"), T("The headset looks at your eyes, and the picture is sharper right there. With a lens: to see if it finds the place, what you look at is bigger.",
+                "El visor mira tus ojos y la imagen es más nítida justo ahí. Con lupa: para ver si le acierta, lo que mirás se ve más grande."),
+                { values = { { 0, T("No", "No") }, { 1, T("Yes", "Sí") }, { 2, T("Yes, more", "Sí, más") }, { 3, T("With a lens, to try it", "Con lupa, para probar") } } }, function()
+                    if S.gaze then S.gaze.off, S.gaze.told = nil, nil end
+                    if S.gazes == TWICE then S.gazes = 0 end
+                    if S.split then choose(main) end
+                end),
             choice("cross", T("Crosshair", "Mira"), T("The one of the game, over what the gun points at. Without it you aim with the sights of the gun.", "La del juego, sobre lo que apunta el arma. Sin ella apuntás con la mira del arma."),
                 { values = { { true, T("Shown", "Se ve") }, { false, T("Hidden", "No se ve") } } }) }),
         group(T("Movement", "Movimiento"), T("How you turn, and where you walk to.", "Cómo girás, y hacia dónde caminás."), {
@@ -1193,6 +1250,7 @@ re.on_frame(function()
     S.inside = asked
     tend_menu(yes and on, t) -- with the headset off nobody sees it
     tell_hands(yes and on)
+    try("the eyes", follow_eyes)
     local plays = yes and on and S.split and S.eyes and not (menu and menu.open)
     if plays and S.hands then with_hands("follow", function() S.hands.follow(S.stick_x, S.stick_y) end) end
     if S.hands and CHOICE.first and CHOICE.hands then try("lamp", function() S.hands.lamp(plays and S.wants_light) end) end -- what the player wants of it goes on in the menus of the game, and while it is seen from outside
@@ -1235,6 +1293,7 @@ re.on_script_reset(function()
     leave("the mod is going away")
     if S.hands then try("the sights", S.hands.close) end
     vr.pad(false)
+    vr.follow(0)
     if menu then with_menu("close", menu.close) end
     destroy()
     config_back()

@@ -210,7 +210,25 @@ static int h_user(int *u) { *u = 0x1234; return 0; }
 static int h_init(const void *p) { CHECK(p && !H.hmd2 && H.libs == 2); if (IS("notvr")) return (int)0x8a72001f; H.hmd2 = 1; return 0; }
 static int h_term(void) { CHECK(H.hmd2 && !H.hmd && !H.reproj); H.hmd2 = 0; return 0; }
 static int h_open(int u, int t, int i, const void *p) { CHECK(H.hmd2 && u == 0x1234 && !t && !i && !p); if (IS("nohmd")) return (int)0x809b0001; if (IS("unplugged") && loaded_at < first_frame + 5000000) return (int)0x8a720007; H.hmd = 1; H.opened = f_time(); return 0x77; }
-static int h_close(int h) { CHECK(h == 0x77 && H.hmd && !H.device); H.hmd = 0; return 0; }
+/* the eyes of the player: they are not looked at if nobody asks. The first time nothing is seen until it starts again, and then they blink */
+static struct { bool on; int starts, stops, reads; } E;
+static int h_eyes_on(void) { CHECK(H.hmd && !E.on && (IS("eyes") || G)); E.on = true; E.starts++; return 0; }
+static int h_eyes_off(void) { CHECK(H.hmd && E.on); E.on = false; E.stops++; return 0; }
+static int h_eyes(const void *p, void *r) {
+    static const float dir[3] = {0.3f, -0.1f, -0.9486833f};
+    const struct { uint32_t size; int32_t h; uint64_t zero; } *const q = p;
+    struct { uint32_t size, status; uint64_t time; uint32_t both; float dir[3]; uint32_t rest[6]; } *const o = r;
+    CHECK(E.on && q->size == 0x10 && q->h == 0x77 && !q->zero && o->size == 0x38);
+    E.reads++;
+    const bool sees = E.starts > 1 || G;
+    o->status = sees ? 0 : 3;
+    o->time = f_time();
+    o->both = sees && E.reads % 8 != 0;
+    memcpy(o->dir, dir, sizeof dir);
+    if (!o->both) o->dir[0] = 0.1f; /* anything */
+    return E.reads % 50 == 0 ? (int)0x8a720001 : 0;
+}
+static int h_close(int h) { CHECK(!E.on && h == 0x77 && H.hmd && !H.device); H.hmd = 0; return 0; }
 static uint8_t h_state(void) { return IS("off") && f_time() - H.opened < 3000000 ? 2 : IS("only120"); } /* off, or something that is not known */
 static int h_info(void *p) { uint8_t *b = p; memset(b, 0, 48); b[0] = h_state(); b[20] = (uint8_t)worn; b[21] = 59; return 0; }
 static int h_fov(void *p) { float f[4] = {1.842f, 0.947f, 1.329f, 1.329f}; memcpy(p, f, 16); return 0; }
@@ -633,7 +651,7 @@ static const struct { const char *name; void *f; } table[] = {
     {"sceKernelMapDirectMemory", f_map}, {"sceKernelReleaseDirectMemory", f_release}, {"sceKernelMunmap", f_munmap}, {"scePthreadAttrInit", f_attr_init}, {"scePthreadAttrSetstacksize", f_attr_stack},
     {"scePthreadAttrDestroy", f_attr_end}, {"scePthreadCreate", f_thread}, {"sceSysmoduleLoadModule", h_sysmodule}, {"sceSysmoduleUnloadModule", h_unload}, {"sceUserServiceGetInitialUser", h_user}, {"sceVideoOutOpen", v_open},
     {"sceVideoOutClose", v_close}, {"sceVideoOutSetBufferAttribute2", v_attr}, {"sceVideoOutRegisterBuffers2", v_register}, {"sceVideoOutUnregisterBuffers", v_unregister}, {"sceVideoOutSubmitFlip", v_flip},
-    {"sceVideoOutConfigureOutput", v_output}, {"sceVideoOutGetOutputStatus", v_status}, {"sceVideoOutGetVblankStatus", v_blank}, {"sceHmd2Initialize", h_init}, {"sceHmd2Terminate", h_term}, {"sceHmd2Open", h_open}, {"sceHmd2Close", h_close},
+    {"sceVideoOutConfigureOutput", v_output}, {"sceVideoOutGetOutputStatus", v_status}, {"sceVideoOutGetVblankStatus", v_blank}, {"sceHmd2InternalGazeStart", h_eyes_on}, {"sceHmd2InternalGazeStop", h_eyes_off}, {"sceHmd2GazeGetResult", h_eyes}, {"sceHmd2Initialize", h_init}, {"sceHmd2Terminate", h_term}, {"sceHmd2Open", h_open}, {"sceHmd2Close", h_close},
     {"sceHmd2GetDeviceInformation", h_info}, {"sceHmd2GetFieldOfViewWithoutHandle", h_fov}, {"sceHmd2ReprojectionQueryBufferSizeAlign", h_work}, {"sceHmd2ReprojectionQueryDisplayBufferSizeAlign", h_display},
     {"sceHmd2ReprojectionInitialize", h_rinit}, {"sceHmd2ReprojectionEnableVrMode", h_enable}, {"sceHmd2ReprojectionDisableVrMode", h_disable}, {"sceHmd2ReprojectionBeginFrame", h_begin},
     {"sceHmd2ReprojectionGetPredictedDisplayTime", h_predict}, {"sceHmd2ReprojectionSetParam", h_param}, {"sceHmd2ReprojectionSetRenderConfig", h_config}, {"sceHmd2ReprojectionTerminate", h_rterm},
@@ -688,6 +706,14 @@ static void *loop(void *x) {
         if (IS("stop") && H.submitted > 700) { uint64_t m; memcpy(&m, g + its.tdb + SLOT_IN_TDB, 8); ((Block *)(uintptr_t)((m & ~0x3fffull) + A_VR))->stop = 1; }
         if (IS("remade") && H.submitted > 200 && H.starts == 1 && pictures[0] == held[0]) make_pictures();
         if (IS("remade") && H.since > 600 && H.starts == 2) closed_game = 1;
+        if (IS("only120") && H.submitted > 200) { link_now()->follow = f_time(); CHECK(link_now()->eyes != EYES_ON && (H.submitted < 400 || link_now()->eyes == EYES_NONE)); }
+        if (IS("eyes") && H.submitted > 100) { /* until they have been seen for a while, and then no more */
+            static int seen; Link *const k = link_now(); const uint64_t last = __atomic_load_n(&k->gazed, __ATOMIC_ACQUIRE); float at[2]; const uint64_t both = k->gaze;
+            memcpy(at, &both, 8);
+            if (seen < 700) k->follow = f_time();
+            if (seen < 700 && last && f_time() - last < 100000) { seen++; CHECK(k->eyes == EYES_ON && fabs((double)at[0] - 0.316228) < 1e-4 && fabs((double)at[1] + 0.105409) < 1e-4); }
+            if (seen >= 700 && !E.on) { static int more; CHECK(k->eyes == EYES_OFF && E.starts == 2 && E.stops == 2); if (++more > 60) closed_game = 1; }
+        }
         if (IS("slow") && H.submitted > 200) link_now()->slow = 1; /* the scripts have seen that it is not enough */
         if (IS("slow") && H.since > 600 && H.starts == 2) closed_game = 1;
         usleep(H.submitted > 60 && H.submitted < 64 ? 90000 : IS("slow") ? 9000 : 3000); /* a slow moment */
@@ -744,6 +770,7 @@ bool plat_exec(int pid, uint64_t at, size_t n) { (void)pid; return !mprotect((vo
 uint64_t plat_sym(int pid, const char *lib, const char *name) {
     (void)pid;
     if (!strncmp(lib, "libSceHmd2", 10) || !strncmp(lib, "libSceVrT", 9)) CHECK(H.libs == 2);
+    if (IS("only120") && strstr(name, "Gaze")) return 0;
     if (IS("missing") && !strcmp(name, "sceHmd2ReprojectionSetParam")) return 0;
     for (size_t i = 0; i < sizeof table / sizeof *table; i++) if (!strcmp(name, table[i].name)) return (uint64_t)(uintptr_t)table[i].f;
     if (!strcmp(lib, "libSceLibcInternal.sprx")) return (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, name); /* the same C functions */

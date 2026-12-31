@@ -3,7 +3,7 @@
  * Made by tests/engine.py, from the build with 80165 types. For each one: how many bytes there are before each of the addresses in it, and
  * a number for every 256 bytes without those. */
 enum { LIKE_BYTES = 256 };
-enum { P_RENDERER, P_ANSWER_HDR, P_ANSWER_120, P_NEW_HDR, P_PRESENT, P_WAIT, P_PROJECTION, P_GUI_DRAW, P_GUI_MATRIX, P_SCENE, P_MIRROR, P_GIVE_BACK, P_VERTICES, P_INDICES, N_PIECES };
+enum { P_RENDERER, P_ANSWER_HDR, P_ANSWER_120, P_NEW_HDR, P_PRESENT, P_WAIT, P_PROJECTION, P_GUI_DRAW, P_GUI_MATRIX, P_SCENE, P_MIRROR, P_GIVE_BACK, P_VERTICES, P_INDICES, P_SHARPEN, P_NUMBERS, P_RUN, P_LISTS, P_TABLES, N_PIECES };
 static const uint16_t SKIP_RENDERER[] = {
     27, 3, 178, 11, 11, 9, 9, 14, 4, 43, 9, 19, 18, 32, 62, 13, 54, 48, 80, 38, 3, 3, 4, 18, 17, 14, 10, 3, 7, 20, 7, 3, 5, 17, 4, 3, 3, 7, 9, 9, 3,
     167,
@@ -33,7 +33,7 @@ static const uint16_t SKIP_PRESENT[] = {
     71, 31, 34, 22, 52, 28, 61, 23, 41, 84, 27, 23, 43, 28, 72, 78,
 };
 static const uint32_t LIKE_PRESENT[] = {
-    0x744e231f, 0x060501af, 0xdf6f2bae, 0x85f4f097,
+    0x744e231f, 0x060501af, 0xdf6f2bae, 0x5ab86af7,
 };
 static const uint16_t SKIP_WAIT[] = {
     21, 13, 45, 33, 15, 71, 1, 100, 154, 37, 65, 48, 33, 8, 1, 86, 22, 84, 9, 8, 65,
@@ -95,12 +95,53 @@ static const uint16_t SKIP_INDICES[] = {
 static const uint32_t LIKE_INDICES[] = {
     0x1e6129a6, 0x63c95bce, 0xe920bded, 0xaf8136d5, 0x6f3292b7,
 };
+static const uint16_t SKIP_SHARPEN[] = {
+    20, 61, 9, 15, 15, 45, 21, 17, 16, 20, 36, 72, 28, 69, 3, 56, 14, 16, 3, 8, 23, 11, 6, 55, 28, 96, 98, 18, 6, 2, 39, 28, 28, 28, 32, 28, 36, 39,
+    28, 46, 8, 23, 2, 31, 8, 19, 12, 94, 3, 19, 8, 114, 6, 11, 71, 20, 105, 15, 28, 9, 2, 32, 73, 28, 31, 4, 13, 113, 2, 28, 29, 28, 50, 26, 16, 16,
+    10, 31, 90, 8, 28, 57, 28, 93, 12, 9, 36, 32, 28, 29, 29, 28, 33, 34, 6, 2, 29, 32, 43, 42, 23, 5, 27, 8, 19, 12, 70, 13, 16, 1, 9, 9, 2, 33, 29,
+    30, 15, 15, 10, 14, 16, 10, 28, 24, 9, 9, 13, 18, 7, 13, 16, 10, 28, 25, 15, 28, 24, 10, 13, 77, 4, 11, 11, 6, 2, 37, 28, 12, 11, 13, 8, 16, 18,
+    77, 4, 11, 11, 6, 2, 28, 37, 77, 11, 6, 2, 25, 33, 28, 28, 28, 36, 34, 8, 16, 74, 2, 30, 6, 94, 19, 4, 4, 4, 2, 31, 50, 26, 16, 11, 3, 3, 4, 25,
+    31, 13, 25, 104, 2, 32, 50, 27, 17, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8,
+    11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11,
+    2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 11, 11, 5, 8, 8, 11, 2, 8, 8, 15, 2, 6, 5, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11,
+    2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2,
+    8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2, 8, 8, 11, 2,
+};
+static const uint32_t LIKE_SHARPEN[] = {
+    0xbd184bf0, 0x74366fd5, 0xeab4dde6, 0x454b67de, 0x3f841be5, 0x588df6c9, 0xb60109e9, 0xb67077e6, 0xfb86f892, 0x0d124948, 0x3c312882, 0x52e27dcd,
+    0xa69231f9, 0x672fe4c6, 0xede3ee1f, 0xe1c51fd4, 0xe955df9a, 0x85e5bb38, 0x166091d9, 0x3df3b0af, 0x410fd3e3, 0x230cf005, 0x653ce864, 0x645086dd,
+    0x73e3b4c1, 0x0e696c83, 0x0c781348, 0x26436d41, 0x7cc85bd0, 0x2314703d, 0xf7f4af48, 0x46f24b30,
+};
+static const uint16_t SKIP_NUMBERS[] = {
+    20, 41, 16, 7, 14, 33, 28, 69,
+};
+static const uint32_t LIKE_NUMBERS[] = {
+    0x30f92eae, 0x8b7a8b5f,
+};
+static const uint16_t SKIP_RUN[] = {
+    105, 56,
+};
+static const uint32_t LIKE_RUN[] = {
+    0xe9c9c0fe, 0xeae4f0e7,
+};
+static const uint16_t SKIP_LISTS[] = {
+    24, 25, 54, 51, 23, 11, 41, 86, 1,
+};
+static const uint32_t LIKE_LISTS[] = {
+    0x75570851, 0x8eb034b1,
+};
+static const uint16_t SKIP_TABLES[] = {
+    64, 120, 20,
+};
+static const uint32_t LIKE_TABLES[] = {
+    0xe12d65e4,
+};
 static const Piece PIECES[N_PIECES] = { /* what it is, where it is there, how long, whether the mod cannot do without it */
     [P_RENDERER] = {"the renderer's start", 0x2b6d140, 1188, 1, 42, SKIP_RENDERER, LIKE_RENDERER},
     [P_ANSWER_HDR] = {"whether the TV has HDR", 0x2b6c3d0, 73, 0, 3, SKIP_ANSWER_HDR, LIKE_ANSWER_HDR},
     [P_ANSWER_120] = {"whether the TV takes 120 Hz", 0x2b6c430, 36, 0, 1, SKIP_ANSWER_120, LIKE_ANSWER_120},
     [P_NEW_HDR] = {"HDR, asked again", 0x2b6fb40, 273, 0, 6, SKIP_NEW_HDR, LIKE_NEW_HDR},
-    [P_PRESENT] = {"a picture for the TV", 0x2b6f830, 782, 0, 16, SKIP_PRESENT, LIKE_PRESENT},
+    [P_PRESENT] = {"a picture for the TV", 0x2b6f830, 784, 0, 16, SKIP_PRESENT, LIKE_PRESENT},
     [P_WAIT] = {"the end of a frame", 0x1e96d30, 1113, 1, 21, SKIP_WAIT, LIKE_WAIT},
     [P_PROJECTION] = {"the projection of a camera", 0x1ea19f0, 482, 1, 9, SKIP_PROJECTION, LIKE_PROJECTION},
     [P_GUI_DRAW] = {"the drawing of an interface", 0x22d8800, 2208, 1, 27, SKIP_GUI_DRAW, LIKE_GUI_DRAW},
@@ -110,6 +151,11 @@ static const Piece PIECES[N_PIECES] = { /* what it is, where it is there, how lo
     [P_GIVE_BACK] = {"video memory that comes back", 0x2b87140, 374, 0, 6, SKIP_GIVE_BACK, LIKE_GIVE_BACK},
     [P_VERTICES] = {"the vertices of a model", 0x2b645e0, 1085, 0, 13, SKIP_VERTICES, LIKE_VERTICES},
     [P_INDICES] = {"the triangles of a model", 0x2b64110, 1057, 0, 13, SKIP_INDICES, LIKE_INDICES},
+    [P_SHARPEN] = {"the picture made big again", 0x295a990, 8177, 0, 391, SKIP_SHARPEN, LIKE_SHARPEN},
+    [P_NUMBERS] = {"numbers for a program", 0x2bd7380, 272, 0, 8, SKIP_NUMBERS, LIKE_NUMBERS},
+    [P_RUN] = {"a program that runs", 0x2bd7b90, 299, 0, 2, SKIP_RUN, LIKE_RUN},
+    [P_LISTS] = {"what goes through the lists", 0x2b748bf, 352, 0, 9, SKIP_LISTS, LIKE_LISTS},
+    [P_TABLES] = {"what a program gets", 0x2b7cfa0, 246, 0, 3, SKIP_TABLES, LIKE_TABLES},
 };
 /* What they give: a place in one of them, */
 static const struct { uint32_t to, piece, from; } PLACES[] = {
@@ -126,6 +172,10 @@ static const struct { uint32_t to, piece, from; } PLACES[] = {
     {offsetof(Where, scene), P_SCENE, 0},
     {offsetof(Where, mirror), P_MIRROR, 0},
     {offsetof(Where, give_back), P_GIVE_BACK, 0},
+    {offsetof(Where, sharpen), P_SHARPEN, 0},
+    {offsetof(Where, numbers), P_NUMBERS, 0},
+    {offsetof(Where, run), P_RUN, 0},
+    {offsetof(Where, dispatch_from), P_LISTS, 347},
 };
 /* or an address that is in it, in the four bytes at `from`, counted from `after` bytes later. */
 static const struct { uint32_t to, piece, from, after; } ADDRESSES[] = {
@@ -146,4 +196,12 @@ static const struct { uint32_t to, piece, from, after; } ADDRESSES[] = {
     {offsetof(Where, vertices_kind), P_VERTICES, 974, 4},
     {offsetof(Where, guard), P_INDICES, 20, 4},
     {offsetof(Where, indices_kind), P_INDICES, 946, 4},
+    {offsetof(Where, renderer), P_SHARPEN, 98, 4},
+    {offsetof(Where, guard), P_SHARPEN, 20, 4},
+    {offsetof(Where, numbers), P_SHARPEN, 231, 4},
+    {offsetof(Where, run), P_SHARPEN, 1604, 4},
+    {offsetof(Where, renderer), P_NUMBERS, 65, 4},
+    {offsetof(Where, guard), P_NUMBERS, 20, 4},
+    {offsetof(Where, dispatch), P_LISTS, 343, 4},
+    {offsetof(Where, registers), P_TABLES, 212, 4},
 };

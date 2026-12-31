@@ -626,7 +626,7 @@ local function person()
     check(open() and reads("Camera") and reads("<  First person  >") and reads("Centre the view") and reads("through the eyes"), "the menu does not open")
     local function to(...) to_option(pad, ...) end
     helps("English", { "get free.", "of you.", "the front.", "crosshair.", "walk to.", "vibrate.", "your hands.", "its grip.", "in it.", "the report.", "for it.", "messages." }) check(reads("<  First person  >"), "the last option is not the last")
-    to("View") check(reads(">", 6), "what opens is not marked") pad(CROSS) helps("English, the view", { "character.", "clothes.", "edges.", "outlines.", "of the gun." }) check(chosen("Eye height") and reads("O: back", 1) and not reads("Camera"), "the view") pad(CIRCLE) check(open() and chosen("View") and reads("O: close", 1), "it does not go back from the view")
+    to("View") check(reads(">", 6), "what opens is not marked") pad(CROSS) helps("English, the view", { "character.", "clothes.", "edges.", "outlines.", "bigger.", "of the gun." }) check(chosen("Eye height") and reads("O: back", 1) and not reads("Camera"), "the view") pad(CIRCLE) check(open() and chosen("View") and reads("O: close", 1), "it does not go back from the view")
     pad(D) pad(RI) helps("English, moving", { "stomach.", "takes you." }) pad(CIRCLE) pad(D) pad(CROSS) helps("English, the hands", { "point it.", "to the gun.", "take it out.", "it does.", "feel it.", "the barrel.", "hands do." }) pad(CIRCLE) check(chosen("Hands and guns"), "nor from the hands") to("Camera")
     check(deaf(), "the game hears the controller while the menu is open")
     local function board_at(what)
@@ -659,6 +659,9 @@ local function person()
     pad(RI) frames(20) check(reads("<  None  >"), "none") drawn_as(0.7, false, 0, 0, "none") pad(RI) frames(20) tone_is(1, 10, 0.333, "normal again") drawn_as(0.7, false, 0, 1, "normal again")
     sim.programs(true, true) frames(3) crisp = 2 drawn_as(0.7, false, 0, 1, "sharper than the game") check(said("the game itself takes the plain one"), "which way the game takes")
     to("Sharpness") pad(RI) check(reads("<  As in the game  >"), "as in the game") crisp = 0 frames(3) drawn_as(0.7, false, 0, 1, "as sharp as in the game") pad(RI) check(reads("<  Sharper  >"), "sharper") crisp = 2 frames(3) drawn_as(0.7, false, 0, 1, "sharper again")
+    from = #lines to("Sharper where you look") check(reads("<  No  >"), "sharper where they look, without being asked to") pad(L) check(reads("<  With a lens, to try it  >") and said("the player chooses: gaze 3", from), "the lens") pad(L) check(reads("<  Yes, more  >"), "more") pad(L) check(reads("<  Yes  >"), "yes")
+    local follow, asked_for = vr.follow vr.follow = function(k) asked_for = k return follow(k) end frames(200) check(asked_for == 1, "it does not follow the eyes: %s", tostring(asked_for)) pad(L) check(reads("<  No  >") and asked_for == 0, "it goes on following them") vr.follow = follow
+    to("Sharpness") pad(RI) to("Sharper where you look") pad(RI) crisp = 2 frames(3) drawn_as(0.7, false, 0, 1, "sharper where they look, and the rest as in the game") pad(L) crisp = 0 frames(3) drawn_as(0.7, false, 0, 1, "nor there") to("Sharpness") pad(RI) crisp = 2 frames(3)
     -- The big screen: the menu stays, flat.
     pad(CIRCLE) to("Picture") check(reads("<  Inside the game  >"), "the picture") pad(RI) check(select(2, sim.pad()) == false and reads("<  Big screen  >"), "it does not ask for the big screen") head.inside = false wear() frames(10)
     on_the_screen("the big screen, from the menu") check(open() and R.guis.menu[2] == 31 and R.guis.menu[3] == 0, "the menu is not flat") pad(L) check(select(2, sim.pad()) == true, "nor for the inside") head.inside = true wear() frames(30) check(R.show == vr.INSIDE and open(), "it does not come back")
@@ -783,7 +786,7 @@ local function person()
     in_scene.GUI_RemainingBullet = donor.go
     sim.fire("reset") kept = number start() frames(100) same3(between(), 20.5, 2.7, 31.8, "in third person from the start") check(said("chosen another time: third person, eyes +0 and +0 cm, blend 1", from), "what was chosen before: %s", tostring(number))
     tap() check(open() and reads("Opciones de VR") and reads(vr.VERSION) and vr.VERSION:match("^%d+%.%d+%.%d+[%w-]* build %d+$") and reads("<  Tercera persona  >") and reads("O: cerrar"), "the menu in Spanish") helps("Spanish", { "soltás.", "tuyo.", "frente.", "la mira.", "caminás.", "vibran.", "manos.", "su grip.", "ahí.", "el informe.", "pedís.", "avisos." }) check(reads("<  Tercera persona  >"), "the last option in Spanish is not the last")
-    to("Vista") pad(CROSS) helps("Spanish, the view", { "personaje.", "dentro.", "serruchados.", "marcados.", "del arma." }) check(reads("O: volver", 1), "back, in Spanish") pad(CIRCLE) to("Movimiento") pad(CROSS) helps("Spanish, moving", { "menos.", "adelante." }) pad(CIRCLE)
+    to("Vista") pad(CROSS) helps("Spanish, the view", { "personaje.", "dentro.", "serruchados.", "marcados.", "más grande.", "del arma." }) check(reads("O: volver", 1), "back, in Spanish") pad(CIRCLE) to("Movimiento") pad(CROSS) helps("Spanish, moving", { "menos.", "adelante." }) pad(CIRCLE)
     to("Manos y armas") pad(CROSS) helps("Spanish, the hands", { "apuntás.", "hasta el arma.", "la sacás.", "despacio.", "sentís.", "el caño.", "tus manos." }) pad(CIRCLE) to("Cómo recargar") pad(CROSS) check(reads("cae el cargador"), "how each gun is loaded, in Spanish") pad(CIRCLE)
     from = #lines to("Cámara") pad(L) to("Vista", "Altura de los ojos") pad(RI) to("Ojos hacia adelante") pad(L) pad(L) to("Suavizado") pad(RI) frames(20) to("Nitidez") pad(RI) check(reads("<  Como en el juego  >"), "the sharpness in Spanish") to("Mira") pad(RI) check(reads("<  No se ve  >"), "the crosshair in Spanish") pad(CIRCLE)
     to("Movimiento", "Girar") pad(L) check(reads("<  45 grados de golpe  >"), "turning in Spanish") to("Caminar hacia") pad(RI) pad(CIRCLE)
@@ -792,7 +795,7 @@ local function person()
     to("Mensajes de debug") check(reads("<  Sí  >"), "it does not say how it goes") pad(RI) check(reads("<  No  >") and said("the player chooses: messages false", from), "only what fails, in Spanish") frames(20)
     for i = from + 1, #lines do number = tonumber(lines[i]:match("@keep (%d+)")) or number end
     sim.fire("reset") kept, from = number, #lines start() frames(100) check(said("chosen another time: first person, eyes +2 and -4 cm, blend 2, hands of the game at -15 degrees, aims with a button, walks to the front, flashlight along the hand, loads by the button, turns 45 degrees at once, crosshair off, vibration 1, as sharp as in the game, guns are not put away on the body, messages only of what fails", from), "what was chosen before, again: %s", tostring(number)) at_eyes(20, 2.69, 29.92, Y(0), "as it was chosen before", 1e-3) tone_is(1, 4, 0.2, "as it was chosen before")
-    for _, wrong in ipairs({ 2, 1, 0xFFFFFFFF, 1 | 1 << 2 | 127 << 4 | 64 << 11, 1 | 1 << 2 | 64 << 4 | 64 << 11 | 7 << 20, 1 | 1 << 2 | 64 << 4 | 64 << 11 | 3 << 36, 1 | 1 << 2 | 64 << 4 | 64 << 11 | 1 << 46, 1 | 1 << 2 | 64 << 4 | 64 << 11 | 3 << 30, 1 | 1 << 2 | 64 << 4 | 64 << 11 | 3 << 33 }) do sim.fire("reset") kept, from = wrong, #lines start() frames(100) check(not said("chosen another time", from), "it believes %d", wrong) at_eyes(20, 2.67, 29.88, Y(0), "with something else written down", 1e-3) end
+    for _, wrong in ipairs({ 2, 1, 0xFFFFFFFF, 1 | 1 << 2 | 127 << 4 | 64 << 11, 1 | 1 << 2 | 64 << 4 | 64 << 11 | 7 << 20, 1 | 1 << 2 | 64 << 4 | 64 << 11 | 3 << 36, 1 | 1 << 2 | 64 << 4 | 64 << 11 | 1 << 50, 1 | 1 << 2 | 64 << 4 | 64 << 11 | 3 << 30, 1 | 1 << 2 | 64 << 4 | 64 << 11 | 3 << 33 }) do sim.fire("reset") kept, from = wrong, #lines start() frames(100) check(not said("chosen another time", from), "it believes %d", wrong) at_eyes(20, 2.67, 29.88, Y(0), "with something else written down", 1e-3) end
     for number, how in pairs({ [1 | 1 << 2 | 64 << 4 | 64 << 11] = "the parts, turns little by little, crosshair on, vibration 2, sharper than the game, guns are put away on the body", [1 | 1 << 2 | 64 << 4 | 64 << 11 | 3 << 26] = "the manual, turns little by little", [1 | 1 << 2 | 64 << 4 | 64 << 11 | 2 << 36 | 1 << 38] = "the parts, turns little by little, crosshair on, vibration 2, sharper than the game, guns are not put away on the body", [1 | 1 << 2 | 64 << 4 | 64 << 11 | 1 << 26] = "the button, turns little by little", [1 | 1 << 2 | 64 << 4 | 64 << 11 | 1 << 27 | 1 << 30] = "the belt, turns 30 degrees at once" }) do
         sim.fire("reset") kept, from = number, #lines start() frames(100) check(said("loads by " .. how, from), "what was written down: %d is not %s", number, how)
     end
@@ -1738,7 +1741,7 @@ if PART == "person" then person() return finish() end
 if PART == "hands" or PART == "reload" or PART == "holsters" or PART == "quick" or PART == "grasp" or PART == "sight" or PART == "torch" then hands() return finish() end
 
 ---------------------------------------------------------------- 1. the title: nothing changes
-check(sim.load_script(SCENE, "scene.lua"), "the script does not load")
+if PART then start_scripts(0, false) else check(sim.load_script(SCENE, "scene.lua"), "the script does not load") end
 local out = part(main_go, "via.render.RenderOutput")
 frames(30)
 check(R.show == nil and #created == 0 and out.sets == nil, "something changed in the title")
@@ -1788,6 +1791,12 @@ same(q[1], 2 / (t + i), "right x") same(q[9], (t - i) / (t + i), "right centre")
 for _, e in ipairs({ R.main, R.second }) do -- in a mirror, left and right are the other way round
     local a, b = e.projection, e.mirror
     check(b[1] == a[1] and b[6] == a[6] and b[9] == -a[9] and b[10] == a[10] and b[11] == 326 and b[2] == 317, "the projection in a mirror")
+end
+
+if PART and PART:find("^gaze") then
+    part_of("tests/gaze.lua")({ check = check, said = said, lines = lines, frame = frame, edges = { t, i, v }, ACTIVE = sim.ACTIVE, REJECTED = sim.REJECTED, start = function(kept) start_scripts(kept, false) end,
+        cameras = function() local s = second() return part(main_go, "via.Camera").at, s and part(s, "via.Camera") and part(s, "via.Camera").at or 1 end })
+    return finish()
 end
 
 -- The head moves 10 cm to its right, 5 up and 20 forward, turns 30 to the left and looks 10 up. The player also turns with the stick.

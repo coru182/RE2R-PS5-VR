@@ -86,6 +86,8 @@ bool headset_worn(void);
 int headset_begin(uint64_t frame, uint64_t *display); /* 0, or what the system answered */
 bool headset_pose(uint64_t time, Pose *p);
 int tracker_pose(int handle, uint64_t time, Pose *p); /* of anything the tracker follows: 0, what it answered, or -1 if it does not see it */
+void headset_gaze(uint64_t t);                        /* once for each picture: where the player looks, if the scripts ask */
+void headset_gaze_say(void);
 int headset_show(int picture, uint64_t frame, uint64_t display, const View *v);
 bool headset_refreshed(uint64_t *at);                 /* when its last refresh was */
 

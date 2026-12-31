@@ -45,6 +45,8 @@ re.on_pre_application_entry("BeginRendering", function()
     if n >= 100 and shots < 100 then log.info(("shots %d, of kind %d, the game's at %g %g %g, and %g %g %g"):format(n, kind, was.x, was.y, was.z, is.x, is.y, is.z)) end
     shots = n
     vr.eyes(CAMERA, CAMERA + 0x1000, 1.842, 0.947, 1.4, 1.2)
+    if frames > 20 then vr.follow(1) end
+    if frames % 100 == 0 then log.info("the eyes: " .. vr.followed()) end
     vr.shot(vr.SCREEN)
     local a = vr.new_gui()
     if a then

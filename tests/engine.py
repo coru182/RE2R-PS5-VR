@@ -26,12 +26,18 @@ PIECES = [
     ("GIVE_BACK", 0x2b87140, 0x2b872c0, 0, "video memory that comes back"),
     ("VERTICES", 0x2b645e0, 0x2b64a20, 0, "the vertices of a model"),
     ("INDICES", 0x2b64110, 0x2b64540, 0, "the triangles of a model"),
+    ("SHARPEN", 0x295a990, 0x295c990, 0, "the picture made big again"),
+    ("NUMBERS", 0x2bd7380, 0x2bd7490, 0, "numbers for a program"),
+    ("RUN", 0x2bd7b90, 0x2bd7cc0, 0, "a program that runs"),
+    ("LISTS", 0x2b748bf, 0x2b74a1f, 0, "what goes through the lists"),
+    ("TABLES", 0x2b7cfa0, 0x2b7d0a0, 0, "what a program gets"),
 ]
 # The fields of Where that come from them, and the name in src/game.h of each place in the build with 80165 types. An address that is in
 # more than one piece has to be the same in all.
 FIELDS = {
     "ask": "ASK_AT", "projection": "F_PROJECTION_AT", "mirror": "F_MIRROR_AT", "gui_draw": "F_GUI_DRAW_AT", "gui_matrix": "F_GUI_MATRIX_AT", "scene": "F_SCENE_AT", "give_back": "F_GIVE_BACK_AT",
     "ask_fn": "ASK_FN", "app": "G_APP_AT", "vm": "G_VM_AT", "renderer": "RENDERER_AT", "guard": "GUARD_AT", "vertices_kind": "VERTICES_KIND", "indices_kind": "INDICES_KIND",
+    "sharpen": "F_SHARPEN_AT", "numbers": "F_NUMBERS_AT", "run": "F_RUN_AT", "dispatch": "F_DISPATCH_AT", "dispatch_from": "DISPATCH_FROM_AT", "registers": "F_REGISTERS_AT",
     "context": "F_CONTEXT_AT", "addref": "F_ADDREF_AT", "release": "F_RELEASE_AT", "frame": "F_FRAME_AT", "frame_end": "F_FRAME_END_AT", "locals": "F_LOCALS_AT",
 }
 
@@ -45,7 +51,7 @@ def main():
     decoder.detail = True
     out, places, addresses = [], [], []
     for name, start, end, must, what in PIECES:
-        while code[end - 1] == 0xCC:
+        while code[end - 1] == 0xCC and (end - 1 - start) % CHUNK > 15:  # tests/other.h needs room to choose in the last one
             end -= 1
         spots, at = {}, start
         for x in decoder.disasm(code[start:end], start):

@@ -66,8 +66,8 @@ real-test: build/sim build/sim-hooks build/sim-look
 	sh tests/run_real.sh
 
 # What happens inside the game, with a copy of its type database: TDB=file make scene-test
-SCENE_SRC := tests/scene.c core/recore.c core/tdb.c core/eyes.c core/bones.c core/glass.c build/core/prelude.c $(LUA_SRC)
-build/scene: $(SCENE_SRC) tests/model.h $(CORE_HEADERS)
+SCENE_SRC := tests/scene.c core/recore.c core/tdb.c core/eyes.c core/bones.c core/glass.c core/gaze.c build/core/prelude.c $(LUA_SRC)
+build/scene: $(SCENE_SRC) tests/model.h tests/sharp.h $(CORE_HEADERS)
 	$(HOST_CC) -std=gnu11 -g -O1 -march=x86-64-v2 -Wall -Icore -I$(LUA) -Isrc -D_GNU_SOURCE -o $@ $(SCENE_SRC) -lm
 scene-test: build/scene build/scripts.lua
 	build/scene $(TDB) build/scripts.lua tests/glass.lua
@@ -80,6 +80,9 @@ scene-test: build/scene build/scripts.lua
 	build/scene $(TDB) build/scripts.lua tests/scene.lua grasp
 	build/scene $(TDB) build/scripts.lua tests/scene.lua sight
 	build/scene $(TDB) build/scripts.lua tests/scene.lua torch
+	build/scene $(TDB) build/scripts.lua tests/scene.lua gaze
+	build/scene $(TDB) build/scripts.lua tests/scene.lua gaze-refused
+	build/scene $(TDB) build/scripts.lua tests/scene.lua gaze-lost
 clean:
 	rm -rf *.elf build
 .PHONY: all test real-test scene-test clean

@@ -32,7 +32,9 @@ run stop 10 "$back" "headset off 1" ", good;" "$own" "the game can use its HDR a
 run asks 10 "mistakes 0" "question 4 of the game about it is .*, left alone" "HDR ON" "EnableVrMode(120 Hz) -> 0x80290019" "the TV's output, as usual -> 0x0" "output started 1" ", good;" "RESULT 10: the game closed" &
 run wedge 10 "mistakes 0" "output started 3" ", good;" "RESULT 10: the game closed" &
 # the headset does not take 90 Hz, and it says something of itself that is not known
-run only120 10 "mistakes 0" "output started 1" "still not ready -> 0x0, status 1" "one picture every two refreshes" ", good;" &
+run only120 10 "mistakes 0" "output started 1" "and 0 of 3 for where the player looks" "where the player looks cannot be known" "still not ready -> 0x0, status 1" "one picture every two refreshes" ", good;" &
+# the scripts want to know where the player looks: the eyes are not seen until it starts again. In only120 it cannot be known
+run eyes 10 "mistakes 0" "and 3 of 3 for where the player looks" "the eyes of the player are looked at from now on -> 0x0" "no eyes seen for 3 seconds, status 3: it starts again -> 0x0" "the eyes: both seen in [1-9][0-9]* of" "looked 17.[0-9]* degrees to the right and -6.[0-9]* up" "are no longer looked at -> 0x0" "RESULT 10: the game closed" &
 # the game is too slow for 90 Hz: the scripts ask for the other pace
 run slow 10 "mistakes 0" "output started 2" "EnableVrMode(90 Hz) -> 0x0" "EnableVrMode(120 Hz) -> 0x0" "one picture every two refreshes" ", good;" &
 run off 10 "mistakes 0" "Turn the headset on" "the headset is ready, [23] seconds later" "output started 1" ", good;" &

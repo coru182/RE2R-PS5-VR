@@ -4,13 +4,14 @@ The version is the one that `re2vr.elf` shows when it starts. The builds before 
 
 ## 0.1.1-alpha
 
-Build 18. Confirmed on console:
+Build 19. Confirmed on console:
 
 - **The flashlight lights what is ahead.** It was pointed backwards: the hand that had it was very bright, and little else was
 - **A gun that you take out is in your hand at once**, from where you put it away and with the directional buttons. It used to follow the character while they took it from their back, and long guns came out crooked
 
 Not yet confirmed:
 
+- **Sharper where you look**, a new option of the menu, in *View*. The headset follows your eyes, and the picture is sharper right there. It is off until you choose it, and only then are your eyes looked at. *With a lens* shows where the mod believes that you look. The headset has to have eye tracking enabled in the console's settings, and adjusted for you
 - **RE2 version 01.000.003** (80240 types), with the same file. Nobody has tried it on a console yet. What the mod needs of the game's engine is somewhere else in that version: it finds it by itself and checks it whole, and with anything not as expected it says so, does not start and the game goes on as usual. With 80165 types it uses the same places as always
 - **A gun is always held in the same way, with the flashlight on too.** The character carries a long gun at their side then, and it went there in your hand
 - **With your left hand at the gun, or on its way there with something to load, the flashlight lights where the gun points.** Its light comes out along the barrel, with any gun

@@ -478,6 +478,35 @@ the glass of the game.
 Seen on a console, of stage 7: a gun that changes at once, and a flashlight that lights ahead. Not yet: a gun and a flashlight that are always held in the same way, the light along the
 barrel, and the sight without its glass. What the panes are like was worked out from pictures of the gun: the report has the flat parts that there are, and what the model is painted with.
 
+## Stage 8: sharper where the player looks
+
+The idea is from VIVR, for another game and another engine: the game draws everything as before, and the picture is made sharper around where the
+player looks. It is not foveated rendering: nothing is drawn with more detail, and nothing gets faster.
+
+- **Where they look.** The headset's library has three functions for it, which the system's own programs use: one that starts, one that stops and one that says
+  where both eyes look, from the head. They are looked for by their names, and the mod goes without them. It can start and never see the
+  eyes (VIVR found out), so after three seconds without them it starts again, and each time it waits longer. It asks once in each picture, and
+  only while the option is on. With the eyes shut the place stays for 0.3 seconds, and then it is the middle.
+- **What makes the picture sharper** is the game's own program, AMD's CAS, which already makes it bigger. It runs on squares of 16 by 16 pixels and takes eight
+  numbers, one of which is how sharp: from -1/8 to -1/5, and the game has -1/6. After the game's own run there are four more, each on a
+  smaller part around the place and each sharper, so that no edge is seen: 20, 16, 13 and 10 degrees to each side, up to -1/5, or to -1/4.7 with
+  *Yes, more*. From -1/4.4 on it brings out the noise of the picture, tried on a PC with a picture of the game. It is some 25% more squares of a pass that is short.
+- **Two functions are taken over**, once the player wants it. The one that writes down what makes the picture big: after it, the same is written
+  again with other numbers, by the game's own functions. And the one that tells the GPU to run a program: it always begins at the
+  first square, so for those runs, and for no other, the registers with the first square (`COMPUTE_START_X` to `Z`) are set before and
+  put back to 0 after. The system can say in its order that everything begins at 0, whatever they have: what it writes is looked at, and put right.
+- **Nothing waits between one run and the next**, as they read the same picture and only write. Each part begins far from where the one before ends,
+  so the last word is of the sharper one; if not, a square is a little less sharp in one picture.
+- **All of it is checked in every picture**: that the last things of the game's list are those numbers and that program, that the numbers are what CAS takes, that
+  its size is the one of the picture. With anything else, it stays as the game makes it. If the parts never begin where they should, it is off for good.
+- **With a lens**: one more part, whose numbers take a smaller piece of the picture and make it bigger. What is under the point where the player
+  looks stays in its place, and everything around it grows. It is how to know if the place is right without anything else in the picture.
+- **Written down before**, as with the rest of what the game does not do by itself: if it is the last thing that happens twice, it is not tried
+  again until the player chooses it.
+
+The test with the game's own code runs its functions for the list, and the piece of code that goes through it, from several threads. The simulator
+plays the GPU, in the three ways that the system can write its order, and says how sharp each square ends up. **Not yet tried on a console.**
+
 ## A block of video memory, given back twice
 
 Leaving the way of drawing with all the columns at full size crashed the game once, on the way to the big screen. The function that
@@ -495,7 +524,7 @@ Version 01.000.003 has 80240 types, and there was no copy of it to analyse. The 
 
 - **The engine is the same one, somewhere else.** Each function of it that is known in both builds is `0x648d0` bytes further on, and the end
   of the code `0x65710`. So every other one has to be between those two distances, or close.
-- **What is looked for.** `src/look.h` looks there for fourteen functions, and `src/engine.h` says what they are like in the build that was
+- **What is looked for.** `src/look.h` looks there for nineteen functions, and `src/engine.h` says what they are like in the build that was
   analysed: a number for every 256 bytes, without the addresses that are in the code. A function has to give all of its numbers, from its start to its end,
   and in one place only. In the build that was analysed no other place of the code gives even the first number of any of them.
 - **What they say.** Their addresses tell where data is: the renderer, the table with the functions of the system, both kinds of buffer. When
@@ -504,7 +533,8 @@ Version 01.000.003 has 80240 types, and there was no copy of it to analyse. The 
   the scripts start.
 - **Without the start of the renderer, the end of a frame, the projection, the interfaces or the scene the mod does not start.** The game goes on
   as it was, and the report says which one is not there, what is most like it and up to where. The others are for one thing each, which then
-  stays as the game has it: HDR and 120 Hz, the mirrors, the block that is given back twice, the glass of a sight.
+  stays as the game has it: HDR and 120 Hz, the mirrors, the block that is given back twice, the glass of a sight, the picture sharper where the
+  player looks.
 - **The space after the code** where the mod writes has to be empty.
 - **What is read of the code** is what is around those places, in the way that the loader already reads the start of each function that it takes over.
 
@@ -517,6 +547,8 @@ same numbers, moved, with parts that are missing, changed or that do not agree. 
 1. **Whether each gun loads by its parts** as it should: which joints a revolver or a grenade launcher opens, and how each kind of magazine looks in
    the hand. The report says how each gun moves and what was done with it. And where the sounds of a reload are: not in the animations of the gun.
    Which other guns have a sight like the one of the LE 5: the report says what there is over the barrel of the Lightning Hawk.
+   And whether the headset says where the player looks on firmware 14.23, how far from the truth, and how the system writes its order: the
+   report has the three.
 2. **Whether a standard PS5 keeps the pace**, and how small the picture gets there.
 3. **Other firmware.** The record of the process is found by its contents and the libraries by their names, so nothing else is known to depend on it.
 4. **What happens when the gun goes through a wall**: the shot would leave from behind it.

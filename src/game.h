@@ -100,6 +100,35 @@ enum {
 };
 #define PROGRAM_SHARP 0xe898c4c5u /* "CASScaling" */
 #define PROGRAM_PLAIN 0x35f4fd55u /* "CopyImageWithDepth" */
+/* The sharp one again, only on a part of the picture (core/gaze.c). The game writes down what the GPU has to do in lists, one for each thing
+ * that it draws, and one of its threads goes through them later. */
+#define F_SHARPEN_AT 0x295a990ull   /* (via.render.layer.Scene, list, two numbers): makes the picture of a camera big again. With the sharp one, the last two things in the list are its numbers and its program */
+#define F_NUMBERS_AT 0x2bd7380ull   /* (list, a block of numbers for the programs, 0): gives where to write them, for what comes after in the list */
+#define F_RUN_AT 0x2bd7b90ull       /* (list, columns, rows, 1, 0): the program again, on so many squares of the picture */
+#define F_DISPATCH_AT 0x5960640ull  /* (the GPU's own orders, columns, rows, 1, how): sceAgcCbDispatch, from the thread that goes through the lists */
+#define DISPATCH_FROM_AT 0x2b74a1aull /* where it returns to when it is for something of a list, which is in r13 then */
+#define F_REGISTERS_AT 0x5960690ull /* (the GPU's own orders, the first register, values, how many): sceAgcCbSetShRegisterRangeDirect */
+enum {
+    SCENE_BIG = 0x1718,    /* of the picture once it is big, in pixels: left, top, right, bottom */
+    SCENE_NUMBERS = 0x17b8, /* the block of numbers of the sharp program */
+    LIST_THINGS = 0x58,    /* where each thing is, */
+    LIST_COUNT = 0x64,     /* how many there are here, */
+    LIST_PROGRAM = 0x88,
+    LIST_PIECES = 0x40d0,  /* and where the pieces of LIST_PIECE things before these are: the last LIST_KEPT of them */
+    LIST_N = 0x42d0,
+    LIST_PIECE = 32,
+    LIST_KEPT = 64,
+    THING_WHAT = 0x10,     /* of each one: the block of numbers, or the program */
+    THING_NUMBERS = 0x20,
+    THING_COLUMNS = 0x24,  /* 21 bits. In the next four bytes, the rows */
+    IS_NUMBERS = 0x40c,    /* the first four bytes: how long it is, in 16 bytes, and what it is */
+    IS_RUN = 0x30a,
+    SQUARE = 16,           /* pixels: what each step of the program does, across and down */
+    ORDERS_FROM = 0,       /* the GPU's own orders: where they begin and end, and where the next one goes */
+    ORDERS_TO = 8,
+    ORDERS_NEXT = 0x10,
+    START_REGISTER = 0x204, /* COMPUTE_START_X, Y and Z: the first square. With it, the rows and columns are where it ends */
+};
 #define F_HASH_AT 0x2015d20ull    /* (name, length, -1, length / 4, 0xcc9e2d51, 0x1b873593) */
 /* Video memory: (heap, address) gives a block back. The heap knows its blocks by their addresses, in a table that is open to
  * all places from the hash of each; for one that is not there it crashes. */

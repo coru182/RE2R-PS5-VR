@@ -385,7 +385,7 @@ static uint64_t find_c(const char *name) { /* for the core */
 }
 static const struct { int lib; const char *name; } funcs[] = {
 #define X(ret, lib, name, args) {LIB_##lib, #name},
-    SYSTEM_FUNCS(X) EXTRA_FUNCS(X) VR_FUNCS(X)
+    SYSTEM_FUNCS(X) EXTRA_FUNCS(X) VR_FUNCS(X) GAZE_FUNCS(X)
 #undef X
 };
 /* Fills part of Block.f. Returns how many are missing. */
@@ -519,7 +519,7 @@ static void drain(Log *l, uint32_t to) {
             if (!strncmp(l->line, "@keep ", 6))
                 keep(l->line + 6);
             else if (l->line[0] == '@') { /* for the player */
-                const struct { const char *what, *text; } known[] = {{"rays", T_RAYS}, {"screen", T_ONLY_SCREEN}, {"headset", T_TURN_ON}, {"slow", T_SLOW}, {"first", T_FIRST}, {"third", T_THIRD}, {"hands", T_HANDS}, {"box", T_BOX}, {"nobox", T_NO_BOX}, {"marked", T_NOTED}};
+                const struct { const char *what, *text; } known[] = {{"rays", T_RAYS}, {"screen", T_ONLY_SCREEN}, {"headset", T_TURN_ON}, {"slow", T_SLOW}, {"first", T_FIRST}, {"third", T_THIRD}, {"hands", T_HANDS}, {"box", T_BOX}, {"nobox", T_NO_BOX}, {"marked", T_NOTED}, {"eyes", T_EYES}, {"noeyes", T_NO_EYES}};
                 const struct { const char *what, *text; } hints[] = {{"eject", T_EJECT}, {"release", T_RELEASE}, {"magazine", T_MAGAZINE}, {"slide", T_SLIDE}, {"pump", T_PUMP}, {"shells", T_SHELLS}, {"open", T_OPEN}, {"close", T_CLOSE}, {"unlock", T_UNLOCK}, {"full", T_FULL}, {"empty", T_EMPTY}}; /* what a gun needs */
                 bool hint = false;
                 const char *const ways[] = {T_WAYS};
@@ -658,9 +658,9 @@ static int follow(uint64_t mem) {
             inform(T_SHOWING);
         shown = h.vr_frames;
         if (h.state == S_WANT_VR_SYMBOLS) {
-            uint64_t f[N_VR];
-            const int missing = resolve(f, FIRST_VR, N_VR);
-            say("headset functions found: %d of %d", N_VR - missing, (int)N_VR);
+            uint64_t f[N_VR + N_GAZE];
+            const int missing = resolve(f, FIRST_VR, N_VR), blind = resolve(f + N_VR, FIRST_VR + N_VR, N_GAZE);
+            say("headset functions found: %d of %d, and %d of %d for where the player looks", N_VR - missing, (int)N_VR, N_GAZE - blind, (int)N_GAZE);
             uint32_t next = S_VR_SYMBOLS_READY;
             if (missing) { /* the module then stops by itself */
                 next = 1;

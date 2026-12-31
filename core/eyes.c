@@ -66,7 +66,7 @@ static struct { uint32_t w, h, half, times; } drawn[2];
 /* Without the program that makes the picture big again, the game leaves that step out and says nothing. */
 static volatile int programs = -1; /* not known yet; then 1 if there is the sharp one and 2 if there is the plain one */
 static const uint8_t *at(const void *p) { return (const uint8_t *)(uintptr_t)u64(p); }
-static int program(const uint8_t *end, uint32_t name) {
+static uint64_t program(const uint8_t *end, uint32_t name) {
     const uint8_t *n = at(end + NODE_FIRST), *found = end;
     for (int k = 0; k < 64 && !n[NODE_NONE]; k++) {
         const bool more = u32(n + NODE_NAME) < name;
@@ -74,7 +74,11 @@ static int program(const uint8_t *end, uint32_t name) {
             found = n;
         n = at(n + (more ? NODE_MORE : NODE_LESS));
     }
-    return found != end && u32(found + NODE_NAME) == name && u64(found + NODE_PROGRAM);
+    return found != end && u32(found + NODE_NAME) == name ? u64(found + NODE_PROGRAM) : 0;
+}
+uint64_t scene_program(const uint8_t *layer, uint32_t name) {
+    const uint8_t *const file = at(layer + SCENE_PROGRAMS);
+    return file && file[FILE_READY] ? program(at(file + FILE_PROGRAMS), name) : 0;
 }
 static void scene(uint8_t *layer) {
     void (*const real)(uint8_t *) = (void (*)(uint8_t *))(uintptr_t)taken[SCENE]->tramp;
@@ -123,7 +127,7 @@ static void scene(uint8_t *layer) {
         drawn[i].times++;
         const uint8_t *const file = at(layer + SCENE_PROGRAMS);
         if (file && file[FILE_READY])
-            programs = program(at(file + FILE_PROGRAMS), PROGRAM_SHARP) | program(at(file + FILE_PROGRAMS), PROGRAM_PLAIN) << 1;
+            programs = (scene_program(layer, PROGRAM_SHARP) != 0) | (scene_program(layer, PROGRAM_PLAIN) != 0) << 1;
     }
 }
 
@@ -514,6 +518,7 @@ static int l_eyes(lua_State *L) {
         eye[k].dy = (t - b) / (t + b);
     }
     on = true;
+    gaze_frame(eye[0].camera, eye[1].camera, o, i, t, b);
     return 0;
 }
 static Vec turned(const float *q, Vec v) {
@@ -655,4 +660,5 @@ void eyes_open(Arena *a, const Tdb *t, lua_State *L) {
     lua_setglobal(L, "vr");
     bones_open(L);
     glass_open(L, A);
+    gaze_open(L, A);
 }

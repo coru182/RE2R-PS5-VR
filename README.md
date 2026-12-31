@@ -48,6 +48,7 @@ The police station was always meant to be walked through with a flashlight in on
 - **A sight to look through**: the one of the LE 5 submachine gun is clear here, with a red mark where the shot goes
 - **A flashlight that follows you**: in your left hand, or on the gun while both hands hold it. In the dark it goes on by itself
 - **A knife that cuts when you swing it**
+- **Sharper where you look**, if you choose it: the headset follows your eyes and the picture is sharper right there
 - **Comfort**: turning in steps, eye height, crosshair on or off, smoothing, sharpness, vibration
 - **A menu inside the headset**, drawn with the game's own interface, in English and Spanish. It also says what each button does and how each gun is loaded
 - **Menus, maps and films on a big screen** that hangs where you are looking
@@ -75,6 +76,7 @@ The police station was always meant to be walked through with a flashlight in on
 | Flashlight in the hand | Works on console |
 | Flashlight on the gun, with both hands on it | New in this release, not yet confirmed on console |
 | Looking through the sight of the LE 5 | New in this release, not yet confirmed on console |
+| Sharper where you look | New in this release, not yet tried on a console |
 | Menu, item box filled with things to try | Works on console |
 | Reloading from the belt | Works on console |
 | HDR and 120 Hz left on in the console | HDR: works on console. 120 Hz: not yet confirmed |
@@ -189,7 +191,7 @@ Tap **L3 + R3** while you play. Up and down move, left and right change, **Cross
 | Page | What is there |
 |---|---|
 | **Camera**, **Picture**, **Centre the view** | First or third person; inside the game or on a big screen; what you are looking at becomes the front |
-| **View** | Eye height, eyes forward, smoothing (less of it, less of a trail), sharpness, crosshair |
+| **View** | Eye height, eyes forward, smoothing (less of it, less of a trail), sharpness, sharper [where you look](#sharper-where-you-look), crosshair |
 | **Movement** | Turning: smooth, or 30 or 45 degrees at once. Walking to where you look, or to the front |
 | **Hands and guns** | Hands on or off, reload, put the gun away, how it aims, angle of the gun, flashlight, vibration |
 | **Sense buttons**, **How to reload** | The tables above, in the headset |
@@ -197,6 +199,16 @@ Tap **L3 + R3** while you play. Up and down move, left and right change, **Cross
 | **Something is wrong?** | Marks the moment in the report, and says how to send it |
 | **Debug messages** | *No*: the notifications only say what fails, or what you ask for |
 | **Language / Idioma** | English or Spanish. The first time, the one of the game |
+
+### Sharper where you look
+
+The game draws the picture at 90% of its size and then makes it bigger and sharper, all of it the same. With this option the part that you look at is made sharper than the rest, and it follows your eyes. It is still the picture that the game drew: there is no more detail in it, it is seen better.
+
+1. In the console: **Settings**, **Accessories**, **PlayStation VR2**, **Eye Tracking**. *Enable Eye Tracking*, and *Adjust Eye Tracking* once with the headset on.
+2. In the game, tap **L3 + R3**, **View**, **Sharper where you look**.
+3. *With a lens, to try it* makes what you look at bigger. If the lens is somewhere else, adjust the eye tracking again. Then choose *Yes* or *Yes, more*.
+
+Your eyes are looked at only while the option is on. Where they look is used for the next picture and not kept: the report says how many times both were seen, and the last place.
 
 ## Troubleshooting
 
@@ -217,6 +229,8 @@ Each run writes `/data/re2vr/re2vr.txt`; the one before stays in `re2vr_prev.txt
 | The gun points higher or lower than your hand | Menu, Hands and guns, Gun angle |
 | You cannot see well through the sight of the LE 5 | Please report it: the file says how the model of the gun is made |
 | A gun is crooked in your hand, or the flashlight gives no light | Please report which gun it is: the file says how each one goes in the hand |
+| *The headset does not see your eyes* | The middle of the view is sharper meanwhile. See [how to turn eye tracking on](#sharper-where-you-look) |
+| *The picture cannot be sharper where you look* | The rest goes on as always. Please report it: the file says why |
 | You see the inside of the neck or of the clothes | Menu, View, Eyes forward |
 | A trail behind what moves | Menu, View, Smoothing: *Little* |
 | The picture swims when you turn your head | Hold L3 + R3 with **R1**: another choice of three |
@@ -238,7 +252,7 @@ While it works, the mod turns off ray tracing and the effects that do not go wit
 ## Credits
 
 - **praydog** and contributors, for [REFramework](https://github.com/praydog/REFramework): what RE Engine needs in VR, and controls worth copying
-- **theghostonline**, for [AstroBotVR2](https://github.com/theghostonline1/AstroBotVR2); **thenayr**, for [VIVR](https://github.com/thenayr/vivr); and **Papyszoo**, for [botw-bettervr-ps5](https://github.com/Papyszoo/botw-bettervr-ps5): the groundwork on the PS VR2 that this project studied
+- **theghostonline**, for [AstroBotVR2](https://github.com/theghostonline1/AstroBotVR2); **thenayr**, for [VIVR](https://github.com/thenayr/vivr), which had the idea of making the picture sharper where the player looks; and **Papyszoo**, for [botw-bettervr-ps5](https://github.com/Papyszoo/botw-bettervr-ps5): the groundwork on the PS VR2 that this project studied
 - **glvckoma**, for the addresses of version 01.000.003 that the scripts need, and **JhoanMancilla**, for checking them on another console: both for [RE2R-PS5-COOP](https://github.com/coru182/re2r-ps5-coop/issues/1)
 - **John Törnblom** and contributors, for [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk)
 - **Lua.org, PUC-Rio**, for [Lua](https://www.lua.org/)

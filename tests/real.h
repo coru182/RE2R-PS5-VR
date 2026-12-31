@@ -38,8 +38,8 @@ static void e_locals(void *c) { (void)c; if (within != 1) real_bad++; }
 /* ---- HOOKS */
 #define CAMERA 0x123400000000ull
 #define WRONG(c) do { if (!(c)) { if (real_bad++ < 10) printf("WRONG real.h:%d: %s\n", __LINE__, #c); } } while (0)
-enum { N_REAL = 15, F_SHOOT_AT = 0x19a2580, F_BLOW_AT = 0x10b6d30, F_HIT_AT = 0x82cd90, F_WEAPONS_AT = 0x1419ee0, F_TORCH_AT = 0x178e4a0 };
-static const uint64_t real_at[N_REAL] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT, F_GIVE_BACK_AT, F_INPUT_AT, F_DARK_AT, F_FIRE_AT, F_MUZZLE_AT, F_SHOOT_AT, F_BLOW_AT, F_HIT_AT, F_WEAPONS_AT, F_TORCH_AT};
+enum { N_REAL = 17, F_SHOOT_AT = 0x19a2580, F_BLOW_AT = 0x10b6d30, F_HIT_AT = 0x82cd90, F_WEAPONS_AT = 0x1419ee0, F_TORCH_AT = 0x178e4a0 };
+static const uint64_t real_at[N_REAL] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT, F_GIVE_BACK_AT, F_INPUT_AT, F_DARK_AT, F_FIRE_AT, F_MUZZLE_AT, F_SHARPEN_AT, F_DISPATCH_AT, F_SHOOT_AT, F_BLOW_AT, F_HIT_AT, F_WEAPONS_AT, F_TORCH_AT};
 static uint8_t real_head[N_REAL][8];
 static uint64_t real_gui[3]; /* a panel, a hidden one and one on a texture */
 static volatile long real_drawn[3], real_calls;
@@ -216,10 +216,88 @@ static void real_named(bool ours) {
     ((void (*)(void *, void *))(uintptr_t)(addr(G) + F_WEAPONS_AT))(real_trouble, who);
     ((void (*)(void *, void *))(uintptr_t)(addr(G) + F_TORCH_AT))(real_trouble, who);
 }
+/* What makes the picture big again, in a list of the game: its own functions write down what has to run, and its own code goes through it
+ * and tells the GPU. The function that is taken over keeps its beginning and its end; in between, only what it writes at the end. The
+ * system is made up: it says that everything begins at the first square. tests/sharp.h has the rest of the cases. */
+enum { DISPATCH_WAY_AT = 0x2b749c0, DISPATCH_OUT_AT = 0x2b74f28, NEW_ROOM_AT = 0x2be0940, NEW_PIECE_AT = 0x2be0980, SET_SLOT_AT = 0x6790ad0, DISPATCH_SLOT_AT = 0x6790ad8 };
+static bool real_big_ready;
+static volatile long real_sharper, real_as_game;
+static uint8_t real_file[0x400], real_programs[2][0x100];
+static uint64_t e_new(void *heap, uint32_t n) { (void)heap; (void)n; WRONG(!"the list wants more room"); return 0; }
+static uint64_t e_piece(void *heap, uint32_t n) { static uint64_t piece[256][LIST_PIECE]; static uint32_t k; (void)heap; WRONG(n == LIST_PIECE); return addr(piece[__atomic_fetch_add(&k, 1, __ATOMIC_RELAXED) % 256]); }
+static uint32_t *e_order(uint64_t *orders, uint32_t n) { uint32_t *const o = (uint32_t *)(uintptr_t)orders[2]; orders[2] += 4 * n; WRONG(orders[2] <= orders[1]); return o; }
+static void e_registers(uint64_t *orders, uint32_t first, const uint32_t *v, uint32_t n) { uint32_t *const o = e_order(orders, n + 2); o[0] = 0xc0007600u | n << 16; o[1] = first; memcpy(o + 2, v, 4 * n); }
+static uint32_t *e_dispatch(uint64_t *orders, uint32_t x, uint32_t y, uint32_t z, uint32_t how) {
+    uint32_t *const o = e_order(orders, 5); const uint32_t is[5] = {0xc0031500u, x, y, z, how | 5};
+    memcpy(o, is, 20); return o;
+}
+__attribute__((used)) static uint64_t e_big(uint8_t *layer, uint8_t *list, uint32_t a, uint32_t b) {
+    uint8_t *const block = layer + 0x1900;
+    WRONG(a == 0 && b == 5);
+    float *const to = ((float *(*)(uint8_t *, void *, uint32_t))(uintptr_t)(addr(G) + F_NUMBERS_AT))(list, block, 0);
+    const float c[5] = {0.9f, 0.9f, -0.05f, -0.05f, -0.1665557f}; const uint32_t rest[3] = {0xb000u + 340, 0x40e66666, 0};
+    const uint64_t numbers = addr(block);
+    if (!to) return 0;
+    memcpy(to, c, 20); memcpy(to + 5, rest, 12); memcpy(layer + SCENE_NUMBERS, &numbers, 8);
+    ((void (*)(uint8_t *, uint32_t, uint32_t, uint32_t, uint32_t))(uintptr_t)(addr(G) + F_RUN_AT))(list, 120, 135, 1, 0);
+    return 1;
+}
+__attribute__((naked)) static void e_big_and_out(void) { __asm__("call e_big\n leaq -0x28(%rbp), %rsp\n popq %rbx\n popq %r12\n popq %r13\n popq %r14\n popq %r15\n popq %rbp\n ret"); }
+/* into the middle of the game's code that goes through a list, as it is there: the orders, the thing in r13, and what says how */
+__attribute__((naked)) static void real_way(__attribute__((unused)) uint64_t *orders, __attribute__((unused)) const uint8_t *thing, __attribute__((unused)) const void *how, __attribute__((unused)) uint64_t at) {
+    __asm__("pushq %rbp\n pushq %rbx\n pushq %r12\n pushq %r13\n pushq %r14\n pushq %r15\n subq $0x508, %rsp\n movq %rdi, 0x170(%rsp)\n movq %rsi, %r13\n movq %rdx, 0x4f0(%rsp)\n jmpq *%rcx");
+}
+__attribute__((naked)) static void e_way_out(void) { __asm__("addq $0x508, %rsp\n popq %r15\n popq %r14\n popq %r13\n popq %r12\n popq %rbx\n popq %rbp\n ret"); }
+static void real_big_start(void) {
+    void (*const set)(uint64_t *, uint32_t, const uint32_t *, uint32_t) = e_registers; uint32_t *(*const run)(uint64_t *, uint32_t, uint32_t, uint32_t, uint32_t) = e_dispatch;
+    put64(SET_SLOT_AT, (uint64_t)(uintptr_t)set); put64(DISPATCH_SLOT_AT, (uint64_t)(uintptr_t)run);
+    jump_to(F_SHARPEN_AT + 0x11, (void *)e_big_and_out); jump_to(DISPATCH_OUT_AT, (void *)e_way_out); jump_to(NEW_ROOM_AT, (void *)e_new); jump_to(NEW_PIECE_AT, (void *)e_piece);
+    const uint64_t end = addr(real_programs[0]), node = addr(real_programs[1]); const uint32_t name = PROGRAM_SHARP;
+    real_programs[0][NODE_NONE] = 1; memcpy(real_programs[0] + NODE_FIRST, &node, 8);
+    memcpy(real_programs[1] + NODE_LESS, &end, 8); memcpy(real_programs[1] + NODE_MORE, &end, 8); memcpy(real_programs[1] + NODE_NAME, &name, 4); memcpy(real_programs[1] + NODE_PROGRAM, &node, 8);
+    real_file[FILE_READY] = 1; memcpy(real_file + FILE_PROGRAMS, &end, 8);
+    __atomic_store_n(&real_big_ready, true, __ATOMIC_RELEASE);
+}
+static void real_big(int i, uint32_t before) {
+    static __thread uint8_t layer[0x1a00], list[0x4300], room[0x4000]; static __thread uint32_t orders[256];
+    const uint64_t camera = CAMERA + (uint64_t)i * 0x1000, file = addr(real_file), at = addr(room), sharp = addr(real_programs[1]), bound = addr(real_node), first = e_piece(NULL, LIST_PIECE);
+    const float edges[4] = {0, 0, 1920, 2160}; const uint32_t size = 0x20, much = sizeof room, piece = LIST_PIECE, one = 1;
+    memset(list, 0, sizeof list); memset(layer, 0, sizeof layer);
+    memcpy(layer + SCENE_CAMERA, &camera, 8); memcpy(layer + SCENE_PROGRAMS, &file, 8); memcpy(layer + SCENE_BIG, edges, 16); memcpy(layer + 0x1910, &size, 4); memcpy(layer + 0x191c, &one, 4);
+    memcpy(list + 0x48, &at, 8); memcpy(list + 0x50, &much, 4); memcpy(list + LIST_THINGS, &first, 8); memcpy(list + 0x60, &piece, 4); memcpy(list + LIST_PIECES, &first, 8); memcpy(list + LIST_N, &one, 4);
+    memcpy(list + LIST_PROGRAM, &sharp, 8); memcpy(list + 0xa0, &bound, 8); memcpy(list + 0xa8, &bound, 8);
+    for (uint32_t k = 0; k < before; k++) ((void (*)(uint8_t *, uint32_t, uint32_t, uint32_t, uint32_t))(uintptr_t)(addr(G) + F_RUN_AT))(list, 1, 1, 1, 0);
+    WRONG(((uint64_t(*)(uint8_t *, uint8_t *, uint32_t, uint32_t))(uintptr_t)(addr(G) + F_SHARPEN_AT))(layer, list, 0, 5) == 1);
+    uint64_t *const queue = (uint64_t[4]){addr(orders), addr(orders + 256), addr(orders), addr(orders + 256)};
+    static uint64_t how[8], b[8], c[4]; c[2] = 0x8040; b[5] = addr(c); how[2] = addr(b); const uint64_t way[8] = {[7] = addr(how)};
+    uint32_t start[3] = {0, 0, 0}, here, n, parts = 0; float last = 0, numbers[8] = {0};
+    memcpy(&here, list + LIST_COUNT, 4); memcpy(&n, list + LIST_N, 4);
+    for (uint32_t k = 0; k < (n - 1) * LIST_PIECE + here; k++) {
+        uint64_t things; memcpy(&things, list + LIST_PIECES + 8 * (k / LIST_PIECE), 8);
+        const uint8_t *const thing = (const uint8_t *)(uintptr_t)((const uint64_t *)(uintptr_t)things)[k % LIST_PIECE];
+        if (*thing == 0xc) { memcpy(numbers, thing + THING_NUMBERS, 32); continue; }
+        WRONG(*thing == 0xa);
+        real_way(queue, thing, way, addr(G) + DISPATCH_WAY_AT);
+        int runs = 0; uint32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        for (const uint32_t *o = orders; o < (const uint32_t *)(uintptr_t)queue[2]; o += (o[0] >> 16 & 0x3fff) + 2) {
+            if (o[0] >> 8 == 0xc00376) memcpy(start, o + 2, 12);
+            else { runs++; WRONG(o[0] == 0xc0031500u && o[3] == 1 && (o[4] & ~4u) == 0x8041); x0 = o[4] & 4 ? 0 : start[0]; y0 = o[4] & 4 ? 0 : start[1]; x1 = o[1]; y1 = o[2]; }
+        }
+        WRONG(runs == 1 && !start[0] && !start[1] && !start[2]);
+        queue[2] = queue[0];
+        if (k < before) { WRONG(x0 == 0 && y0 == 0 && x1 == 1 && y1 == 1); continue; }
+        if (!parts++) { WRONG(x0 == 0 && y0 == 0 && x1 == 120 && y1 == 135); continue; }
+        WRONG(x0 > 5 && y0 > 5 && x0 + 12 < x1 && y0 + 12 < y1 && x1 < 115 && y1 < 130 && -numbers[4] > last && near(numbers[0], 0.9f)); /* a part, sharper than the one before */
+        last = -numbers[4];
+    }
+    WRONG(parts == 1 || (parts == 5 && near(last, 0.2f) && i < 2));
+    if (parts == 5) real_sharper++; else real_as_game++;
+}
 static void real_call(bool eyes) {
     static __thread unsigned times;
     real_shot(false);
     if (++times % 8 == 1) real_named(false); /* they run a script, and only one can at a time: not so often that the others have to wait */
+    if (__atomic_load_n(&real_big_ready, __ATOMIC_ACQUIRE)) real_big((int)(times % 3), (times * 7) % 40);
     for (int k = 0; k < 24; k++) real_scene(k % 3, k / 3 & 1, k / 6 & 1, k < 12, eyes);
     float m[16], out[36];
     for (int i = 0; i < 3; i++) { /* the third camera is nobody's */
@@ -242,6 +320,7 @@ static void real_drawing_time(void) { /* between the scripts' BeginRendering and
     static int since;
     if (G[F_SCENE_AT] != 0xE9) { since = 0; return; }
     if (++since < 10 || !said_now()) return;
+    if (!real_big_ready && G[F_SHARPEN_AT] == 0xE9) real_big_start();
     real_memory(true);
     real_controller();
     real_flashlight(true);

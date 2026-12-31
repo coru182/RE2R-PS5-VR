@@ -392,7 +392,10 @@ static int l_aim(lua_State *L) { /* aim(address of the gun, place and turn as th
         recore_push_vec(L, 3, out + i);
     return 4;
 }
+static HookSlot *sharp_own(uint64_t fn, void *entry); /* tests/sharp.h */
 HookSlot *hooks_own(uint64_t fn, void *entry) {
+    if (fn == F_DISPATCH_AT || fn == F_SHARPEN_AT)
+        return sharp_own(fn, entry);
     void *const real[N_TAKEN] = {(void *)game_projection, (void *)game_draw, (void *)game_matrix, (void *)game_mirror, (void *)game_scene, (void *)game_give_back, (void *)game_input, (void *)game_dark, (void *)game_fire, (void *)game_muzzle};
     static const uint64_t at[N_TAKEN] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT, F_GIVE_BACK_AT, F_INPUT_AT, F_DARK_AT, F_FIRE_AT, F_MUZZLE_AT};
     HookSlot *s = &slots[n_slots];
@@ -637,6 +640,7 @@ static int l_part_of(lua_State *L) { /* part_of(file): another file of the test,
     lua_call(L, 0, 1);
     return 1;
 }
+#include "sharp.h"
 static int l_load(lua_State *L) {
     size_t n;
     const char *s = luaL_checklstring(L, 1, &n);
@@ -689,6 +693,7 @@ int main(int c, char **v) {
     V->output = (uintptr_t)output;
     V->f.sceKernelGetProcessTime = clock_us;
     A->base = (uintptr_t)fire_back - FIRE_FROM;
+    sharp_open();
     static uint8_t renderer[RENDERER_SHARP + 1];
     const uint8_t *const its = renderer;
     uint8_t *const page = (uint8_t *)((A->base + RENDERER_AT) & ~4095ull);
@@ -710,8 +715,12 @@ int main(int c, char **v) {
     L0 = recore_lua(core);
     static const luaL_Reg f[] = {{"make", l_make}, {"refs", l_refs}, {"poke", l_poke}, {"model", l_model}, {"model_state", l_model_state}, {"poke4", l_poke4}, {"pokef", l_pokef}, {"peek4", l_peek4}, {"hooks", l_hooks}, {"projection", l_projection}, {"mirror", l_mirror},
                                  {"draw", l_draw}, {"headset", l_headset}, {"shot", l_shot_of}, {"next_frame", l_next}, {"fire", l_fire}, {"eyes_done", l_done}, {"loud", l_loud}, {"load_script", l_load},
-                                 {"stats", l_stats}, {"now_ms", l_time}, {"pace", l_pace}, {"slow", l_slow}, {"give_back", l_give_back}, {"scene", l_scene}, {"programs", l_programs}, {"dark", l_dark}, {"input", l_input}, {"aim", l_aim}, {"wait", l_wait}, {"pad", l_pad}, {"kept", l_kept}, {"stopped", l_stopped}, {"hands", l_hands}, {"doing", l_doing}, {NULL, NULL}};
+                                 {"stats", l_stats}, {"now_ms", l_time}, {"pace", l_pace}, {"slow", l_slow}, {"give_back", l_give_back}, {"scene", l_scene}, {"programs", l_programs}, {"big", l_big}, {"square", l_square}, {"sharp_hooks", l_sharp_hooks}, {"look", l_look}, {"dark", l_dark}, {"input", l_input}, {"aim", l_aim}, {"wait", l_wait}, {"pad", l_pad}, {"kept", l_kept}, {"stopped", l_stopped}, {"hands", l_hands}, {"doing", l_doing}, {NULL, NULL}};
     luaL_newlib(L0, f);
+    lua_pushinteger(L0, H_ACTIVE);
+    lua_setfield(L0, -2, "ACTIVE");
+    lua_pushinteger(L0, H_REJECTED);
+    lua_setfield(L0, -2, "REJECTED");
     lua_setglobal(L0, "sim");
     lua_register(L0, "__cost", l_cost);
     eyes_open(A, &T, L0);

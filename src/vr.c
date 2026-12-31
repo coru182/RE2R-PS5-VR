@@ -334,6 +334,7 @@ static int show(bool slow) {
             head = p;
             have_pose = true;
         }
+        headset_gaze(t);
         View v;
         Shot shot;
         last = picture_done();
@@ -390,6 +391,7 @@ static int show(bool slow) {
                 (double)head.pos.x, (double)head.pos.y, (double)head.pos.z, (double)head.turn.x, (double)head.turn.y, (double)head.turn.z, (double)head.turn.w, (int)tracked, (int)shown);
             times_say();
             hands_say();
+            headset_gaze_say();
             told = t;
             begun_at = last;
             shown = again = full = failed = tracked = places = inside = 0;

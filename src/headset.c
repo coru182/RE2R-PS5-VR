@@ -24,7 +24,7 @@ typedef struct { void *layers; uint32_t count, pad; } LayerSet;
 float fov[4], eye_gap = 0.063f, refresh_us = 11111, picture_us = 11111;
 static Mem m_tracker, m_work, m_display;
 static int hmd = -1, port = -1;
-static bool up_hmd2, up_tracker, up_device, up_reproj, up_vr, up_buffers, in_use;
+static bool up_hmd2, up_tracker, up_device, up_reproj, up_vr, up_buffers, in_use, gazing;
 static uint8_t layers[MOST][LAYER_BYTES] __attribute__((aligned(16)));
 static LayerSet sets[MOST];
 
@@ -299,6 +299,9 @@ void headset_close(void) {
         if (!rc)
             release(&m_tracker);
     }
+    if (gazing)
+        F->sceHmd2InternalGazeStop();
+    gazing = false;
     if (hmd >= 0)
         F->sceHmd2Close(hmd);
     if (up_hmd2)
@@ -346,6 +349,79 @@ bool headset_pose(uint64_t time, Pose *p) {
     if (rc && told++ < 5)
         say("no head from the tracker, %d us ahead: 0x%x", (int)(time - now()), (unsigned)rc);
     return !rc;
+}
+
+/* Where the player looks. It starts when the scripts ask for it, and stops a while after they no longer do. */
+#define ASKED_US 1000000u   /* they ask in every frame */
+#define BLIND_US 3000000u   /* with no eyes seen for this long it starts again: it can begin without them and stay like that (VIVR) */
+#define MOST_BLIND_US 30000000u
+
+static struct { uint32_t reads, seen, fresh, refused, again; int last; uint32_t status; float right, up; } gaze;
+void headset_gaze(uint64_t t) {
+    static uint64_t since, before, wait;
+    Link *const k = &B->link;
+    const uint64_t asked = k->follow;
+    if (!asked || t > asked + ASKED_US) {
+        if (gazing)
+            say("the eyes of the player are no longer looked at -> 0x%x", (unsigned)F->sceHmd2InternalGazeStop());
+        gazing = false;
+        if (k->eyes == EYES_ON)
+            k->eyes = EYES_OFF;
+        return;
+    }
+    if (k->eyes == EYES_NONE)
+        return;
+    if (!F->sceHmd2InternalGazeStart || !F->sceHmd2InternalGazeStop || !F->sceHmd2GazeGetResult) {
+        say("where the player looks cannot be known: the headset's library has no function for it");
+        k->eyes = EYES_NONE;
+        return;
+    }
+    if (!gazing) {
+        const int rc = F->sceHmd2InternalGazeStart();
+        say("the eyes of the player are looked at from now on -> 0x%x", (unsigned)rc);
+        gazing = true;
+        since = t;
+        wait = BLIND_US;
+        k->eyes = EYES_ON;
+    }
+    const struct { uint32_t size; int32_t handle; uint64_t r; } q = {.size = 0x10, .handle = hmd};
+    struct { uint32_t size, status; uint64_t time; uint32_t both; float dir[3]; uint32_t rest[6]; } r;
+    _Static_assert(sizeof q == 0x10 && sizeof r == 0x38, "gaze");
+    memset(&r, 0, sizeof r);
+    r.size = sizeof r;
+    const int rc = F->sceHmd2GazeGetResult(&q, &r);
+    gaze.reads++;
+    gaze.refused += rc != 0;
+    gaze.last = rc;
+    gaze.status = r.status;
+    if (!rc && !r.status && r.both && r.dir[2] < -0.3f && absf(r.dir[0]) <= 1 && absf(r.dir[1]) <= 1) {
+        const float at[2] = {r.dir[0] / -r.dir[2], r.dir[1] / -r.dir[2]};
+        uint64_t both;
+        memcpy(&both, at, 8);
+        k->gaze = both;
+        __atomic_store_n(&k->gazed, t, __ATOMIC_RELEASE);
+        gaze.seen++;
+        gaze.fresh += r.time != before;
+        gaze.right = at[0];
+        gaze.up = at[1];
+        before = r.time;
+        since = t;
+        wait = BLIND_US;
+    } else if (t - since > wait) {
+        F->sceHmd2InternalGazeStop();
+        const int start = F->sceHmd2InternalGazeStart();
+        if (gaze.again++ < 10)
+            say("no eyes seen for %d seconds, status %d: it starts again -> 0x%x", (int)(wait / 1000000), (int)r.status, (unsigned)start);
+        since = t;
+        wait = wait * 2 < MOST_BLIND_US ? wait * 2 : MOST_BLIND_US;
+    }
+}
+void headset_gaze_say(void) {
+    if (!gaze.reads)
+        return;
+    say("  the eyes: both seen in %d of %d readings, %d of them new; %d refused, the last answer 0x%x with status %d; started again %d times; the last time they looked %f degrees to the right and %f up", (int)gaze.seen,
+        (int)gaze.reads, (int)gaze.fresh, (int)gaze.refused, (unsigned)gaze.last, (int)gaze.status, (int)gaze.again, (double)(57.29578f * angle(gaze.right, 1)), (double)(57.29578f * angle(gaze.up, 1)));
+    gaze.reads = gaze.seen = gaze.fresh = gaze.refused = 0;
 }
 
 int headset_show(int picture, uint64_t frame, uint64_t display, const View *v) {

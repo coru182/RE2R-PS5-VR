@@ -23,6 +23,8 @@ typedef struct {
     uint32_t n_wrappers;
     /* what the two eyes need, and the models */
     uint64_t projection, mirror, gui_draw, gui_matrix, scene, give_back, vertices_kind, indices_kind;
+    /* the picture sharper on a part of it. Without one of these, that is not offered */
+    uint64_t sharpen, numbers, run, dispatch, dispatch_from, registers;
     /* where the game keeps the addresses of functions of the system: the one of the stack's guard, and those of libScePad */
     uint64_t guard, pad[N_PAD];
     /* the game's own, which are in its type database too. 0: they are found there by their names (core/eyes.c) */
@@ -40,7 +42,8 @@ static const Where BUILDS[] = {
 #else
      .ask = ASK_AT, .ask_fn = ASK_FN, .tv = TV_QUESTIONS, .renderer = RENDERER_AT,
      .projection = F_PROJECTION_AT, .mirror = F_MIRROR_AT, .gui_draw = F_GUI_DRAW_AT, .gui_matrix = F_GUI_MATRIX_AT, .scene = F_SCENE_AT,
-     .give_back = F_GIVE_BACK_AT, .vertices_kind = VERTICES_KIND, .indices_kind = INDICES_KIND, .guard = GUARD_AT, .pad = PAD_IMPORTS,
+     .give_back = F_GIVE_BACK_AT, .vertices_kind = VERTICES_KIND, .indices_kind = INDICES_KIND,
+     .sharpen = F_SHARPEN_AT, .numbers = F_NUMBERS_AT, .run = F_RUN_AT, .dispatch = F_DISPATCH_AT, .dispatch_from = DISPATCH_FROM_AT, .registers = F_REGISTERS_AT, .guard = GUARD_AT, .pad = PAD_IMPORTS,
      .input = F_INPUT_AT, .dark = F_DARK_AT, .fire = F_FIRE_AT, .muzzle = F_MUZZLE_AT, .fire_from = FIRE_FROM, .fire_room = 1},
 #endif
     /* Version 01.000.003. What the scripts need of the engine was contributed to RE2R-PS5-COOP, in its issue 1, and works there. The

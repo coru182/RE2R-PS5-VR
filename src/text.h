@@ -23,6 +23,10 @@ static bool spanish; /* what the player reads: see language() in loader.c */
     "No pude apagar el trazado de rayos, y con el no te puedo meter adentro. Apagalo en Opciones, Graficos.")
 #define T_SLOW SAYS("RE2 does not reach 90 frames per second: going on at 60. The headset turns off for a moment.", \
     "RE2 no llega a 90 cuadros por segundo: sigo a 60. El visor se apaga un momento.")
+#define T_EYES SAYS("The headset does not see your eyes: the sharper part stays in the middle. Look at Settings, Accessories, PlayStation VR2, Eye Tracking.", \
+    "El visor no ve tus ojos: la parte mas nitida queda en el medio. Mira en Ajustes, Accesorios, PlayStation VR2, el seguimiento ocular.")
+#define T_NO_EYES SAYS("The picture cannot be made sharper where you look: it stays as it was. The reason is in the report.", \
+    "No pude hacer la imagen mas nitida donde miras: queda como estaba. El motivo esta en el informe.")
 #define T_FIRST SAYS("First person. The menu could not be opened: L3 and R3 together change the camera.", \
     "Primera persona. No pude abrir el menu: L3 y R3 juntos cambian de camara.")
 #define T_THIRD SAYS("Third person. The menu could not be opened: L3 and R3 together change the camera.", \
