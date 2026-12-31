@@ -42,7 +42,7 @@ static void on_log(void *c, const char *lv, const char *m) {
 }
 
 /* ---- objects: memory of their own, with a number that says what they are */
-typedef struct { uint64_t vt; int32_t refs, pad; uint64_t f[62]; uint32_t type, magic; } Thing;
+typedef struct { uint64_t vt; int32_t refs, pad; uint64_t f[94]; uint32_t type, magic; } Thing;
 static Thing *thing(uint64_t a) {
     Thing *t = (Thing *)(uintptr_t)a;
     return a && a > 0x10000 && !(a & 7) && t->magic == 0x7E57 ? t : NULL;
@@ -83,6 +83,8 @@ static int l_peek4(lua_State *L) {
     lua_pushinteger(L, v);
     return 1;
 }
+
+#include "model.h"
 
 /* ---- the core's side of the game */
 static const char *full(uint32_t t) { return T.full[t]; }
@@ -681,7 +683,7 @@ int main(int c, char **v) {
     if (!core)
         return 2;
     L0 = recore_lua(core);
-    static const luaL_Reg f[] = {{"make", l_make}, {"refs", l_refs}, {"poke", l_poke}, {"poke4", l_poke4}, {"pokef", l_pokef}, {"peek4", l_peek4}, {"hooks", l_hooks}, {"projection", l_projection}, {"mirror", l_mirror},
+    static const luaL_Reg f[] = {{"make", l_make}, {"refs", l_refs}, {"poke", l_poke}, {"model", l_model}, {"model_state", l_model_state}, {"poke4", l_poke4}, {"pokef", l_pokef}, {"peek4", l_peek4}, {"hooks", l_hooks}, {"projection", l_projection}, {"mirror", l_mirror},
                                  {"draw", l_draw}, {"headset", l_headset}, {"shot", l_shot_of}, {"next_frame", l_next}, {"fire", l_fire}, {"eyes_done", l_done}, {"loud", l_loud}, {"load_script", l_load},
                                  {"stats", l_stats}, {"now_ms", l_time}, {"pace", l_pace}, {"slow", l_slow}, {"give_back", l_give_back}, {"scene", l_scene}, {"programs", l_programs}, {"dark", l_dark}, {"input", l_input}, {"aim", l_aim}, {"wait", l_wait}, {"pad", l_pad}, {"kept", l_kept}, {"stopped", l_stopped}, {"hands", l_hands}, {"doing", l_doing}, {NULL, NULL}};
     luaL_newlib(L0, f);

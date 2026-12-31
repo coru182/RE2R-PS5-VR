@@ -30,10 +30,11 @@ local bag = { all = { herb, slot(3, pistol), slot(4, revolver), slot(6, smg), sl
 bag.near = { bag.all[2], herb, bag.all[5] } -- of the four directions
 M[LIST] = { get_Count = function(o) return #o.list end, get_Item = function(o, i) return o.list[i + 1].at end }
 local function of(index) for _, s in ipairs(bag.all) do if s.props.Index == index then return s end end end
-local function changes(to, index) -- the game changes the gun, and the character moves its arms for a while
+local function changes(to, index) -- the game waits for another gun
     bag.asked[#bag.asked + 1] = index
     if bag.refuses then return false end
-    bag.main, equipment.props.EquipWeapon, condition.props.IsChangeWeapon = to, to.w and to.w.o.at or nil, true
+    bag.main = to
+    W.wants(to.w and to.w.o.at and to.w)
     return true
 end
 M[BAG] = { get_MainSlot = function() return bag.main.at end, getNumber = function(_, id) check(id == 7, "it counts something else: %s", tostring(id)) return bag.bullets end, get_Slots = function() return new(LIST, { list = bag.all }).at end, get_ShortcutSlots = function() return new(LIST, { list = bag.near }).at end, getSlot = function(_, i) local s = of(i) return s and s.at end,
@@ -51,7 +52,7 @@ away() has(pistol) put_right(HIP) squeeze() check(#bag.asked == 0 and not doing(
 -- A short gun at the hip of the right hand, and out of there again.
 away() has(pistol) put_right(FRONT) mark() squeeze() check(#bag.asked == 0 and not doing(HOLSTER), "a gun is put away in the air") local was = felt() put_right(HIP, X(-60)) check(doing(HOLSTER) and felt() ~= was, "at the hip, the hand is not told, or its grip is to aim: %d", sim.doing())
 was = felt() frames(100) check(felt() == was, "it is told again and again") squeeze() check(last() == -3 and equipment.props.EquipWeapon == nil and felt() ~= was and since("the right hand puts the wp0000 away at the hip, 0.22 -0.65 -0.05 from the eyes: done"), "the pistol is not put away: %s", tostring(last()))
-squeeze() check(#bag.asked == 1 and since("but the character is busy"), "in the middle of a change, it is changed again") settle() squeeze() check(last() == 3 and equipment.props.EquipWeapon == pistol.o.at and since("the right hand takes the wp0000 out at the hip"), "it is not taken out: %s", tostring(last())) settle()
+condition.props.IsChangeWeapon = true squeeze() check(#bag.asked == 1 and since("but the character is busy"), "in the middle of a change, it is changed again") settle() squeeze() check(last() == 3 and equipment.props.EquipWeapon == pistol.o.at and since("the right hand takes the wp0000 out at the hip"), "it is not taken out: %s", tostring(last())) settle()
 -- Where that is: at a side of the body, from the waist down. Once in, a bit further.
 for _, t in ipairs({ { V3(0.22, -0.42, 0.05), "over the waist" }, { V3(-0.1, -0.65, 0.05), "on the other side, where the ammunition is" }, { V3(0.22, -0.65, -0.25), "ahead" }, { V3(0.55, -0.65, 0), "too far to the side" }, { V3(0.22, -1.1, 0), "at the knees" }, { V3(0.2, -0.3, 0.2), "at the elbow" }, { V3(-0.15, 0, 0.2), "over the other shoulder" },
     { V3(0.2, 0, -0.1), "in front of the face" }, { V3(0.2, 0.35, 0.2), "over the head" } }) do put_right(FRONT) put_right(t[1]) check(not doing(HOLSTER), "%s: it is where a gun is put away", t[2]) end
@@ -86,6 +87,19 @@ for _, t in ipairs({ { "wp0000", HIP }, { "wp0800", HIP }, { "wp2000", HIP }, { 
     bag.all, bag.asked = { herb, slot(7, { go = { name = t[1] }, o = {} }) }, {} put_right(t[2] == HIP and SHOULDER or HIP) squeeze() check(#bag.asked == 0, "the %s, in the other place", t[1]) put_right(t[2]) squeeze() check(last() == 7, "the %s is not in its place", t[1]) condition.props.IsChangeWeapon, bag.main = false, nothing frames(5) put_right(FRONT)
 end
 bag.all, bag.near = before, { before[2], herb, before[5] }
+-- It is there at once, as it is always held: the character does not get the order to change it. And it is not in the hand any more as soon as it is left there.
+do
+    local function as_held(w) local m = now() return { m.right[2]:inverse() * (m.guns[w][1] - m.right[1]), (m.right[2]:inverse() * m.guns[w][2]):normalized(), m.grip } end
+    local function drawn_at_once(what, w, place, turn)
+        put_right(FRONT) has(w) frames(60) local held = as_held(w) put_right(place, turn) sim.pad(RIGHT_GRIP) frames(2) check(equipment.props.EquipWeapon == nil and not equipment.waits, "%s: it is still in the hand", what) frames(2) sim.pad(0) frames(20)
+        sim.pad(RIGHT_GRIP) frames(2) check(equipment.props.EquipWeapon == w.o.at and not equipment.waits, "%s: it is not in the hand at once", what)
+        for k = 1, 60 do
+            local its = as_held(w) near(its[1], held[1], what .. ", frame " .. k .. ": where it is in the hand") W.same_turn(its[2], held[2], what .. ", frame " .. k .. ": how it is turned there") for i, q in ipairs(held[3]) do W.same_turn(its[3][i], q, what .. ", frame " .. k .. ": a finger") end
+            points(now().guns[w][3][2] * V3(0, 0, 1), W.face() * hand.rq * V3(0, 0, -1), what .. ", frame " .. k .. ": to where it goes") if k == 3 then sim.pad(0) put_right(FRONT, nil, 1) else frame() end
+        end
+    end
+    local orders = W.orders() drawn_at_once("the pistol", pistol, HIP, X(-60)) drawn_at_once("the shotgun", shotgun, SHOULDER, X(60)) drawn_at_once("the shotgun, turned", shotgun, SHOULDER, X(40) * Y(20)) check(W.orders() == orders, "the character is told to change it: %d times", W.orders() - orders)
+end
 -- Something of it fails: the hands go on, and it is as without it.
 W.fail("get_ShortcutSlots") bag.main = nothing equipment.props.EquipWeapon = nil frames(5) mark() for i = 2, #bag.all do bag.all[i].props.IsMainWeapon = false end put_right(HIP) squeeze() check(since("ERROR holsters") and not doing(HOLSTER) and W.shown() == vr.INSIDE, "it cannot fail") W.fail(nil) for i = 2, #bag.all do bag.all[i].props.IsMainWeapon = true end put_right(FRONT)
 -- The player does not want them.

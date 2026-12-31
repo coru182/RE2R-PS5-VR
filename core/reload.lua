@@ -6,7 +6,8 @@
 -- Which parts a gun has, where they go and what they sound like is in its own movements, the ones that the game plays when the
 -- character loads it. They are read once, a few in each frame; what they do not say comes from a table.
 -- The bullets are the game's: they go in with its own function, and what it counts is what there is.
---   local r = new_reload({ click = , shake = , body = })   body(gun): the character that has it, for how they hold what goes in; nil if they do not
+--   local r = new_reload({ click = , shake = , body = , sights = })   body(gun): the character that has it, for how they hold what goes in; nil if
+--                          they do not. sights: of core/sight.lua
 --   r.meet(gun)            a gun that has just come to the hand: what kind it is. gun: as in core/hands.lua
 --   r.by_parts(gun)        whether it is loaded this way. If not, what comes from the belt goes in and that is all
 --   r.takes(gun, some, spare)   whether there is something to take from the belt, and whether the gun waits for it. some: there are bullets for it, and
@@ -168,6 +169,7 @@ function new_reload(tools)
         if k.kind == "shells" and not g.slide then g.k = PLAIN end
         R.asked = R.asked or {}
         R.asked[#R.asked + 1] = { what = "reads", g = g }
+        if tools.sights.has(g) then R.asked[#R.asked + 1] = { what = "glass", g = g } end
     end
     function R.by_parts(g) return (CHOICE.load == "parts" or CHOICE.load == "manual") and g ~= nil and g.k ~= nil and g.k ~= PLAIN and not R.off end
     local function some_left(m) return (m.spare or 1) > 0 end -- if nobody knows, there are
@@ -1000,12 +1002,14 @@ function new_reload(tools)
         reads = { f = look, called = "the movements of the ", never = "the movements of the guns are not read" },
         holds = { f = grasp, called = "how they hold what goes into the ", never = "how the character holds what goes into a gun is not looked at", hand = true },
         twins = { f = double, called = "the other magazine of the ", never = "only one magazine is seen at once", hand = true },
+        glass = { f = tools.sights.open, called = "the sight of the ", never = "nobody can see through the sights of the guns" },
     }
     local job
     local function ask(what, g) R.asked[#R.asked + 1] = { what = what, g = g } end
     local function got(what, g, x)
         if what == "holds" then g.grip = x or nil return end
         if what == "twins" then g.twin = x return end
+        if what == "glass" then return end
         if x then try("what they say", learnt, g, x) end
         if g.k.kind == "magazine" then ask("twins", g) elseif g.loads and g.k ~= PLAIN then ask("holds", g) end
     end

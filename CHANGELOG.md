@@ -2,40 +2,43 @@
 
 The version is the one that `re2vr.elf` shows when it starts. The builds before the first public version go by their number.
 
+## 0.1.1-alpha
+
+Build 16. Not yet confirmed on console:
+
+- **You can look through the sight of the LE 5**, and a small red mark in it shows where the shot goes. In the game its glass is as solid as the rest of the gun: it is out of the model while the mod is there
+- **The flashlight lights what is ahead.** It was pointed backwards: the hand that had it was very bright, and little else was
+- **A gun that you take out is in your hand at once**, upright and held as always, from where you put it away and with the directional buttons. It used to follow the character while they took it from their back, and long guns came out crooked
+- The flashlight goes on and off by itself without the character's own animation, which moved the gun in your hand. It takes a third of a second of darkness to go on and a second of light to go off, so the edge of a dark place is not a flicker
+- While your left hand is at the gun, or takes something to it, the flashlight is not in that hand: its light comes out along the barrel
+
 ## 0.1.0-alpha
 
-Build 15, the first public version.
+Build 15, the first public version. Confirmed on console, except where the version above corrects it:
 
-New in it, and not yet confirmed on console:
-
+- **Reloading part by part**, each kind of gun in its own way: take the magazine out, take another one from your belt, pull the slide; load shells one by one and pump after each shot; open, fill and close what opens. The parts and how far they go come from the game's own animations. The two ways of before are still in the menu
 - **A quick reload**: take the new magazine from your belt first, and on the way to the gun press Circle. The old one falls and the new one goes in; both are seen meanwhile
+- *Only by hand*, a new way of reloading: Circle is the button of the magazine, and it falls out
+- **Guns are put away on your body**: a short one at your right hip, a long one over your right shoulder, with the right grip. There, and in the same way, you take them out
 - With no ammunition left there is nothing to take from the belt. There were magazines for ever
 - One shell each time that the hand goes to the belt, and it leaves the hand when it goes into the gun
-- A shell is in the hand as the character has it when they load the gun. Where the game does not say, in the middle of the fist
-- **Guns are put away on your body**: a short one at your right hip, a long one over your right shoulder, with the right grip. There, and in the same way, you take them out
-- The left hand has magazines, shells and slides as the right one has the butt of a gun: inside of the fist. They were turned, and next to it
-- The slide is taken where the hand is, between its middle and its back end
-- The left hand takes hold of a gun once it rests on it, and not when it goes by to load it
-- The cross of the weapons comes in the middle of where you look, and stays there
-- *Debug messages* in the menu: with *No*, the notifications only say what fails or what you ask for
-- Every notification says which build it is, not only the version. The menu too
-- The free left hand, the one with the knife and the one with the flashlight are turned as the player's: the side of the thumb was measured wrong
-
-Since build 11, confirmed on console:
-
-- *Only by hand*, a new way of reloading: Circle is the button of the magazine, and it falls out
-- **Reloading part by part**, each kind of gun in its own way: take the magazine out, take another one from your belt, pull the slide; load shells one by one and pump after each shot; open, fill and close what opens. The parts and how far they go come from the game's own animations. The two ways of before are still in the menu
+- The left hand has magazines, shells and slides inside of the fist. They were turned, and next to it. A shell is held as the character has it when they load the gun
 - Rocket launchers shoot where they point. They shot at one fixed place
 - The left hand no longer spins while a shotgun is pumped
 - HDR can stay on in the console: while the mod is there, the game does not use it
 
-And not yet confirmed:
+Not yet confirmed:
 
+- The slide is taken where the hand is, between its middle and its back end
+- The left hand takes hold of a gun once it rests on it, and not when it goes by to load it
+- The free left hand, the one with the knife and the one with the flashlight are turned as the player's: the side of the thumb was measured wrong
 - The knife no longer goes away when a hand is lost for a moment or the grip slips
+- The cross of the weapons comes in the middle of where you look, and stays there
 - 120 Hz can stay on in the console too
 - Turning at once, 30 or 45 degrees with each push
 - Crosshair on or off, strength of the vibration, and a sharper picture (the contrast adaptive sharpening that the game's renderer already has)
 - The menu has groups, a page on how to reload each kind of gun, and is in English or Spanish, as the game is or as you choose. One file for both
+- *Debug messages* in the menu: with *No*, the notifications only say what fails or what you ask for. Every one says which build it is, and so does the menu
 - Messages in the headset when a gun is not ready and what it needs
 - After a stutter the pace is back on the next picture, instead of half a second later
 - *Something is wrong?* in the menu marks the moment in the report. The report of the run before is kept, and nothing in it says who you are

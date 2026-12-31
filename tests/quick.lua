@@ -103,6 +103,7 @@ local BUTT, MIDDLE = cm(0, 1, 0) + WAY * 0.115, V3(0, -0.04, -0.012)
 local pistol = with_model(real("wp0000", { muzzle = cm(0, 8, 16), turned = X(90), has = 5, room = 7, parts = { _01 = cm(0, 7, 6), _03 = cm(0, 5, 9), _04 = cm(0, 1, 0) }, moves = { { name = "wp0000_RELOAD", last = 60, joints = { _04 = goes(WAY * 0.12, 10, 20, 40, 48) } } } }))
 local function full(w, has, room) w.o.props.BulletNumber, w.room = has, room frames(60) end
 local function choose(name, way, k) sim.pad(6) frames(3) sim.pad(0, 0, 0, true) frames(3) W.to_option(W.press, "Hands and guns", name) for _ = 1, k or 1 do W.press(way) end W.press(CIRCLE) W.press(CIRCLE) frames(12) end
+if W.part == "sight" then return part_of("tests/sight.lua")(W, H, { states = states, with_model = with_model }) end
 if W.part == "grasp" then return part_of("tests/grasp.lua")(W, H, { AHEAD = AHEAD, states = states, others = others, pistol = pistol, broken = function(v) broken = v end }) end
 mark() equip(pistol) local support = hold_with_both(pistol, AT_SIDE)
 -- Before it is needed, the other one is made: on top of the one of the gun, so that nobody sees it.
@@ -129,6 +130,14 @@ mark() for _ = 1, 3 do shoot(pistol) end to_belt() grab() frames(10) other(pisto
 sim.pad(GRIP | CIRCLE) frames(3) sim.pad(GRIP) check(since("the magazine comes out, with 9 in it") and shut() == false, "on the way, the button does not take it out, or the one in the chamber does not shoot") frames(12) other(pistol, "_04", "the new one, with the one before in the air", MIDDLE)
 do local _, _, size, a = drawn(pistol, "_04") frames(3) local _, _, _, b = drawn(pistol, "_04") check(size == 1 and b.y < a.y - 0.02, "the one before does not fall: %.3f %.3f", a.y, b.y) end
 put_left(at_gun(pistol, BUTT)) frame() check(since("a magazine goes in"), "it does not go in at once") frames(30) home(pistol, "_04", "the new one, the second time") check(other_at ~= nil and not shut() and pistol.o.props.BulletNumber == 12, "after the second time: %d", pistol.o.props.BulletNumber) sim.pad(0) away()
+-- With the flashlight on, the hand that takes a magazine or the slide has no room for it: it goes away, the light stays, and then it is back.
+do
+    local function torch(what, out) for k, yes in pairs({ IsLight = out, OnFlashLight = true, TakeFlashLight = out }) do check((condition.props[k] or false) == yes, "%s: %s is %s", what, k, tostring(condition.props[k])) end end
+    local function button() sim.pad(0, 0, 0, false, true) frames(3) sim.pad(0) frames(3) end
+    away() frames(60) button() torch("asked for", true) to_belt() grab() frames(8) torch("with a magazine in that hand", false) away() frames(40) torch("without it", true)
+    put_left(at_gun(pistol, cm(0, 11, 1))) frames(1) sim.pad(GRIP) frames(12) check(since("takes its slide"), "the hand does not take the slide") torch("with that hand on the slide", false) sim.pad(0) away() frames(40) torch("without the slide", true)
+    button() frames(60) check(not condition.props.OnFlashLight, "it is not off")
+end
 -- With nothing left, the slide is still to be pulled.
 for _ = 1, 12 do shoot(pistol) end check(shut(), "it shoots with nothing in it") mark() to_belt() grab() sim.pad(GRIP | CIRCLE) frames(3) sim.pad(GRIP) put_left(at_gun(pistol, BUTT)) frames(14) check(since("a magazine goes in") and since("there was nothing left") and shut(), "from nothing, it is ready without the slide") sim.pad(0) away()
 put_left(at_gun(pistol, cm(0, 11, 1))) frames(4) grab() put_left(at_gun(pistol, cm(0, 11, -6))) frames(6) sim.pad(0) frames(3) check(not shut(), "it is not ready after the slide") away()

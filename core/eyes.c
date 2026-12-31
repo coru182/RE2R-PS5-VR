@@ -622,4 +622,5 @@ void eyes_open(Arena *a, lua_State *L) {
     lua_setfield(L, -2, "VERSION");
     lua_setglobal(L, "vr");
     bones_open(L);
+    glass_open(L, A->base);
 }

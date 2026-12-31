@@ -6,7 +6,8 @@
 --   local h = new_holsters({ shake = })
 --   h.frame(c)     in each frame, before the arms. c: v, the view; trunk, how the chest is turned; palm, the last place where the right one was
 --                  seen, nil if never; seen, whether it is now; grip, of that hand; gun, what it has, by its name, nil if nothing; both, that it is
---                  held with both hands; free, that the character can change it now; bag, its Inventory; cond, its SurvivorCondition; dt
+--                  held with both hands; free, that the character can change it now; bag, its Inventory; cond, its SurvivorCondition; dt.
+--                  Returns whether it has asked for another gun
 --   h.at           where that hand is, "hip" or "shoulder", nil if in none: there, its grip is not for aiming
 --   h.leave()      nobody is there
 -- It goes after core/scene.lua and before core/hands.lua, in the same file, and uses what is in the first one.
@@ -118,6 +119,7 @@ function new_holsters(tools)
             local done = DO.away:call(c.bag, index) == true
             if done then tools.shake(RIGHT, 170, 45) end
             say("the right hand puts the %s away %s: %s", c.gun, where, done and "done" or "the game does not")
+            return done
         else
             local slot = to_take(c.bag, p.kind)
             if not slot then return say("the right hand closes %s: there is no gun for that place", where) end
@@ -125,6 +127,7 @@ function new_holsters(tools)
             local done = DO.out:call(c.bag, index) == true
             if done then tools.shake(RIGHT, 170, 45) end
             say("the right hand takes the wp%04d out %s: %s", number or 0, where, done and "done" or "the game does not")
+            return done
         end
     end
     return h

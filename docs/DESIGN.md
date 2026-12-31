@@ -287,13 +287,14 @@ Seen on a PS5 Pro with 14.23 (version 7): both first and third person work.
   little finger, and the hand is left as it is, as REFramework does. Version 9 turned the hand for the light to go ahead, and nobody
   holds one like that. For those who want it to go where the controller points, the flashlight can lie on the fist instead, and
   the hand stays the same. The light itself is an object
-  of its own that the game points at the centre of its camera, so it is put back on the flashlight at the end. RE2 has no button for it: it
+  of its own that the game points at the centre of its camera, so it is put back on the flashlight at the end. The game turns it with
+  `via.Transform.lookAt`, which leaves the −z of an object towards the place, so the light always comes out of the back of the lamp. RE2 has no button for it: it
   takes it out where a function says that it is dark (`SurvivorCondition.get_InLightArea`, `exe+0x17e94f0`). What the player asks for goes in
   there. The character then takes a second to take the flashlight out, with the arm of the game, and coming back from a pause or from the
   inventory the game asks that function again, when the scripts were not saying anything: it went away by itself. Now
   `SurvivorCondition.resetLightParam`, which the game calls after loading, sets it at once, with the click of the game, and what the player wants goes on
   in menus. On, it stays; off, it stays until the character gets from light to dark. The trigger has to go most of the way and come
-  back within half a second, and not with the grip: a hand that closes or opens is not a tap.
+  back within half a second, and not with the grip: a hand that closes or opens is not a tap. What it does without being asked is in stage 7.
 - **The item box** (`core/box.lua`). All of the game's boxes show the same list of 400 places, the one that is saved
   (`ItemLockerManager`, `gameSaveData`). The menu can put things in its empty places with the game's own functions: how full a gun
   is and what it takes also come from the game. The guns that are a prize go in as the game itself would put them, and when it loads
@@ -404,7 +405,56 @@ hard to see. The animations of the guns have no sounds: parts click.
 With build 14: loading only by hand, with Circle to let the magazine out. A shell was still at the end of the thumb and was good for four, and there
 were magazines at the belt with no bullets left.
 
-Not seen on a console yet: what build 15 changes of that, the holsters, and guns that open.
+With build 15: a shell is held as the character has it and is good for one, a new magazine goes in while the old one falls, nothing is at the belt
+without ammunition, and guns are put away at the hip and over the shoulder. A long gun came out crooked, the flashlight lit the hand that had it, and
+when it went on by itself the gun moved in the hand.
+
+Not seen on a console yet: guns that open.
+
+## Stage 7: what the character does by themselves
+
+Three movements of the character were still seen in the player's hands. The game has a way of getting to the end of each one without it.
+
+- **From one gun to another.** The character puts one away and takes the other one out, which takes them about a second. A gun hangs from a joint of
+  the hand, `r_weapon`, that those movements turn: with the arm where the player has it, a long gun came with the turn that it has on the way from the
+  back, and got straight when the character was done. When the inventory is closed the game changes the gun at once
+  (`survivor.Equipment.updateEquip`), so that is asked for as soon as it waits for a change (`get_WaitChangeWeapon`): right after it has read the four
+  directions (`PlayerActionOrderer.updateShortcut`, `exe+0x1419ee0`) and before the character gets the order, or when a holster asks for it. If the game
+  has to make that gun first, it is waited for. The knife and what is thrown are left to the character, and so is everything while they are at something else.
+- **And held as always.** For the first 45 frames that joint and the fingers are where they were the last time that the gun was held at rest,
+  and then go to where the game has them in 8. A gun that has not been held yet comes as the last one was: they all hang in the same way.
+- **The flashlight by itself.** When a place is dark the character takes it out with their whole body, the right hand too, and the gun turned with it.
+  For the game there are three things (`SurvivorCondition`): that it is asked for, which is how the character stands and holds
+  the gun (`IsLight`), that it is in the hand (`TakeFlashLight`), and that there is light (`OnFlashLight`). The function that says that a place is dark
+  now tells the scripts what the game would do, and the game what is already so. After 30 dark frames in a row they turn it on, and after 90 with light off, with
+  `resetLightParam`: the three at once, without the movement. The edge of a dark place says one thing and the other in turns, so it takes that long.
+- **No room for it in that hand.** With the left hand at the gun, at its slide or with something to load, there is only light: the character holds the
+  gun as without a flashlight, none is drawn, and the lamp goes under the muzzle, along the barrel. It takes 2 frames to go there and 25 to come back.
+  Up to build 15 it stayed in a hand that was also holding a gun.
+- **Backwards.** Builds 13 to 15 found out which side of the lamp has the light by looking at where the game had pointed it: the
+  direction of one frame with the lamp of another. It came out backwards, and the light left from the other end of the flashlight, over the hand. The code of
+  `lookAt` says which side it is, and it is always the same.
+
+### A sight to look through
+
+The LE 5 has one with a tube and two panes, and in the game they are as solid as the rest of the gun: nobody was meant to look from there. They are in the
+same mesh, with the same material, so there is nothing to turn off.
+
+- **Out of the model** (`core/glass.c`). Which vertices each triangle has is in memory that the processor and the graphics share
+  (`via.render.MeshResource`), where the game left it when it read the file, and a triangle that has the same vertex three times is not drawn. Over the barrel,
+  the flat parts that look to the front or to the back are put together by the vertices that they share. A pane is one that is round (it fills 80% of
+  its circle, and a ring does not), of 7 to 35 mm, in line with the barrel. The panes at both ends give the tube. What is inside of it goes, except for its
+  own wall, and 21 lines of sight are tried until nothing is in the way of any. It takes one level of detail in each frame: on a PC, 5 ms with
+  13,600 triangles over the barrel, and half of one with 430.
+- **Checked before.** The kind of file, the sizes, that each vertex is inside of the box that the file gives, that the memory of the graphics
+  is the one that is read, and that no more than 900 triangles go. If something is not as expected, the model stays as it is and the report says what was
+  there. As with the animations, it is written down before, and not done again if the game goes away in the middle of it twice. The triangles are back
+  when the mod goes away.
+- **The mark.** The crosshair of the game is over what the gun points at. When one of the eyes sees that place through both ends of the tube, it is
+  drawn at 35% of its size and in red, also for who has the crosshair off. The shot is the same: it leaves from the barrel, 7 cm under the
+  sight, so with something closer than 1.2 m the mark is under the tube and not in it.
+
+Not seen on a console yet, all of stage 7. What the panes are like was worked out from pictures of the gun: the report has the flat parts that there are.
 
 ## A block of video memory, given back twice
 
@@ -420,6 +470,7 @@ Exit codes: 10 it was shown; 8 the game crashed; 11 the libraries do not see a P
 
 1. **Whether each gun loads by its parts** as it should: which joints a revolver or a grenade launcher opens, and how each kind of magazine looks in
    the hand. The report says how each gun moves and what was done with it. And where the sounds of a reload are: not in the animations of the gun.
+   Which other guns have a sight like the one of the LE 5: the report says what there is over the barrel of the Lightning Hawk.
 2. **Whether a standard PS5 keeps the pace**, and how small the picture gets there.
 3. **Other firmware.** The record of the process is found by its contents and the libraries by their names, so nothing else is known to depend on it.
 4. **What happens when the gun goes through a wall**: the shot would leave from behind it.

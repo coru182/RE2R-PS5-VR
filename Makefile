@@ -39,9 +39,10 @@ build/core.so: $(CORE_SRC:core/%.c=build/core/%.o) $(LUA_SRC:$(LUA)/%.c=build/co
 	$(LD) -shared -Bsymbolic -z norelro -z now -e core_frame -o $@ $^
 
 # The scripts go together: what is inside the game first, so that the lines of its messages are the ones of its file.
-build/scripts.lua: core/scene.lua core/menu.lua core/reload.lua core/holster.lua core/hands.lua core/box.lua
+SCRIPTS := $(addprefix core/,scene.lua menu.lua sight.lua reload.lua holster.lua hands.lua box.lua)
+build/scripts.lua: $(SCRIPTS)
 	@mkdir -p build
-	cat core/scene.lua core/menu.lua core/reload.lua core/holster.lua core/hands.lua core/box.lua > $@
+	cat $(SCRIPTS) > $@
 INSIDE := build/vr.so build/core.so build/scripts.lua
 BLOBS := -DVR_SO='"build/vr.so"' -DCORE_SO='"build/core.so"' -DSCENE='"build/scripts.lua"'
 re2vr.elf: src/loader.c src/plat_ps5.c src/bridge.S $(INSIDE) $(HEADERS)
@@ -59,10 +60,11 @@ real-test: build/sim build/sim-hooks
 	sh tests/run_real.sh
 
 # What happens inside the game, with a copy of its type database: TDB=file make scene-test
-SCENE_SRC := tests/scene.c core/recore.c core/tdb.c core/eyes.c core/bones.c build/core/prelude.c $(LUA_SRC)
-build/scene: $(SCENE_SRC) $(CORE_HEADERS)
-	$(HOST_CC) -std=gnu11 -g -O1 -Wall -Icore -I$(LUA) -Isrc -D_GNU_SOURCE -o $@ $(SCENE_SRC) -lm
+SCENE_SRC := tests/scene.c core/recore.c core/tdb.c core/eyes.c core/bones.c core/glass.c build/core/prelude.c $(LUA_SRC)
+build/scene: $(SCENE_SRC) tests/model.h $(CORE_HEADERS)
+	$(HOST_CC) -std=gnu11 -g -O1 -march=x86-64-v2 -Wall -Icore -I$(LUA) -Isrc -D_GNU_SOURCE -o $@ $(SCENE_SRC) -lm
 scene-test: build/scene build/scripts.lua
+	build/scene $(TDB) build/scripts.lua tests/glass.lua
 	build/scene $(TDB) build/scripts.lua tests/scene.lua
 	build/scene $(TDB) build/scripts.lua tests/scene.lua person
 	build/scene $(TDB) build/scripts.lua tests/scene.lua hands
@@ -70,6 +72,7 @@ scene-test: build/scene build/scripts.lua
 	build/scene $(TDB) build/scripts.lua tests/scene.lua holsters
 	build/scene $(TDB) build/scripts.lua tests/scene.lua quick
 	build/scene $(TDB) build/scripts.lua tests/scene.lua grasp
+	build/scene $(TDB) build/scripts.lua tests/scene.lua sight
 clean:
 	rm -rf *.elf build
 .PHONY: all test real-test scene-test clean

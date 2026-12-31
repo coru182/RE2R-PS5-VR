@@ -10,7 +10,7 @@ flowchart LR
   subgraph G["Game process"]
     B["bridge.S<br/>called once per frame"] --> V["Headset's module<br/>vr.c, headset.c, pace.c, hands.c"]
     B --> C["Script core<br/>core/, Lua 5.4"]
-    C --> S["Scripts<br/>scene, menu, hands, reload, holster"]
+    C --> S["Scripts<br/>scene, menu, hands, reload, sight, holster"]
     S <--> E["RE Engine"]
     V <--> H["libSceHmd2<br/>libSceVrTracker2"]
     V <-- "where the head and the hands are,<br/>which picture is of which head" --> C
@@ -52,13 +52,24 @@ RE2 decides where a shot goes before all that, with its own camera. What it asks
 
 The rest of the time the game does not know: it moves the character, plays its animations and gets the arms back after each frame.
 
+<p align="center">
+  <img src="images/gameplay.webp" width="880" alt="What each eye sees: the hall of the police station with a submachine gun, a flamethrower, and a magnum with the flashlight in the other hand">
+  <br><sub>What the TV shows meanwhile: both eyes. Brightness raised for readability.</sub>
+</p>
+
+Some of those animations would move the hands of the player: the character takes a gun from their back, or the flashlight out when it gets dark. The game has functions that do the same at once, for when the inventory is closed or a save is loaded, and the scripts ask for those. While the left hand is at the gun there is no flashlight in it, and its light is put along the barrel.
+
 ## 6. Reloading
 
 All the guns of the game name their parts the same way: slide, trigger, magazine. Where each part goes, and when, is in the animation that the game plays when the character reloads. The scripts read those animations a few samples per frame, the first time that each gun is in the hand, and from then on move the parts with the hand of the player. The bullets go in with the game's own function, so what it counts is what there is, and with none left there is nothing to take from the belt.
 
 The animation of the character that goes with that one says how they have a shell in the hand, and that is how you have it. A gun has only one magazine: for the new one to be in your hand while the old one is still in its place, or falls, there is a second copy of the gun of which only the magazine is seen.
 
-## 7. Safety
+## 7. The sight of the LE 5
+
+It has a glass at each end, and in the game both are as solid as the rest of the gun, because nobody was meant to look from there. The shape of a gun is a list of triangles, in memory that the processor and the graphics share. The scripts look in it for the round, flat parts of a tube over the barrel, and leave those triangles without a size, so they are not drawn. From then on, when one of your eyes sees through the tube what the gun points at, the crosshair is a small red mark there. If the model is not as expected it stays as it is, and the triangles come back when the mod goes away.
+
+## 8. Safety
 
 - Nothing on the disk of the game changes. Closing it removes everything.
 - Every write checks what was there first.

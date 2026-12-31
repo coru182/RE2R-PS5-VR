@@ -14,8 +14,8 @@
 La comisaría siempre estuvo pensada para recorrerla con una linterna en la mano. Esto te pone ahí: el juego dibuja una vista para cada ojo, la cámara es tu cabeza, y con los controles Sense del PS VR2 los brazos del personaje son los tuyos. Apuntás apuntando, sostenés la escopeta con las dos manos, y cuando se vacía el cargador lo sacás, ponés otro y tirás de la corredera.
 
 <p align="center">
-  <img src="docs/images/gameplay.webp" width="880" alt="Lo que ve cada ojo: el hall de la comisaría con un subfusil, un lanzallamas, y una magnum con la linterna en la otra mano">
-  <br><sub>Lo que ve cada ojo. Capturado en una PS5 Pro. Brillo aumentado para que se vea mejor.</sub>
+  <img src="docs/images/weapons.webp" width="800" alt="Lo que ve un ojo en el hall de la comisaría: una pistola que sale de la cadera y se recarga rápido, un subfusil con las dos manos y su recarga, una escopeta y el lanzallamas">
+  <br><sub>Lo que ve el ojo derecho. Capturado en una PS5 Pro. Brillo aumentado para que se vea mejor.</sub>
 </p>
 
 > [!IMPORTANT]
@@ -49,8 +49,9 @@ Siguen los de [REFramework](https://github.com/praydog/REFramework), el mod de V
 | **Gatillo derecho** | Disparar. El arma siempre está lista: no hace falta apuntar antes |
 | **Grip derecho** | Apuntar. Levantar el arma hasta los ojos también apunta. En la cadera derecha o sobre el hombro derecho, [guardar el arma](#guardar-el-arma) o sacarla |
 | **Mano izquierda en el arma** | Apoyala ahí y la sostiene. Con el grip izquierdo la agarra enseguida y no la suelta |
+| **La mira del LE 5** | Levantá el arma hasta el ojo y mirá por la mira: una marca roja chica muestra a dónde va el tiro |
 | **Grip izquierdo** | En el arma o en el cinturón, para [recargar](#recargar). Con la mano arriba, el cuchillo, que corta al mover la derecha, o una granada, que se tira con el gatillo derecho |
-| **Gatillo izquierdo**, un toque | Linterna |
+| **Gatillo izquierdo**, un toque | Linterna. En la oscuridad también se prende sola. Mientras tu mano izquierda está en el arma, la luz sale a lo largo del caño |
 | **Gatillo izquierdo** apretado + **stick izquierdo** | La cruceta: cambiar de arma |
 | **Stick izquierdo** / apretado | Caminar hacia donde mirás / correr |
 | **Stick derecho** / apretado | Girar / otro tipo de munición |
@@ -110,6 +111,7 @@ Apenas pase, abrí el menú, **¿Algo anda mal?**, **Marcar este momento**. Desp
 | *No pude apagar el trazado de rayos* | Apagalo en el juego: Opciones, Gráficos |
 | Las manos no son las tuyas | Prendé los dos Sense. Solo funcionan en primera persona |
 | El arma apunta más arriba o más abajo que tu mano | Menú, Manos y armas, Ángulo del arma |
+| La mira del LE 5 sigue tapada | Contalo, con el archivo: dice cómo está hecho el modelo |
 | Se ve el cuello o la ropa por dentro | Menú, Vista, Ojos hacia adelante |
 | Lo que se mueve deja un rastro | Menú, Vista, Suavizado: *Poco* |
 | La imagen nada al girar la cabeza | Mantené L3 + R3 con **R1**: otra de tres formas |

@@ -381,8 +381,9 @@ static uint64_t find_output(void) {
 
 /* ---- what the player chose in the menu, for the next time: a number that only the scripts understand, except for the language.
  * A file from before the language was in it is of a version that only had Spanish. What the scripts keep that nobody chose is in the bits from
- * CHOICES up, and apart in the file: the versions before that read the first number, and what they do not know does not take the rest away. */
-#define CHOICES 40
+ * CHOICES up, and apart in the file, and so is what came later, from LATER up: each version reads the numbers that it knows, and what it does
+ * not know does not take the rest away. */
+enum { CHOICES = 40, LATER = 44 };
 static void chosen(uint64_t kept) { /* see remember() in core/scene.lua */
     if (kept & 1) {
         spanish = (kept >> 36 & 3) != 1;
@@ -396,24 +397,28 @@ static FILE *kept_file(const char *how) {
 }
 static uint64_t kept_before(void) {
     FILE *f = kept_file("r");
-    unsigned long long v = 0, more = 0;
+    unsigned long long v = 0, more = 0, later = 0;
     if (f) {
-        const int n = fscanf(f, "%llu %llu", &v, &more);
+        const int n = fscanf(f, "%llu %llu %llu", &v, &more, &later);
         if (n < 1)
             v = 0;
-        if (n < 2 || v >> CHOICES || more >> (64 - CHOICES))
-            more = 0;
+        if (n < 2 || v >> CHOICES || more >> (LATER - CHOICES))
+            more = later = 0;
+        if (n < 3 || later >> (64 - LATER))
+            later = 0;
         fclose(f);
     }
-    return v | (uint64_t)more << CHOICES;
+    return v | (uint64_t)more << CHOICES | (uint64_t)later << LATER;
 }
 static void keep(const char *number) {
-    const uint64_t v = strtoull(number, NULL, 10), more = v >> CHOICES;
+    const uint64_t v = strtoull(number, NULL, 10), more = v >> CHOICES & ((1u << (LATER - CHOICES)) - 1), later = v >> LATER;
     FILE *f = kept_file("w");
     if (f) {
         fprintf(f, "%llu", (unsigned long long)(v & ((1ull << CHOICES) - 1)));
-        if (more)
+        if (more || later)
             fprintf(f, " %llu", (unsigned long long)more);
+        if (later)
+            fprintf(f, " %llu", (unsigned long long)later);
         fputc('\n', f);
         fclose(f);
     }

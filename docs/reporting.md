@@ -36,4 +36,5 @@ Please do not attach game files.
 - Claire, and the other characters
 - Every area past the hall of the police station, bosses, the sewers, the lab
 - How each gun loads part by part: which one feels wrong, and in which step
+- Whether you can see through the sight of the LE 5, and whether the shots go to its red mark
 - Whether turning at once, or anything else, makes you dizzy

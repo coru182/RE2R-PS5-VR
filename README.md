@@ -29,8 +29,8 @@
 The police station was always meant to be walked through with a flashlight in one hand. This puts you there: the game draws one view for each eye, your head is the camera, and with the PS VR2 Sense controllers the arms of the character are yours. You aim by aiming, hold a shotgun with both hands, and when the magazine runs out you take it out, put another one in and pull the slide.
 
 <p align="center">
-  <img src="docs/images/gameplay.webp" width="880" alt="What each eye sees: the hall of the police station with a submachine gun, a flamethrower, and a magnum with the flashlight in the other hand">
-  <br><sub>What each eye sees. Captured on a PS5 Pro. Brightness raised for readability.</sub>
+  <img src="docs/images/weapons.webp" width="800" alt="What one eye sees in the hall of the police station: a pistol drawn from the hip and loaded in a hurry, a submachine gun held with both hands and loaded, a shotgun, and the flamethrower">
+  <br><sub>What the right eye sees. Captured on a PS5 Pro. Brightness raised for readability.</sub>
 </p>
 
 > [!IMPORTANT]
@@ -45,6 +45,8 @@ The police station was always meant to be walked through with a flashlight in on
 - **Guns held with both hands**: rest the left one on it and it takes hold
 - **Reloading part by part**, each kind of gun in its own way: magazines and slides, shells one by one, pumps, cylinders. Or straight from the belt, or with the button
 - **Guns put away on your body**: a short one at your right hip, a long one over your right shoulder, and out of there again
+- **A sight to look through**: the one of the LE 5 submachine gun is clear here, with a red mark where the shot goes
+- **A flashlight that follows you**: in your left hand, or on the gun while both hands hold it. In the dark it goes on by itself
 - **A knife that cuts when you swing it**
 - **Comfort**: turning in steps, eye height, crosshair on or off, smoothing, sharpness, vibration
 - **A menu inside the headset**, drawn with the game's own interface, in English and Spanish. It also says what each button does and how each gun is loaded
@@ -70,18 +72,20 @@ The police station was always meant to be walked through with a flashlight in on
 | Picture in the headset: 3D, 90 frames per second | Works on console |
 | First and third person, position and turn of the head | Works on console |
 | Sense controllers: arms, buttons, aiming, shooting, holding with both hands | Works on console |
-| Flashlight in the hand | Works on console |
+| Flashlight in the hand | Works on console. It lit the hand, and little ahead: corrected in this release, not yet confirmed |
+| Flashlight on the gun, with both hands on it | New in this release, not yet confirmed on console |
+| Looking through the sight of the LE 5 | New in this release, not yet confirmed on console |
 | Menu, item box filled with things to try | Works on console |
 | Reloading from the belt | Works on console |
-| HDR and 120 Hz left on in the console | HDR: works on console. 120 Hz: new in this release, not yet confirmed |
-| Knife by swinging it | Works on console. It went away in some positions: corrected in this release, not yet confirmed |
+| HDR and 120 Hz left on in the console | HDR: works on console. 120 Hz: not yet confirmed |
+| Knife by swinging it | Works on console. It went away in some positions: corrected since, not yet confirmed |
 | Reloading part by part | Works on console with a pistol, the magnum, a submachine gun and the shotgun. Revolvers, grenade launcher, flamethrower and spark shot: not yet confirmed |
-| How the left hand holds magazines, shells and slides | Corrected in this release, not yet confirmed |
+| How the left hand holds magazines, shells and slides | Works on console |
 | Reloading only by hand, with Circle as the button of the magazine | Works on console |
-| The new magazine in your hand before the old one is out, one shell each time, nothing at the belt without ammunition | New in this release, not yet confirmed on console |
-| Guns put away at the hip or over the shoulder | New in this release, not yet confirmed on console |
+| The new magazine in your hand before the old one is out, one shell each time, nothing at the belt without ammunition | Works on console |
+| Guns put away at the hip or over the shoulder | Works on console. Long guns came out crooked for a moment: corrected in this release, not yet confirmed |
 | Rocket launchers, pump shotguns with both hands | Work on console |
-| Turning in steps, crosshair off, vibration, sharpness, choosing the language | New in this release, not yet confirmed on console |
+| Turning in steps, crosshair off, vibration, sharpness, choosing the language | Not yet confirmed on console |
 | Throwing grenades, breaking free, scenes | With the game's own arms and animations |
 | Playing as anyone other than Leon | Untested |
 | Standard PS5 | Untested. The picture gets smaller by itself if the graphics chip does not keep up |
@@ -122,8 +126,9 @@ They follow the ones of [REFramework](https://github.com/praydog/REFramework), t
 | **Right trigger** | Shoot. The gun is always ready: there is no need to aim first |
 | **Right grip** | Aim. Raising the gun to your eyes does it too. At your right hip or over your right shoulder, [put the gun away](#putting-guns-away) or take it out |
 | **Left hand on the gun** | Rest it there, and it takes hold. With the left grip it does so at once, and does not let go |
+| **The sight of the LE 5** | Raise the gun to your eye and look through its sight: a small red mark shows where the shot goes |
 | **Left grip** | At the gun or at your belt, to [reload](#reloading). With the hand up, the knife, that cuts when you swing your right hand, or a grenade, that the right trigger throws |
-| **Left trigger**, a tap | Flashlight |
+| **Left trigger**, a tap | Flashlight. In the dark it also goes on by itself. While your left hand is at the gun, its light comes out along the barrel |
 | **Left trigger** held + **left stick** | The directional buttons: change weapon |
 | **Left stick** / pressed | Walk to where you look / run |
 | **Right stick** / pressed | Turn / another kind of ammunition |
@@ -201,6 +206,7 @@ Each run writes `/data/re2vr/re2vr.txt`; the one before stays in `re2vr_prev.txt
 | *Could not take you inside the game* | It stays on the big screen. Please report it |
 | The hands are not yours | Turn on both Sense controllers. They only work in first person |
 | The gun points higher or lower than your hand | Menu, Hands and guns, Gun angle |
+| You cannot see through the sight of the LE 5 | Please report it: the file says how the model of the gun is made |
 | You see the inside of the neck or of the clothes | Menu, View, Eyes forward |
 | A trail behind what moves | Menu, View, Smoothing: *Little* |
 | The picture swims when you turn your head | Hold L3 + R3 with **R1**: another choice of three |
@@ -213,7 +219,7 @@ While it works, the mod turns off ray tracing and the effects that do not go wit
 | Path | Contents |
 |---|---|
 | `src/` | The loader and the headset's module: pictures, head, hands and pace |
-| `core/` | Lua inside the game, and the scripts: cameras, menu, hands, reloading, holsters |
+| `core/` | Lua inside the game, and the scripts: cameras, menu, hands, reloading, the sight, holsters |
 | `tests/` | A simulated game and headset, and what is tested with them on a PC |
 | `docs/` | [How it works](docs/how-it-works.md), the [design notes](docs/DESIGN.md), [building](docs/building.md) |
 | `probe/`, `tools/` | A payload that only reads, to study the headset's libraries |

@@ -487,7 +487,7 @@ end
 local HIDDEN = { PillarBoxBehavior = true, GameOverFadeBehavior = true, DangerScreenBehavior = true } -- they cover the screen
 local ON_THINGS = { ReticleBehavior = true, FloatIconBehavior = true, RogueFloatIconBehavior = true, CombatIconBehavior = true, DefenseItemIconBehavior = true, DefenseUpIconBehavior = true,
     ZombieFinishIconBehavior = true, RogueEnemyGaugeBehavior = true, RogueFlyTextBehavior = true } -- on something of the scene: exactly over it
-local guis = { known = 0, named = {}, names = 0, reticles = {}, icons = {} }
+local guis = { known = 0, named = {}, names = 0, reticles = {}, crosses = {}, icons = {} }
 local aim = 5
 local PLACE = fn("via.Transform", "get_Position")
 local menu -- core/menu.lua, once it is needed
@@ -507,7 +507,7 @@ local function classify(a)
     elseif menu and menu.address() == a then how, far, size = vr.MENU, MENU_FAR, MENU_SIZE
     elseif HIDDEN[what] then how = vr.HIDE
     elseif what == "ShortcutBehavior" then how, guis.weapons = vr.GAZE, { o = by:add_ref(), go = go:add_ref(), x = 960, y = 386 }
-    elseif what == "ReticleBehavior" then how, far, size = vr.THING, aim, 1 guis.reticles[a] = how
+    elseif what == "ReticleBehavior" then how, far, size = vr.THING, aim, 1 guis.reticles[a], guis.crosses[a] = how, { o = by:add_ref(), go = go:add_ref() }
     elseif ON_THINGS[what] then how, far, size = vr.THING, ICON_FAR, 1 guis.icons[a] = { go = go:add_ref(), place = go:call("get_Transform"):add_ref() } end
     vr.gui(a, how, far, size)
     guis.known = guis.known + 1
@@ -517,9 +517,33 @@ local function classify(a)
         note("interface %s: %s (%s)", name, how == vr.HIDE and "hidden" or how == vr.LEAVE and "as it is" or string.format("at %.1f m", far), table.concat(list, ", "))
     end
 end
+local MARK, RED = 0.35, { 1, 0.08, 0.05, 1 } -- seen through the sight of a gun: how big the crosshair is, of its size, and its colour
+local function red(on)
+    for a, c in pairs(guis.crosses) do
+        if not valid(c.go) then guis.crosses[a] = nil
+        elseif on or c.was then
+            local panel = c.o:get_field("<PanelMain>k__BackingField")
+            if on and panel then
+                c.was = c.was or panel:call("get_ColorScale")
+                local colour = ValueType.new(def("via.Float4"))
+                for i, v in ipairs(RED) do colour:write_float(4 * (i - 1), v) end
+                panel:call("set_ColorScale", colour)
+            elseif panel then
+                panel:call("set_ColorScale", c.was)
+                c.was = nil
+            end
+        end
+    end
+end
+local function no_mark() -- the crosshair is as the game has it
+    if not S.through then return end
+    S.through = false
+    try("the mark of the sight", red, false)
+end
 local function forget()
+    no_mark()
     vr.forget()
-    guis.known, guis.reticles, guis.icons, guis.weapons = 0, {}, {}, nil
+    guis.known, guis.reticles, guis.crosses, guis.icons, guis.weapons = 0, {}, {}, {}, nil
 end
 -- What the game draws over something of the scene goes where that is, so both eyes see it there. Seen from the eyes of the character it
 -- is closer than for the game's camera: it is made smaller around that point, to look as big as the game wants.
@@ -548,13 +572,19 @@ local function goes_on(panel, far)
         vr.far(a, far)
     end
 end
-local function reticle(pos, turn, eye, wide, high)
+local function reticle(pos, turn, eye, wide, high, side)
     if not next(guis.reticles) then return end
-    if not CHOICE.cross then return goes_on(vr.HIDE, aim) end
     local spot = S.hands and S.hands.aim()
+    local through = spot ~= nil and S.hands.through(spot, { eye - side, eye + side })
+    if through or S.through then
+        try("the mark of the sight", red, through)
+        if through and not S.through then S.sighted = (S.sighted or 0) + 1 if S.sighted <= 5 then note("the player looks through the sight of the gun, at something that is %.1f m away", (spot - eye):length()) end end
+        S.through = through
+    end
+    if not CHOICE.cross and not through then return goes_on(vr.HIDE, aim) end
     if spot then -- over what the gun in the hand points at, as big as the game wants
-        local far = (spot - eye):length()
-        vr.panel(vr.AIM, eye, vr.facing(eye - spot, Vector3f.new(0, 1, 0)), wide, high)
+        local far, k = (spot - eye):length(), through and MARK or 1
+        vr.panel(vr.AIM, eye, vr.facing(eye - spot, Vector3f.new(0, 1, 0)), wide * k, high * k)
         return goes_on(vr.AIM, far)
     end
     goes_on(vr.THING, aim)
@@ -726,6 +756,7 @@ local function leave(why)
     if not S.split then return end
     S.split, S.calm, S.hide, S.blink, S.from = false, 0, HIDE_OUT, 0, nil
     put_back()
+    no_mark()
     from_behind()
     local m, s = main, second
     if m then
@@ -848,7 +879,7 @@ local function look(count) -- both cameras go to the player's eyes, just before 
 
     vr.panel(vr.THING, pos, turn, wide, high)
     if S.eyes then vr.panel(vr.PANEL, v.from, v.face, wide, high) else vr.panel(vr.PANEL, pos, turn, wide, high) end
-    reticle(pos, turn, at, wide, high)
+    reticle(pos, turn, at, wide, high, side)
     icons(pos, turn, at)
     try("the weapons to choose from", weapons, v)
     if menu and menu.open then -- where the player was looking when it opened
@@ -899,17 +930,17 @@ local function remember() -- for when the game is opened another time: the loade
     end
     log.info("@keep " .. (1 | (c.first and 0 or 2) | c.blend << 2 | (c.up + 64) << 4 | (c.front + 64) << 11 | (c.hands and 0 or 1) << 18 | (c.walk and 0 or 1) << 19 | (c.tilt // 5 & 15) << 20 | (c.raise and 0 or 1) << 24 | (c.torch and 1 or 0) << 25
         | ({ parts = 0, button = 1, belt = 2, manual = 3 })[c.load] << 26 | (S.reads or 0) << 28 | (c.turn // 15 + 1) // 2 << 30 | (c.cross and 0 or 1) << 32 | (2 - c.buzz) << 33 | (c.crisp and 0 or 1) << 35 | (c.spanish and 2 or 1) << 36
-        | (c.holster and 0 or 1) << 38 | (c.messages and 0 or 1) << 39 | (S.holds or 0) << 40 | (S.twins or 0) << 42))
+        | (c.holster and 0 or 1) << 38 | (c.messages and 0 or 1) << 39 | (S.holds or 0) << 40 | (S.twins or 0) << 42 | (S.glass or 0) << 44))
 end
 local function remind(v)
     local b, up, front, tilt = v >> 2 & 3, (v >> 4 & 127) - 64, (v >> 11 & 127) - 64, ((v >> 20 & 15 ~ 8) - 8) * 5
     local turn, buzz = ({ [0] = 0, 30, 45 })[v >> 30 & 3], 2 - (v >> 33 & 3)
-    if v & 1 == 0 or v >> 36 & 3 > 2 or v >> 44 ~= 0 or not BLENDS[b] or abs(up) > 30 or abs(front) > 30 or abs(tilt) > 30 or not turn or buzz < 0 then return end
+    if v & 1 == 0 or v >> 36 & 3 > 2 or v >> 46 ~= 0 or not BLENDS[b] or abs(up) > 30 or abs(front) > 30 or abs(tilt) > 30 or not turn or buzz < 0 then return end
     local c = CHOICE
     c.first, c.blend, c.up, c.front, c.hands, c.walk, c.tilt, c.raise, c.torch = v & 2 == 0, b, up, front, v >> 18 & 1 == 0, v >> 19 & 1 == 0, tilt, v >> 24 & 1 == 0, v >> 25 & 1 == 1
     c.load, c.turn, c.cross, c.buzz, S.reads = ({ [0] = "parts", "button", "belt", "manual" })[v >> 26 & 3], turn, v >> 32 & 1 == 0, buzz, v >> 28 & 3
     c.crisp, c.spanish, c.holster, c.messages = v >> 35 & 1 == 0, ({ false, true })[v >> 36 & 3], v >> 38 & 1 == 0, v >> 39 & 1 == 0
-    S.holds, S.twins = v >> 40 & 3, v >> 42 & 3
+    S.holds, S.twins, S.glass = v >> 40 & 3, v >> 42 & 3, v >> 44 & 3
     note("chosen another time: %s, eyes %+d and %+d cm, blend %d, hands %s at %+d degrees, aims %s, walks to %s, flashlight %s, loads by %s, turns %s, crosshair %s, vibration %d, %s, %s, messages %s", c.first and "first person" or "third person", up, front, b,
         c.hands and "of the player" or "of the game", tilt, c.raise and "with the gun up" or "with a button", c.walk and "where the player looks" or "the front", c.torch and "along the hand" or "as it is held", "the " .. c.load,
         turn == 0 and "little by little" or turn .. " degrees at once", c.cross and "on" or "off", buzz, c.crisp and "sharper than the game" or "as sharp as in the game", c.holster and "guns are put away on the body" or "guns are not put away on the body", c.messages and "on" or "only of what fails")
@@ -973,8 +1004,8 @@ local function options()
             choice("raise", T("Aim", "Apuntar"), T("By yourself: with the gun in front of your eyes the character aims, without any button. It walks slowly while it does.", "Al levantarla: con el arma a la altura de los ojos el personaje apunta sin tocar nada. Mientras apunta, camina despacio."),
                 { values = { { true, T("Raising the gun", "Al levantar el arma") }, { false, T("With the button", "Con el botón") } } }),
             choice("tilt", T("Gun angle", "Ángulo del arma"), T("Higher or lower than where your hand points, for the gun to be where you feel it.", "Más arriba o más abajo que tu mano, para que el arma quede donde la sentís."), { low = -30, high = 30, by = 5, unit = T(" degrees", " grados") }),
-            choice("torch", T("Flashlight", "Linterna"), T("As the character does: the light comes out on the side of your little finger. Along your hand: it goes where you point.",
-                "Como la agarra el personaje: la luz sale por el lado del meñique. Con tu mano: alumbra hacia donde apuntás."),
+            choice("torch", T("Flashlight", "Linterna"), T("As the character does: it lights to the side of your little finger. Along your hand: where you point. With that hand at the gun, along the barrel.",
+                "Como la agarra el personaje: alumbra del lado del meñique. Con tu mano: hacia donde apuntás. Con esa mano en el arma, sale por el caño."),
                 { values = { { false, T("As the character does", "Como el personaje") }, { true, T("Along your hand", "Con tu mano") } } }),
             choice("buzz", T("Vibration", "Vibración"), T("Of the Sense controllers, for what your hands do.", "De los controles Sense, con lo que hacen tus manos."),
                 { values = { { 2, T("Normal", "Normal") }, { 1, T("Soft", "Suave") }, { 0, T("None", "Nada") } } }) }),
@@ -1202,6 +1233,7 @@ re.on_frame(function()
 end)
 re.on_script_reset(function()
     leave("the mod is going away")
+    if S.hands then try("the sights", S.hands.close) end
     vr.pad(false)
     if menu then with_menu("close", menu.close) end
     destroy()

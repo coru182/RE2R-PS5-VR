@@ -417,7 +417,7 @@ end
 launcher.hangs.fields.Joint, launcher.go.transform.on = W.T.named.spine_2, nil mark() frames(20) check(since("the wp8400 hangs from spine_2: put away"), "it does not see that it is put away") launcher.hangs.fields.Joint, launcher.go.transform.on = nil, W.R_.weapon mark() frames(20) check(since("the wp8400 hangs from r_weapon: in the hand"), "nor that it is back")
 -- Or it is a child of another joint; or of one that nobody knows, and then it is in the hand if it is near it.
 launcher.go.transform.on = W.T.named.spine_2 mark() frames(20) check(since("the wp8400 hangs from spine_2: put away"), "a child of the back is in the hand")
-do local h = launcher.hangs.fields local was = h.OfsetPosition h.OfsetPosition, launcher.go.transform.on = was + V3(0.5, 0, 0), { props = { Name = "nobody" }, go = W.T.go } mark() frames(20) check(since("the wp8400 is not held by the hand"), "far from the hand, it is in it") h.OfsetPosition = was end
+do local h = launcher.hangs.fields local was = h.OfsetPosition h.OfsetPosition, launcher.go.transform.on = was + V3(0.5, 0, 0), { props = { Name = "nobody" }, go = W.T.go } mark() frames(80) check(since("the wp8400 is not held by the hand"), "far from the hand, it is in it") h.OfsetPosition = was end
 launcher.go.transform.on = W.R_.weapon frames(20)
 
 ---------------------------------------------------------------- the other ways of loading

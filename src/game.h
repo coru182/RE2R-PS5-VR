@@ -148,4 +148,26 @@ enum {
 enum { T_BASE = 0, T_INFO = 2, T_COMPRESSION = 4, T_META = 9, T_SIZE = 14, T_LAYOUT = 15 };
 #define INFO_COMPRESSED (1u << 28)
 #define META_BYTES 0x28000u /* compression data of one picture */
+/* The model that something is drawn with, for core/glass.c: via.render.Mesh, its via.render.MeshResource, and the file that this one read, whose
+ * offsets are addresses by then. What it draws is apart, in two buffers that are filled in place: the vertices, first where they are, three
+ * floats each, and then the rest; and which ones each triangle has. */
+enum {
+    MESH_MODEL = 0x290,
+    MODEL_VERTICES = 0x50,
+    MODEL_INDICES = 0x58,
+    MODEL_FILE = 0xf0,
+    BUFFER_SIZE = 0x10,
+    BUFFER_AT = 0x48,
+    BUFFER_SEEN = 0x58,   /* the same address, as the graphics are told: 48 bits */
+    FILE_OPEN = 0x11,     /* a byte: its offsets are addresses */
+    FILE_MAIN = 0x18,     /* what is drawn, and not the shadows */
+    FILE_END = 0x50,
+    MAIN_WIDE = 6,        /* a byte: its triangles are in 32 bits. The first one says how many levels of detail there are */
+    MAIN_BOX = 0x18,      /* its least x, y and z, and its most */
+    MAIN_LEVELS = 0x38,
+};
+#define FILE_MESH 0x4853454du     /* "MESH" */
+#define FILE_KIND 2109108288u
+#define VERTICES_KIND 0x66e96d0ull /* the tables of functions of both kinds of buffer */
+#define INDICES_KIND 0x66e9658ull
 #endif
