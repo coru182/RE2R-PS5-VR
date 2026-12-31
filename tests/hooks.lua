@@ -4,12 +4,31 @@ local CAMERA = 0x123400000000
 local SOMEBODY = CAMERA + 0x3000
 local GUN = CAMERA + 0x3200
 local known, told, frames, tapped, lit, shots = 0, 0, 0, 0, nil, 0
+local calls, told_calls = { 0, 0, 0 }, false
+local function by_name() -- as core/hands.lua does it
+    local function take(kind, name, pre, post) sdk.hook(sdk.find_type_definition("app.ropeway." .. kind):get_method(name), pre, post) end
+    local function is(a, who) return sdk.to_int64(a) == who end
+    take("implement.Gun", "executeFire", function(args)
+        local ours = is(args[2], GUN) and sdk.to_int64(args[3]) == 7
+        thread.get_hook_storage().ours = ours
+    end, function(ret)
+        if thread.get_hook_storage().ours then calls[1] = calls[1] + 1 end
+        return ret
+    end)
+    take("survivor.Equipment", "checkActiveMeleeAttack", function(args) thread.get_hook_storage().ours = is(args[2], SOMEBODY) and sdk.to_int64(args[3]) == 46 end, function(ret)
+        if not thread.get_hook_storage().ours or sdk.to_int64(ret) & 0xffffffff ~= 0xffffffff then return ret end
+        calls[2] = calls[2] + 1
+        return sdk.to_ptr(3)
+    end)
+    take("implement.Melee", "onHitAttack", function(args) if is(args[2], GUN) and is(args[3], SOMEBODY) then calls[3] = calls[3] + 1 end end)
+end
 re.on_pre_application_entry("BeginRendering", function()
     if not vr.attach() then return end
     for _, k in ipairs({ vr.PANEL, vr.THING, vr.MENU }) do vr.panel(k, Vector3f.new(10, 2, 5), Quaternion.new(1, 0, 0, 0), 0.8, 0.45) end
     frames = frames + 1
     local taps, _, _, _, kept = vr.pad(frames % 2 == 0)
     if frames == 1 then
+        by_name()
         log.info("kept from before: " .. kept)
         log.info("@keep 5")
     end
@@ -33,4 +52,8 @@ re.on_pre_application_entry("BeginRendering", function()
     local n, who = vr.twice()
     if n >= 100 and told < 100 then log.info("given back twice " .. n .. ": " .. who) end
     told = n
+    if not told_calls and math.min(calls[1], calls[2], calls[3]) > 100 then
+        told_calls = true
+        log.info("by their names: more than 100 of each")
+    end
 end)

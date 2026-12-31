@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* HOOKS (build/sim-hooks, with tests/hooks.lua as its scene): the ten functions of core/eyes.c are taken over for real
+/* HOOKS (build/sim-hooks, with tests/hooks.lua as its scene): the ten functions of core/eyes.c, and the three that core/hands.lua takes over by their names, are taken over for real
  * and called from several threads while the loader writes the jumps, while the scripts use them and while it all goes back.
  * GAME=directory: with the executable's segments (seg<address>.bin, from a copy that is already decrypted) and
  * tdb_viva.bin, a copy of its type database taken on a console, the script core starts in the simulator with the
@@ -38,8 +38,8 @@ static void e_locals(void *c) { (void)c; if (within != 1) real_bad++; }
 /* ---- HOOKS */
 #define CAMERA 0x123400000000ull
 #define WRONG(c) do { if (!(c)) { if (real_bad++ < 10) printf("WRONG real.h:%d: %s\n", __LINE__, #c); } } while (0)
-enum { N_REAL = 10 };
-static const uint64_t real_at[N_REAL] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT, F_GIVE_BACK_AT, F_INPUT_AT, F_DARK_AT, F_FIRE_AT, F_MUZZLE_AT};
+enum { N_REAL = 13, F_SHOOT_AT = 0x19a2580, F_BLOW_AT = 0x10b6d30, F_HIT_AT = 0x82cd90 };
+static const uint64_t real_at[N_REAL] = {F_PROJECTION_AT, F_GUI_DRAW_AT, F_GUI_MATRIX_AT, F_MIRROR_AT, F_SCENE_AT, F_GIVE_BACK_AT, F_INPUT_AT, F_DARK_AT, F_FIRE_AT, F_MUZZLE_AT, F_SHOOT_AT, F_BLOW_AT, F_HIT_AT};
 static uint8_t real_head[N_REAL][8];
 static uint64_t real_gui[3]; /* a panel, a hidden one and one on a texture */
 static volatile long real_drawn[3], real_calls;
@@ -197,8 +197,25 @@ static void real_shot(bool ours) {
         if (ours && !(i & 1)) real_shots[hand]++;
     }
 }
+/* What the scripts take over by its name: a shot, a blow with a knife and what it hits. Something of theirs runs before the game's own, which
+ * for somebody without a weapon does nothing, and after it: the blow of the one that they speak of is what they say, and any other what the game does. */
+static uint64_t real_trouble[64], real_failed[16]; /* where something has failed already: there the game does nothing more */
+static long real_blows[2];
+static void real_named(bool ours) {
+    typedef uint32_t (*Call)(void *, void *, uint64_t);
+    void *const who = (void *)(uintptr_t)SOMEBODY, *const other = (void *)(uintptr_t)(SOMEBODY + 0x800), *const gun = (void *)(uintptr_t)GUN;
+    const Call shoot = (Call)(uintptr_t)(addr(G) + F_SHOOT_AT), blow = (Call)(uintptr_t)(addr(G) + F_BLOW_AT), hit = (Call)(uintptr_t)(addr(G) + F_HIT_AT);
+    const uint32_t is = blow(real_ctx, who, 46);
+    WRONG((is == 3 || is == ~0u) && blow(real_ctx, other, 46) == ~0u);
+    if (ours) real_blows[is == 3]++;
+    real_failed[3] = 1; real_trouble[0x50 / 8] = addr(real_failed);
+    shoot(real_ctx, gun, 7);
+    hit(real_trouble, gun, SOMEBODY);
+}
 static void real_call(bool eyes) {
+    static __thread unsigned times;
     real_shot(false);
+    if (++times % 8 == 1) real_named(false); /* they run a script, and only one can at a time: not so often that the others have to wait */
     for (int k = 0; k < 24; k++) real_scene(k % 3, k / 3 & 1, k / 6 & 1, k < 12, eyes);
     float m[16], out[36];
     for (int i = 0; i < 3; i++) { /* the third camera is nobody's */
@@ -225,6 +242,7 @@ static void real_drawing_time(void) { /* between the scripts' BeginRendering and
     real_controller();
     real_flashlight(true);
     real_shot(true);
+    real_named(true);
     pthread_t t[3];
     for (int i = 0; i < 3; i++) pthread_create(&t[i], NULL, real_drawer, NULL);
     for (int i = 0; i < 3; i++) ((void (*)(uint64_t, void *))(uintptr_t)(addr(G) + F_GUI_DRAW_AT))(real_gui[i], (void *)77);

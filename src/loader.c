@@ -28,7 +28,7 @@
 #include "text.h"
 
 #define NAME "re2vr"
-#define VERSION "10"
+#define VERSION "11"
 #define FIRST_FRAMES 60 /* once the game has drawn these, all that is needed from it is in place */
 #ifndef QUIET_S
 #define QUIET_S 60

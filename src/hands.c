@@ -23,7 +23,9 @@
 #define CIRCLE 0x2000u
 #define TOUCHPAD 0x100000u
 #define SENSE_BUTTONS (0xf000u | L1 | R1 | L3 | R3 | OPTIONS)
-enum { PULLED = 140, LET_GO = 102, TOUCHED = 38, FAR = 64, FARTHER = 88 }; /* a trigger, of 255; and a stick, of 128: the right one and the left one */
+enum { PULLED = 140, LET_GO = 102, TOUCHED = 38, DEEP = 180, FAR = 64, FARTHER = 88 }; /* a trigger, of 255; and a stick, of 128: the right one and the left one */
+#define TAPPED_US 500000u        /* the longest pull of the left trigger that is for the flashlight */
+#define SQUEEZE_US 150000u       /* the grip and the trigger this close: the whole hand closes, or opens. That is not for the flashlight */
 #define AIMS_US 2000000u         /* how long the character goes on aiming after the last shot, if nothing else asks for it */
 #define WAITS_US 700000u         /* how long a shot waits for the character to have the gun up */
 enum { PAST = 5 };               /* of the resistance of a trigger: it has given way */
@@ -154,8 +156,9 @@ static bool shot_waits(uint64_t t, bool pull, uint32_t doing) { /* the trigger w
 static void give(uint64_t t) {
     static bool playing;
     static uint32_t old, tapped; /* held since before the game went from a menu to playing, or back: it was for the other one */
-    static uint64_t stick_at, options_at, tapped_at, lamp_at, shot_at;
-    static bool stick_used, lamp_used, holds, pulled[2], pulls[2]; /* holds: the left grip was pressed for the gun, and goes on being for that until it is let go */
+    static uint64_t stick_at, options_at, tapped_at, lamp_at, shot_at, grip_at;
+    static uint8_t deepest;
+    static bool stick_used, lamp_used, grips, holds, pulled[2], pulls[2]; /* holds: the left grip was pressed for the gun, and goes on being for that until it is let go */
     const uint32_t doing = t - B->link.did < SILENT_US ? B->link.doing : 0;
     uint32_t raw = side[LEFT].buttons | side[RIGHT].buttons, b;
     uint8_t lx = side[LEFT].x, ly = side[LEFT].y, rx = side[RIGHT].x, ry = side[RIGHT].y, trigger[2] = {side[LEFT].trigger, side[RIGHT].trigger};
@@ -186,6 +189,10 @@ static void give(uint64_t t) {
     }
     for (int i = 0; i < 2; i++) /* the bits that the controllers have for these are on as soon as a finger touches them */
         pulls[i] = trigger[i] > (pulls[i] ? LET_GO : PULLED);
+    if (grips != ((raw & L1) != 0)) {
+        grips = !grips;
+        grip_at = t;
+    }
     if (playing) {
         holds = raw & L1 && (holds || doing & DO_HOLD);
         b &= ~(R1 | R3 | OPTIONS | (holds ? L1 : 0));
@@ -214,12 +221,14 @@ static void give(uint64_t t) {
                 if (!lamp_at) {
                     lamp_at = t;
                     lamp_used = false;
+                    deepest = 0;
                 }
-                lamp_used = lamp_used || way;
+                lamp_used = lamp_used || way || (grip_at && t - grip_at < SQUEEZE_US);
+                deepest = trigger[LEFT] > deepest ? trigger[LEFT] : deepest;
                 b |= way;
                 lx = ly = STILL;
             } else if (lamp_at) {
-                if (!lamp_used && t - lamp_at < 2 * LONG_US)
+                if (!lamp_used && deepest >= DEEP && t - lamp_at < TAPPED_US && !(grip_at && t - grip_at < SQUEEZE_US))
                     B->link.lamp++;
                 lamp_at = 0;
             }

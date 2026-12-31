@@ -154,7 +154,7 @@ static bool invoke(void *c, lua_State *L, uint32_t m, uint64_t obj, int first, i
 }
 static bool get_field(void *c, lua_State *L, uint32_t f, uint64_t obj) {
     (void)c;
-    if (thing(obj)) { /* field(address, name) -> the address of another object, or a number and true */
+    if (thing(obj)) { /* field(address, name) -> the address of another object, or a number or some of them and true */
         lua_getglobal(L, "field");
         lua_pushinteger(L, (lua_Integer)obj);
         lua_pushstring(L, tdb_field_name(&T, f));
@@ -178,6 +178,18 @@ static bool get_field(void *c, lua_State *L, uint32_t f, uint64_t obj) {
         return false;
     memcpy(&v, d, 4);
     lua_pushinteger(L, v);
+    return true;
+}
+static bool set_field(void *c, lua_State *L, uint32_t f, uint64_t obj, int i) { /* only objects: set_field(address, name, address of the other one) */
+    (void)c;
+    const uint64_t a = recore_to_addr(L, i);
+    if (!thing(obj) || (a && (!thing(a) || !tdb_is_a(&T, thing(a)->type, tdb_field_type(&T, f)))))
+        return false;
+    lua_getglobal(L, "set_field");
+    lua_pushinteger(L, (lua_Integer)obj);
+    lua_pushstring(L, tdb_field_name(&T, f));
+    lua_pushinteger(L, (lua_Integer)a);
+    lua_call(L, 3, 0);
     return true;
 }
 static bool get_raw(void *c, lua_State *L, uint32_t t, const void *p) {
@@ -643,7 +655,7 @@ int main(int c, char **v) {
     memcpy(output + O_DONE, &at, 8);
     memcpy(output + O_NEXT, &first, 4);
 
-    ReBackend b = {.log = on_log, .invoke = invoke, .get_field = get_field, .get_raw = get_raw, .set_raw = set_raw, .singleton = singleton, .readable = readable, .object_type = object_type,
+    ReBackend b = {.log = on_log, .invoke = invoke, .get_field = get_field, .set_field = set_field, .get_raw = get_raw, .set_raw = set_raw, .singleton = singleton, .readable = readable, .object_type = object_type,
                    .runtime_type = runtime_type, .array = array, .retain = retain, .release = release, .new_instance = new_instance, .new_string = new_string};
     core = recore_new(&T, &b, ".");
     if (!core)

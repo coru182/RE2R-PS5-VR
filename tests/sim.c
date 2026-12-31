@@ -428,7 +428,7 @@ static int p_open(int u, int t, int i, const void *p) {
 struct Side { uint32_t b; uint8_t x, y, trigger; };
 #define STILL_ {0, 128, 128, 0}
 static const struct Step {
-    const char *what; int ms, tap; struct Side s[2]; uint32_t doing; int yaw; uint32_t want; uint8_t stick[4], trigger[2]; int own; /* of its own controller: 1 it is asleep, 2 it is in use too */
+    const char *what; int ms, tap; /* tap: 100 ms of that, and then nothing; 2: then the same without the triggers; 3: that after 250 ms */ struct Side s[2]; uint32_t doing; int yaw; uint32_t want; uint8_t stick[4], trigger[2]; int own; /* of its own controller: 1 it is asleep, 2 it is in use too */
     int late, lamps; /* late: after how many ms the character has the gun up. lamps: times that the flashlight is asked for */
 } steps[] = {
     {"nothing", 500, 0, {STILL_, STILL_}, 0, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
@@ -456,6 +456,13 @@ static const struct Step {
     {"it did not ask for light", 300, 0, {{0, 128, 60, 0}, STILL_}, DO_PLAY | DO_HANDS | DO_GUN, 0, 0, {128, 60, 128, 128}, {0, 0}, 0, 0, 0},
     {"the left trigger for long", 900, 0, {{0, 128, 60, 250}, STILL_}, DO_PLAY | DO_HANDS | DO_GUN, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
     {"nor then", 300, 0, {STILL_, STILL_}, DO_PLAY | DO_HANDS | DO_GUN, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"the left trigger, not all of it", 400, 1, {{0, 128, 128, 160}, STILL_}, DO_PLAY | DO_HANDS | DO_GUN | DO_HOLD, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"the whole hand closes", 400, 3, {{DS_L1, 128, 128, 250}, STILL_}, DO_PLAY | DO_HANDS | DO_GUN | DO_HOLD, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"it holds the gun", 400, 0, {{DS_L1, 128, 128, 0}, STILL_}, DO_PLAY | DO_HANDS | DO_GUN | DO_HOLD, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"and opens, the trigger with it", 400, 1, {{DS_L1, 128, 128, 250}, STILL_}, DO_PLAY | DO_HANDS | DO_GUN | DO_HOLD, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"it holds the gun again", 400, 0, {{DS_L1, 128, 128, 0}, STILL_}, DO_PLAY | DO_HANDS | DO_GUN | DO_HOLD, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"the flashlight, while it holds it", 400, 2, {{DS_L1, 128, 128, 250}, STILL_}, DO_PLAY | DO_HANDS | DO_GUN | DO_HOLD, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 1},
+    {"it lets go of the gun", 300, 0, {STILL_, STILL_}, DO_PLAY | DO_HANDS | DO_GUN, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
     {"half of the trigger", 300, 0, {STILL_, {0, 128, 128, 60}}, DO_PLAY | DO_HANDS | DO_GUN, 0, DS_L2, {128, 128, 128, 128}, {255, 60}, 0, 0, 0},
     {"it goes on aiming", 1700, 0, {STILL_, STILL_}, DO_PLAY | DO_HANDS | DO_GUN, 0, DS_L2, {128, 128, 128, 128}, {255, 0}, 0, 0, 0},
     {"and no longer", 700, 0, {STILL_, STILL_}, DO_PLAY | DO_HANDS | DO_GUN, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
@@ -476,7 +483,7 @@ static int s_read(int h, void *d) { /* the library's own read of a Sense control
     const int i = side_of(h); const struct Step *s = &steps[step_now < N_STEPS ? step_now : 0]; uint8_t *to = d;
     CHECK(sense[i].open);
     if (sense[i].gone) { sense[i].gone = sense[i].open = 0; return (int)0x80920003; }
-    const struct Side still = STILL_, *is = s->tap && f_time() - step_at > 100000 ? &still : &s->s[i];
+    struct Side is_ = s->s[i], *is = &is_; if (s->tap && f_time() - step_at > (s->tap == 3 ? 250000 : 100000)) { const struct Side still = STILL_; const uint32_t b = is_.b; is_ = still; if (s->tap > 1) is_.b = b; }
     memset(to, 0, 0x68); memcpy(to, &is->b, 4); to[4] = is->x; to[5] = is->y; to[8 + i] = is->trigger; to[0x40] = (uint8_t)sense[i].connected; return 0;
 }
 static int s_mode(int h, int m) { CHECK(sense[side_of(h)].open && m == 2); return 0; }
@@ -675,7 +682,7 @@ __attribute__((destructor)) static void summary(void) {
                           on_time > all * 0.9 && fabs(off_sum / all) < 1500 && same_steps > steps * 0.9 ? "good" : "BAD", off_sum / all, off_most, same_steps, steps);
     if (app) printf("SIM the game's limits: %s\n", number(APP_MAX_FPS) == own_fps && output && output[O_SYNC] ? "its own" : "the mod's");
     if (insides) { const Link *k = link_now(); printf("SIM inside %d, hidden %d, centred %u times, the screen to the eyes %d times, head foreseen within %.2f degrees, %.2f at most\n", insides, hiddens, k ? k->centre : 0, to_the_eyes, error_sum / (insides > 60 ? insides - 60 : 1), error_max); }
-    if (real_calls) printf("SIM functions called %ld times, interfaces drawn %ld %ld %ld, blocks given back twice %ld, the controller quiet %ld times and not %ld, the flashlight on %ld times and not %ld, shots by the hand %ld, and not %ld\n", real_calls, real_drawn[0], real_drawn[1], real_drawn[2], real_again, real_quiet[0], real_quiet[1], real_lit[1], real_lit[0], real_shots[1], real_shots[0]);
+    if (real_calls) printf("SIM functions called %ld times, interfaces drawn %ld %ld %ld, blocks given back twice %ld, the controller quiet %ld times and not %ld, the flashlight on %ld times and not %ld, shots by the hand %ld, and not %ld\nSIM blows of the scripts %ld, and not %ld\n", real_calls, real_drawn[0], real_drawn[1], real_drawn[2], real_again, real_quiet[0], real_quiet[1], real_lit[1], real_lit[0], real_shots[1], real_shots[0], real_blows[1], real_blows[0]);
     printf("SIM mistakes %d, game alive %d, code restored %d, direct memory left %lld, headset off %d\n", mistakes, calls > c, g && !memcmp(g + UPDATE_AT, head, 8) && !memcmp(g + import_at[0], pad, 16) && real_restored() && g[0x2b6d2d3] == 0x29 && g[0x2b6d2d5] == 0xEA, (long long)given,
            !(H.hmd2 | H.hmd | H.tracker | H.device | H.reproj | H.vr | H.port | H.buffers));
 }

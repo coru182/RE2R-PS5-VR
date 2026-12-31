@@ -230,41 +230,69 @@ Seen on a PS5 Pro with 14.23 (version 7): both first and third person work.
   chest goes after the head when it turns more than 40 degrees, or slowly.
 - **The gun.** The game has five ways of deciding where a bullet goes (`FireBulletParam.FireBulletType`): from the camera, which is
   the usual one, or along the muzzle (3), which is the one while the gun is in the player's hand. The muzzle is set to the joint of the
-  flash, `vfx_muzzle1`, whose z is the barrel. How each gun sits in the hand is measured while it is held, and the hand is
-  turned so that the barrel, and not the fingers, goes where the controller points. Its top is the side that is up when the game aims
-  with it; until that is seen, the one closest to the thumb. The reticle is at the distance of what the game says that the gun
-  points at (`LaserSightTipPosition`).
+  flash, `vfx_muzzle1`, whose z is the barrel and whose y is the top of every gun seen so far. The hand is
+  turned so that the barrel, and not the fingers, goes where the controller points. The reticle is at the distance of what the game says
+  that the gun points at (`LaserSightTipPosition`).
+- **Upright from the first moment.** How each gun sits in the hand was measured where the game had it at the end of the frame before, and up to
+  version 10 its top was the side closest to the thumb until the character aimed: for a second, guns came out on their side. The game knows it
+  as soon as the gun is in the hand: `Implement.get_AttachJoint` gives the joint that it hangs from, and how it is moved and turned there. That is
+  exact in every frame, so while the character takes the gun out the hand follows it, and from then on it is smoothed and kept, for each kind of
+  gun. The top is +y unless the game aims for a while with another side up. It is not measured while the character reloads or gives a
+  blow. The gun is put in the player's hand before `LateUpdateBehavior`, so its shells and its laser leave from there. The rocket launcher hangs
+  0.68 m from the wrist and points 88 degrees away from the fingers: version 10 took it for a gun that was not in the hand, and left
+  its shots to the game.
 - **The shot.** That was not enough: with version 9 the bullets went anywhere. The game takes the shot (`Gun.executeFire`) before it
   puts the gun in the hand of that frame, when the gun is still where the character has it. What says where the shot leaves from and
   where it goes is one function, `Gun.getFireMatrix` (`exe+0x19a2e00`), and for flames and sparks `get_MuzzleJointWorldMatrix`
   (`exe+0x40f0b0`). Both are taken over: for the gun in the player's hand, they give its muzzle as it was last seen. The scripts say it
   in every frame, and it is forgotten after half a second. The report says, for each of the first 40 shots, how far that was from what
   the game had.
+- **The flash** and the smoke are made in the same `Gun.executeFire`, where the gun is at that moment: away from the barrel that is seen. The scripts
+  hook that function (`sdk.hook`): before it, the gun goes where it was last seen, and after it, back to where the game had it.
 - **Two hands.** Where the left hand goes on each gun, and how its fingers are, is learnt from the game when it aims. If the
   player brings that hand to a gun that has not been aimed yet, the character aims for that. From then on the hand takes the gun
   within 18 cm of that place, aiming or not, and lets go at 27, or at 60 with its grip pressed. Guns whose grip for the left hand
   is more than 20 cm ahead go from one hand to the other.
 - **Aiming.** With the gun less than 28 cm under the eyes and along the look, the character aims, as if the button was pressed.
+- **Ammunition by hand.** REFramework does not have it for RE2, so this is our own. The left grip, closed between 46 and 85 cm under the
+  eyes and up to 35 cm away from them, takes ammunition if there is room in the gun (`Gun.getReloadableBulletNumber`, which counts what the
+  player has left); less than 20 cm from the gun, it goes in. The gun is asked to load as the character does it (`Equipment.requestReload`),
+  which sets a variable of the gun's own state machine that is forgotten unless it is there right before the machine looks: it is asked for at more
+  than one stage of the frame, until it begins. The gun then moves, sounds and takes the ammunition by itself, with the arms of the character out
+  of it, three times as fast until the ammunition is in and one and a half after. If it takes one at a time, it is asked again until it is full or
+  the player shoots. If it does nothing, `Gun.executeReload` puts the ammunition in. While the hand takes it, the magazine of the gun, if it
+  has a joint for it, is in that hand.
+- **The knife.** While the left grip is held the game has the knife in the right hand, and now that arm is the player's too. In each frame the
+  game asks whether the character is in the middle of a blow, and of which one (`Equipment.checkActiveMeleeAttack`), and if so looks at what
+  the blade touches. While the tip moves at more than 2 m/s with respect to the player, the answer is the first of its blows: the idea is
+  REFramework's. When it turns back, there is a moment without a blow, so that the way back is another cut. The game counts the damage, the wear
+  of the knife and the blood.
 - **The flashlight.** Out of which side of its model the light comes is found once: the one away from the hand. It is the side of the
   little finger, and the hand is left as it is, as REFramework does. Version 9 turned the hand for the light to go ahead, and nobody
   holds one like that. For those who want it to go where the controller points, the flashlight can lie on the fist instead, and
   the hand stays the same. The light itself is an object
   of its own that the game points at the centre of its camera, so it is put back on the flashlight at the end. RE2 has no button for it: it
   takes it out where a function says that it is dark (`SurvivorCondition.get_InLightArea`, `exe+0x17e94f0`). What the player asks for goes in
-  there, so the game does the rest as always, and it is forgotten when the place changes.
+  there. The character then takes a second to take the flashlight out, with the arm of the game, and coming back from a pause or from the
+  inventory the game asks that function again, when the scripts were not saying anything: it went away by itself. Now
+  `SurvivorCondition.resetLightParam`, which the game calls after loading, sets it at once, with the click of the game, and what the player wants goes on
+  in menus. On, it stays; off, it stays until the character gets from light to dark. The trigger has to go most of the way and come
+  back within half a second, and not with the grip: a hand that closes or opens is not a tap.
 - **The item box** (`core/box.lua`). All of the game's boxes show the same list of 400 places, the one that is saved
   (`ItemLockerManager`, `gameSaveData`). The menu can put things in its empty places with the game's own functions: how full a gun
   is and what it takes also come from the game. The guns that are a prize go in as the game itself would put them, and when it loads
   it takes out the ones that the player has not won.
 - **Around the room.** When the head is more than 15 cm away from the character, the character takes steps of up to 2 cm in each frame
   after it. The walls of the game stop it as always. What it has walked is no longer the head's, so the view does not notice.
-- **When the arms are the game's:** blows, throws, grabs, films, a hand that is not seen for half a second, and the left one while the gun
-  is reloaded. Each change takes eight frames.
+- **When the arms are the game's:** its own blows, throws, grabs, films, a hand that is not seen for half a second, and the left one while the
+  character reloads with the button. Each change takes eight frames.
 - **If it fails** five times, the arms stay the game's, a notification says so and the rest goes on.
 
 Seen on a PS5 Pro with 14.23. Version 8: the system lends the Sense controllers to the game next to its DualSense, the tracker follows
 them, and the arms end where the hands are. Version 9: the gun is upright and shoots, the left hand takes it by itself, and the
-flashlight has its button. The shots did not go where the gun pointed, and menus came where the front of the room was.
+flashlight has its button. The shots did not go where the gun pointed, and menus came where the front of the room was. Version 10: the shots
+go where the gun points with seven of its guns, and menus come where the player looks. The rocket launcher shot anywhere, guns came out on their
+side for a second, the flash of some was away from the barrel, and the flashlight went away by itself.
 
 ## A block of video memory, given back twice
 
@@ -278,17 +306,19 @@ Exit codes: 10 it was shown; 8 the game crashed; 11 the libraries do not see a P
 
 ## Open questions, in order
 
-1. **Whether the shots go where the gun points**, with every kind of gun, and what happens when it goes through a wall: the shot would
-   leave from behind it.
-2. **Whether the hands feel right**: the angle of the gun, where the palm is, the elbows, and the skin of the wrists. The report says how
+1. **Whether every gun loads by itself** when the ammunition goes in, how long each one takes, and what their magazines are called: the report
+   says what each gun was at, and the names of its joints.
+2. **Whether the knife cuts** as fast as it should, and only once in each swing.
+3. **What happens when the gun goes through a wall**: the shot would leave from behind it.
+4. **Whether the hands feel right**: the angle of the gun, where the palm is, the elbows, and the skin of the wrists. The report says how
    each gun and the flashlight are held, and how far the arms and the gun end from where they had to.
-3. **Whether the character walks** when only its place changes a little in each frame, and what the enemies make of it.
-4. **What is left of the trail** with less blending, and whether the edges are good enough with it.
-5. **Whether the eyes are at the right place** for every character and with every costume, and which other cameras need
+5. **Whether the character walks** when only its place changes a little in each frame, and what the enemies make of it.
+6. **What is left of the trail** with less blending, and whether the edges are good enough with it.
+7. **Whether the eyes are at the right place** for every character and with every costume, and which other cameras need
    the view from outside.
-6. **What the game does with its own camera**: throws and things to pick up still go by it, and not by the head.
-7. **Who gives a block back twice**, if it happens again.
-8. **Memory** over a whole session with 256 MB less. Some minutes are no trouble.
+8. **What the game does with its own camera**: throws and things to pick up still go by it, and not by the head.
+9. **Who gives a block back twice**, if it happens again.
+10. **Memory** over a whole session with 256 MB less. Some minutes are no trouble.
 
 ## Safety rules
 

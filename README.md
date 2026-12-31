@@ -5,8 +5,9 @@ head and your hands.
 
 > **Early work.** RE2 has been played from inside in the headset on a console, in 3D, in first and in third person, at 90
 > frames per second, one for each refresh. The view goes wherever the head does: it turns, leans and crouches with you.
-> With the PS VR2 Sense controllers, the character's arms, the gun and the flashlight go with your hands, and it shoots. On a
-> console, version 9 did not shoot where the gun pointed; version 10 is the fix, and has not run on one yet.
+> With the PS VR2 Sense controllers, the character's arms, the gun and the flashlight go with your hands, and it shoots where the gun
+> points. That is version 10, on a console. Version 11 has guns that are upright from the first moment, reloading by hand and a knife that
+> cuts when you swing it, and has not run on one yet.
 
 ## Plan
 
@@ -16,8 +17,8 @@ head and your hands.
 | 2 | The game's own picture on a large virtual screen | works on a console |
 | 3 | One view per eye, and the head moving the camera | works on a console, at 90 frames per second |
 | 4 | First person and a menu | works on a console |
-| 5 | PS VR2 Sense controllers: hands, aiming, walking around the room | the hands, the gun and the buttons work on a console; shots that go where the gun points in version 10, not on a console yet |
-| 6 | Reloading by hand, knife swings, comfort options | |
+| 5 | PS VR2 Sense controllers: hands, aiming, walking around the room | works on a console |
+| 6 | Reloading by hand, knife swings, comfort options | the first two in version 11, not on a console yet |
 
 The reasoning and the open questions are in [docs/DESIGN.md](docs/DESIGN.md).
 
@@ -54,14 +55,21 @@ other one aside. In first person:
   reticle on; that can be turned off in the menu.
 - Bring your left hand to the gun and it takes hold of it. The first time with each gun, the character aims for a moment to do so. A
   long gun then points from one hand to the other. To let go, take the hand away; with the left grip pressed, it stays on.
-- The flashlight goes on by itself where it is dark, as in the game, and a tap of the left trigger turns it on or off. The
+- To reload by hand, take your left hand to your belt, close it with its grip, and bring it to the gun: the ammunition goes in, and the
+  gun loads by itself in your hand, faster than in the game. The controller tells you when there is ammunition at the belt, when you
+  have it and when it goes in. Circle always reloads as in the game, and in the menu you can leave it as the only way.
+- For the knife, keep the left grip pressed and swing your right hand: whatever the blade touches on its way gets cut, and each swing is
+  one cut. With your left hand at the belt and a gun that is not full, that grip is for ammunition: raise the hand for the knife. The
+  right trigger gives the blow of the game, with its own arms.
+- The flashlight goes on by itself where it is dark, as in the game, and a tap of the left trigger turns it on or off. On, it
+  stays so until you tap again; off, until you get to another dark place. The
   character holds it as in REFramework, with the light on the side of the little finger: raise your hand to the height of the
   shoulder with that finger forwards, and it lights ahead. In the menu you can have it along your hand instead: it lights where
   the controller points.
   When it is not in the hand, the light goes where you look.
 - Take a step in your room, and the character walks after you, up to the walls. The left stick walks to where you look.
-- The knife, throws, grabs and whatever the game does with its arms in a scene are still the game's. While it reloads, the left hand
-  is the game's too.
+- Throws, grabs and whatever the game does with its arms in a scene are still the game's. While it reloads with the button, the left
+  hand is the game's too.
 - When the headset loses sight of a hand, the game moves that arm until it is back.
 
 The buttons follow the ones of [REFramework](https://github.com/praydog/REFramework), the VR mod of the PC. The menu lists
@@ -71,11 +79,11 @@ them too:
 |---|---|
 | right trigger | shoot |
 | right grip | aim |
-| Circle | reload |
+| Circle | reload; by hand too, from the belt |
 | right stick, pressed and let go | another kind of ammunition |
 | left trigger, a tap | the flashlight |
 | left trigger held, and the left stick | the directional buttons: weapons |
-| left grip | L1, the knife or a grenade: then the right trigger uses it. Next to the gun, it holds it |
+| left grip | L1, the knife, that cuts as you swing it, or a grenade, that the right trigger throws. At the belt, ammunition. Next to the gun, it holds it |
 | Cross, Triangle | action, inventory |
 | left stick, pressed | run |
 | Options, pressed; held | pause; the map |
@@ -97,6 +105,7 @@ next time, in `/data/re2vr/menu.txt`.
 | Gun angle | how much higher or lower than your hand the gun points, if it does not feel right |
 | Aim | by raising the gun to your eyes, or only with the button |
 | Flashlight | as the character holds it, or along your hand |
+| Reload | by hand and with Circle, or only with Circle |
 | Walk towards | where you look, or the front |
 | Smoothing | how much of the frames before stays in each one: normal, little or none. Less of it leaves less of a trail, and rougher edges |
 | Picture | inside the game, or on the big screen |

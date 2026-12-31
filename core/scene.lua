@@ -17,8 +17,8 @@ local S = { calm = 0, hide = 0, blink = 0, way = 1, split = false, off = false, 
 local main, second                       -- the game's camera and ours: go, cam, out, joint
 -- What the player chooses. up and front: of the eyes, in centimetres. blend: one of BLENDS. hands: the player's, not the game's. tilt: of
 -- what they hold, in degrees. walk: to where the player looks. raise: the character aims when the gun goes up. torch: the flashlight goes
--- along where the hand points, not as the character holds it
-local CHOICE = { first = true, up = 0, front = 0, blend = 1, hands = true, tilt = 0, walk = true, raise = true, torch = false }
+-- along where the hand points, not as the character holds it. load: the left hand can take ammunition from the belt to the gun
+local CHOICE = { first = true, up = 0, front = 0, blend = 1, hands = true, tilt = 0, walk = true, raise = true, torch = false, load = true }
 __vr = S
 
 ---------------------------------------------------------------- tools
@@ -849,14 +849,14 @@ end
 ---------------------------------------------------------------- the menu: both sticks pressed and let go
 local function remember() -- for when the game is opened another time: the loader writes it down
     local c = CHOICE
-    log.info("@keep " .. (1 | (c.first and 0 or 2) | c.blend << 2 | (c.up + 64) << 4 | (c.front + 64) << 11 | (c.hands and 0 or 1) << 18 | (c.walk and 0 or 1) << 19 | (c.tilt // 5 & 15) << 20 | (c.raise and 0 or 1) << 24 | (c.torch and 1 or 0) << 25))
+    log.info("@keep " .. (1 | (c.first and 0 or 2) | c.blend << 2 | (c.up + 64) << 4 | (c.front + 64) << 11 | (c.hands and 0 or 1) << 18 | (c.walk and 0 or 1) << 19 | (c.tilt // 5 & 15) << 20 | (c.raise and 0 or 1) << 24 | (c.torch and 1 or 0) << 25 | (c.load and 0 or 1) << 26))
 end
 local function remind(v)
     local b, up, front, tilt = v >> 2 & 3, (v >> 4 & 127) - 64, (v >> 11 & 127) - 64, ((v >> 20 & 15 ~ 8) - 8) * 5
-    if v & 1 == 0 or v >> 26 ~= 0 or not BLENDS[b] or abs(up) > 30 or abs(front) > 30 or abs(tilt) > 30 then return end
-    CHOICE.first, CHOICE.blend, CHOICE.up, CHOICE.front, CHOICE.hands, CHOICE.walk, CHOICE.tilt, CHOICE.raise, CHOICE.torch = v & 2 == 0, b, up, front, v >> 18 & 1 == 0, v >> 19 & 1 == 0, tilt, v >> 24 & 1 == 0, v >> 25 & 1 == 1
-    note("chosen another time: %s, eyes %+d and %+d cm, blend %d, hands %s at %+d degrees, aims %s, walks to %s, flashlight %s", CHOICE.first and "first person" or "third person", up, front, b, CHOICE.hands and "of the player" or "of the game", tilt,
-        CHOICE.raise and "with the gun up" or "with a button", CHOICE.walk and "where the player looks" or "the front", CHOICE.torch and "along the hand" or "as it is held")
+    if v & 1 == 0 or v >> 27 ~= 0 or not BLENDS[b] or abs(up) > 30 or abs(front) > 30 or abs(tilt) > 30 then return end
+    CHOICE.first, CHOICE.blend, CHOICE.up, CHOICE.front, CHOICE.hands, CHOICE.walk, CHOICE.tilt, CHOICE.raise, CHOICE.torch, CHOICE.load = v & 2 == 0, b, up, front, v >> 18 & 1 == 0, v >> 19 & 1 == 0, tilt, v >> 24 & 1 == 0, v >> 25 & 1 == 1, v >> 26 & 1 == 0
+    note("chosen another time: %s, eyes %+d and %+d cm, blend %d, hands %s at %+d degrees, aims %s, walks to %s, flashlight %s, loads %s", CHOICE.first and "first person" or "third person", up, front, b, CHOICE.hands and "of the player" or "of the game", tilt,
+        CHOICE.raise and "with the gun up" or "with a button", CHOICE.walk and "where the player looks" or "the front", CHOICE.torch and "along the hand" or "as it is held", CHOICE.load and "by hand too" or "with the button")
 end
 local function options()
     local function T(en, es) return vr.SPANISH and es or en end
@@ -886,6 +886,8 @@ local function options()
         choice("torch", T("Flashlight", "Linterna"), T("As the character does: the light comes out on the side of your little finger. Along your hand: it goes where you point.",
             "Como la agarra el personaje: la luz sale por el lado del meñique. Con tu mano: alumbra hacia donde apuntás."),
             { values = { { false, T("As the character does", "Como el personaje") }, { true, T("Along your hand", "Con tu mano") } } }),
+        choice("load", T("Reload", "Recarga"), T("By hand: close your left hand at your belt, with its grip, and take it to the gun. Circle always reloads.", "A mano: cerrá la mano izquierda en el cinturón, con el grip, y llevala hasta el arma. Con Círculo se recarga siempre."),
+            { values = { { true, T("By hand, and with Circle", "A mano y con Círculo") }, { false, T("Only with Circle", "Solo con Círculo") } } }),
         choice("walk", T("Walk towards", "Caminar hacia"), T("First person with the Sense controllers: to where the left stick forwards takes you.", "En primera persona con los Sense: a dónde te lleva el stick izquierdo hacia adelante."),
             { values = { { true, T("Where you look", "Donde mirás") }, { false, T("The front", "El frente") } } }),
         choice("blend", T("Smoothing", "Suavizado"), T("How much of the pictures before stays in each one. Less of it leaves less of a trail, and rougher edges.", "Cuánto queda de los cuadros anteriores en cada uno. Con menos hay menos rastro, y bordes más serruchados."),
@@ -903,6 +905,8 @@ local function options()
             { T("Left trigger, a tap", "Gatillo izquierdo, un toque"), T("Flashlight", "Linterna") },
             { T("Left trigger + left stick", "Gatillo izquierdo + stick izquierdo"), T("Change weapon", "Cambiar de arma") },
             { T("Left grip", "Grip izquierdo"), T("Knife or grenade, or hold the gun", "Cuchillo o granada, o sostener el arma") },
+            { T("Left grip, and move the right hand", "Grip izquierdo y mover la derecha"), T("Cut with the knife", "Cortar con el cuchillo") },
+            { T("Left grip at your belt", "Grip izquierdo en el cinturón"), T("Ammunition: take it to the gun", "Munición: llevala hasta el arma") },
             { T("Cross", "Cruz"), T("Action", "Acción") },
             { T("Triangle", "Triángulo"), T("Inventory", "Inventario") },
             { T("L3", "L3"), T("Run", "Correr") },
@@ -986,6 +990,9 @@ re.on_pre_application_entry("LateUpdateBehavior", function()
 end)
 re.on_pre_application_entry("UpdateJointExpression", function() if S.hands then with_hands("again", function() if S.view then S.hands.again(S.view) end end) end end)
 re.on_application_entry("UpdateJointExpression", function() if S.hands then with_hands("settle", function() S.hands.settle(S.view) end) end end)
+local function ask_gun() if S.hands and S.view then with_hands("load", S.hands.ask) end end
+re.on_application_entry("UpdateBehavior", ask_gun)
+re.on_pre_application_entry("UpdateMotion", ask_gun)
 local function tell_hands(playing) -- to the part that reads the controllers
     playing = playing and not (menu and menu.open)
     local doing = (playing and vr.DO_PLAY or 0) | (S.hands and S.hands.doing() or 0)
@@ -1026,10 +1033,9 @@ re.on_frame(function()
     S.inside = asked
     tend_menu(yes and on, t) -- with the headset off nobody sees it
     tell_hands(yes and on)
-    if yes and on and S.split and S.eyes and S.hands and not (menu and menu.open) then
-        with_hands("follow", function() S.hands.follow(S.stick_x, S.stick_y) end)
-        if S.hands then with_hands("lamp", function() S.hands.lamp(S.wants_light) end) end
-    end
+    local plays = yes and on and S.split and S.eyes and not (menu and menu.open)
+    if plays and S.hands then with_hands("follow", function() S.hands.follow(S.stick_x, S.stick_y) end) end
+    if S.hands and CHOICE.first and CHOICE.hands then try("lamp", function() S.hands.lamp(plays and S.wants_light) end) end -- what the player wants of it goes on in the menus of the game, and while it is seen from outside
     if not asked then yes, why = false, "the player wants the big screen" elseif S.off or not on then yes, why = false, S.off and "it does not work" or "the headset is off" end
     if why ~= S.why then
         S.why, S.changes = why, (S.changes or 0) + 1
