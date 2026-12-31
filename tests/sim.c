@@ -71,6 +71,7 @@ static void put_number(unsigned at, float v) { memcpy(app + at, &v, 4); }
 static float own_fps = 60;
 static double game_time, real_time;
 static int same_steps, other_steps; /* whether the game moved by the time that a picture lasts */
+static int jumps; /* steps that whoever is running would be seen to make */
 static void clock_starts(uint64_t t) {
     static uint64_t last;
     const double took = last ? (double)(t - last) / 1e6 : 1.0 / 60;
@@ -327,6 +328,7 @@ static int v_unregister(int h, int s) { static int busy; CHECK(h == 0x99 && !s &
 static uint32_t its_number; static int switched, repeats;
 /* How a new picture comes: when it is seen after the one before, and how far it is from the best moment to hand it over. */
 static int on_time, not_on_time; static double off_sum, off_most;
+static int since_long = -1; static double long_most; /* the pictures after a frame that took too long, and how far from the best moment the worst of them was */
 static void time_new(void) {
     static uint64_t before; static int its_start;
     const double r = refresh(), gap = (double)predicted - (double)before, want = H.mode == HZ90 ? r : 2 * r, best = r * 1.38 - DEADLINE;
@@ -337,6 +339,8 @@ static void time_new(void) {
         if (fabs(gap - want) < 500) on_time++; else not_on_time++;
         off_sum += off;
         if (fabs(off) > off_most) off_most = fabs(off);
+        if (since_long >= 0 && ++since_long > 3 && since_long < 40) { static double few[3]; few[since_long % 3] = fabs(off); /* of each three, the best: this computer is late too */
+            const double best3 = fmin(few[0], fmin(few[1], few[2])); if (since_long > 5 && best3 > long_most) long_most = best3; }
     }
     before = predicted; its_start = H.starts;
 }
@@ -428,7 +432,7 @@ static int p_open(int u, int t, int i, const void *p) {
 struct Side { uint32_t b; uint8_t x, y, trigger; };
 #define STILL_ {0, 128, 128, 0}
 static const struct Step {
-    const char *what; int ms, tap; /* tap: 100 ms of that, and then nothing; 2: then the same without the triggers; 3: that after 250 ms */ struct Side s[2]; uint32_t doing; int yaw; uint32_t want; uint8_t stick[4], trigger[2]; int own; /* of its own controller: 1 it is asleep, 2 it is in use too */
+    const char *what; int ms, tap; /* tap: 100 ms of that, and then nothing; 2: then the same without the triggers; 3: that after 250 ms; 4: a hand that lets go of it for 100 ms in the middle */ struct Side s[2]; uint32_t doing; int yaw; uint32_t want; uint8_t stick[4], trigger[2]; int own; /* of its own controller: 1 it is asleep, 2 it is in use too */
     int late, lamps; /* late: after how many ms the character has the gun up. lamps: times that the flashlight is asked for */
 } steps[] = {
     {"nothing", 500, 0, {STILL_, STILL_}, 0, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
@@ -471,10 +475,24 @@ static const struct Step {
     {"something to throw, with the gun up", 300, 0, {{DS_L1, 128, 128, 0}, STILL_}, DO_PLAY | DO_HANDS | DO_GUN | DO_AIM | DO_READY, 0, DS_L1, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
     {"it throws it", 300, 0, {{DS_L1, 128, 128, 0}, {0, 128, 128, 255}}, DO_PLAY | DO_HANDS | DO_GUN | DO_AIM | DO_READY, 0, DS_L1 | DS_R2, {128, 128, 128, 128}, {0, 255}, 0, 0, 0},
     {"the knife", 300, 0, {STILL_, {0, 128, 128, 255}}, DO_PLAY | DO_HANDS, 0, DS_R2, {128, 128, 128, 128}, {0, 255}, 0, 0, 0},
+    {"nothing in between", 300, 0, {STILL_, STILL_}, DO_PLAY | DO_HANDS, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"the knife comes out, with both hands closed", 400, 0, {{DS_L1, 128, 128, 0}, {DS_R1, 128, 128, 0}}, DO_PLAY | DO_HANDS | DO_GUN | DO_AIM, 0, DS_L1, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"the knife, next to where the gun is held", 400, 0, {{DS_L1, 128, 128, 0}, {DS_R1, 128, 128, 0}}, DO_PLAY | DO_HANDS | DO_HOLD, 0, DS_L1, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"the knife, and a grip that slips", 600, 4, {{DS_L1, 128, 128, 0}, {DS_R1, 128, 128, 0}}, DO_PLAY | DO_HANDS, 0, DS_L1, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"it puts the knife away", 400, 0, {STILL_, STILL_}, DO_PLAY | DO_HANDS | DO_GUN, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"a grip that turns out to be for the gun", 500, 5, {{DS_L1, 128, 128, 0}, STILL_}, DO_PLAY | DO_HANDS | DO_GUN, 0, DS_L1, {128, 128, 128, 128}, {0, 0}, 0, 0, 0}, /* it was closed on the way to it */
+    {"a gun that is not loaded", 400, 0, {STILL_, {0, 128, 128, 255}}, DO_PLAY | DO_HANDS | DO_GUN | DO_READY | DO_SHUT, 0, DS_L2, {128, 128, 128, 128}, {255, 0}, 0, 0, 0},
+    {"the finger off it", 400, 0, {STILL_, STILL_}, DO_PLAY | DO_HANDS | DO_GUN | DO_READY, 0, DS_L2, {128, 128, 128, 128}, {255, 0}, 0, 0, 0},
+    {"it turns little by little", 300, 0, {STILL_, {0, 250, 128, 0}}, DO_PLAY | DO_HANDS, 0, 0, {128, 128, 250, 128}, {0, 0}, 0, 0, 0},
+    {"it turns at once", 300, 0, {STILL_, {0, 250, 128, 0}}, DO_PLAY | DO_HANDS | DO_SNAP, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
+    {"and with the other controller", 300, 0, {STILL_, STILL_}, DO_PLAY | DO_SNAP, 0, DS_TRIANGLE, {150, 100, 128, 128}, {90, 0}, 2, 0, 0},
     {"its own is asleep", 500, 0, {STILL_, {DS_CROSS, 128, 128, 0}}, DO_PLAY, 0, DS_CROSS, {128, 128, 128, 128}, {0, 0}, 1, 0, 0},
     {"and with the head turned", 300, 0, {{0, 0, 128, 0}, STILL_}, DO_PLAY | DO_WALK, 180, 0, {255, 128, 128, 128}, {0, 0}, 1, 0, 0},
     {"both sticks", 400, 1, {{2, 128, 128, 0}, {4, 128, 128, 0}}, DO_PLAY, 0, 2, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
     {"the scripts are gone", 900, 0, {STILL_, {DS_R1, 128, 128, 0}}, ~0u, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0}, /* it was held to aim: not for what comes after */
+    {"only with the other controller", 900, 0, {{0x80000000u, 128, 128, 0}, {0x80000000u, 128, 128, 0}}, DO_PLAY, 0, DS_TRIANGLE, {150, 100, 255, 128}, {90, 0}, 2, 0, 0},
+    {"it turns at once, only with that one", 300, 0, {{0x80000000u, 128, 128, 0}, {0x80000000u, 128, 128, 0}}, DO_PLAY | DO_SNAP, 0, DS_TRIANGLE, {150, 100, 128, 128}, {90, 0}, 2, 0, 0},
+    {"and the others again", 400, 0, {STILL_, STILL_}, DO_PLAY, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
     {"with the system", 300, 0, {STILL_, {DS_CROSS | 0x80000000u, 0, 0, 255}}, 0, 0, 0, {128, 128, 128, 128}, {0, 0}, 0, 0, 0},
 };
 enum { N_STEPS = sizeof steps / sizeof *steps };
@@ -483,7 +501,10 @@ static int s_read(int h, void *d) { /* the library's own read of a Sense control
     const int i = side_of(h); const struct Step *s = &steps[step_now < N_STEPS ? step_now : 0]; uint8_t *to = d;
     CHECK(sense[i].open);
     if (sense[i].gone) { sense[i].gone = sense[i].open = 0; return (int)0x80920003; }
-    struct Side is_ = s->s[i], *is = &is_; if (s->tap && f_time() - step_at > (s->tap == 3 ? 250000 : 100000)) { const struct Side still = STILL_; const uint32_t b = is_.b; is_ = still; if (s->tap > 1) is_.b = b; }
+    struct Side is_ = s->s[i], *is = &is_; const uint64_t in = f_time() - step_at;
+    if (s->tap == 5) ;
+    else if (s->tap == 4) { if (in > 350000 && in < 450000) is_ = (struct Side)STILL_; }
+    else if (s->tap && f_time() - step_at > (s->tap == 3 ? 250000 : 100000)) { const struct Side still = STILL_; const uint32_t b = is_.b; is_ = still; if (s->tap > 1) is_.b = b; }
     memset(to, 0, 0x68); memcpy(to, &is->b, 4); to[4] = is->x; to[5] = is->y; to[8 + i] = is->trigger; to[0x40] = (uint8_t)sense[i].connected; return 0;
 }
 static int s_mode(int h, int m) { CHECK(sense[side_of(h)].open && m == 2); return 0; }
@@ -527,7 +548,7 @@ static void hands_frame(void) {
     const struct Step *s = &steps[step_now];
     uint32_t b, a; float head[3], hand[2][3], turn[7]; uint32_t seen; memcpy(&b, d, 4);
     const uint64_t in = t - step_at;
-    if (s->doing != ~0u) { k->doing = s->doing | (s->late && in > (uint64_t)s->late * 1000 ? DO_READY : 0); k->walk[0] = (float)sin(s->yaw * M_PI / 180); k->walk[1] = (float)cos(s->yaw * M_PI / 180); k->did = t; }
+    if (s->doing != ~0u) { k->doing = s->doing | (s->late && in > (uint64_t)s->late * 1000 ? DO_READY : 0) | (s->tap == 5 && in > 150000 ? DO_HOLD : 0); k->walk[0] = (float)sin(s->yaw * M_PI / 180); k->walk[1] = (float)cos(s->yaw * M_PI / 180); k->did = t; }
     k->listen = 1;
     ever |= b;
     CHECK(!effect(0x55, real)); CHECK(real[0] == 1 && real[1] == (b & DS_R2 ? 5 : 3)); /* the game does not shoot before that one gives way */
@@ -544,6 +565,8 @@ static void hands_frame(void) {
     if (step_now == 1) sense[0].unseen = 1;
     if (step_now == 2) sense[0].unseen = 0;
     if (step_now == 3 && !k->shake[1]) k->shake[1] = 1u << 24 | 60u << 8 | 200;
+    if (s->tap == 4 && in > 60000) CHECK(b == s->want);
+    if (s->tap == 5 && in > 60000 && (in < 140000 || in > 250000)) CHECK(b == (in < 140000 ? DS_L1 : 0));
     const bool good = s->tap ? ever == s->want : b == s->want && !memcmp(d + 4, s->stick, 4) && !memcmp(d + 8, s->trigger, 2);
     if (!good && in > (uint64_t)s->ms * 1000 - (s->tap ? 0 : 100000)) {
         CHECK(!"what the game sees of the controllers");
@@ -603,7 +626,8 @@ static void *loop(void *x) {
         CHECK(f(c, 2, 3, 4, 5, 6, 1.5, (double)i) == (double)(c + 20) + 1.5 + (double)i);
         game_time += (double)number(APP_SECONDS);
         CHECK(fabs(game_time - real_time) < 0.012 && fabs((double)(number(APP_DELTA) / number(APP_SECONDS)) - 60) < 0.01);
-        if (H.since > 250) { if (fabs((double)number(APP_SECONDS) * 1e6 - (H.mode == HZ90 ? 1 : 2) * refresh()) < 1) same_steps++; else other_steps++; }
+        if (H.since > 250) { if (fabs((double)number(APP_SECONDS) * 1e6 - (H.mode == HZ90 ? 1 : 2) * refresh()) < 1) same_steps++; else other_steps++;
+            const double turns = (double)number(APP_SECONDS) * 1e6 / ((H.mode == HZ90 ? 1 : 2) * refresh()); jumps += fabs(turns - (int)(turns + 0.5)) > 0.03; }
         if (G) real_stages_run();
         CHECK(!real_bad);
         calls++;
@@ -619,6 +643,9 @@ static void *loop(void *x) {
         if (IS("slow") && H.submitted > 200) link_now()->slow = 1; /* the scripts have seen that it is not enough */
         if (IS("slow") && H.since > 600 && H.starts == 2) closed_game = 1;
         usleep(H.submitted > 60 && H.submitted < 64 ? 90000 : IS("slow") ? 9000 : 3000); /* a slow moment */
+        static uint32_t longs[] = {400, 500, 600, 700}; static const unsigned extra[] = {13000, 15500, 18000, 32000}; /* frames that take too long: of the four, none is a whole number of turns */
+        for (int k = 0; k < 4; k++) if (IS("ok") && longs[k] && H.submitted >= (int)longs[k]) { longs[k] = 0; usleep(extra[k]); since_long = 0; }
+        if (IS("inside")) { static int once; if (insides > 150 && !once) { once = 1; usleep(45000); } } /* once the player is used to being inside, a frame that is felt */
         draw_frame();
         limits(start);
     }
@@ -665,7 +692,16 @@ uint64_t plat_sym(int pid, const char *lib, const char *name) {
     return 0;
 }
 int plat_mark_vr2(int pid) { (void)pid; return 1; }
-void plat_system_log(void) {}
+void plat_print(const char *line) { puts(line); fflush(stdout); }
+void plat_system_log(void) { /* what goes into a report that people share */
+    static const struct { const char *line; bool fit; } lines[] = {
+        {"<118>[AvControl] layout:USB -> HDMI_USB", true}, {"[dce-layout:2637 Info]<53>layout_set=3, set_name=5:2HEADS, swap=no", true}, {"<118>@ hmd2ProximityOn:L4779", true}, {"<118>[SceVrTracker2][HmdManager] STATUS READY", true},
+        {"<118>[AvControl] video: port:USBC 2040P_8991 RGB444", true}, {"<118>[AvControl] edid: somebody's TV", false}, {"<118>[AvControl] Monitor Name: somebody's TV", false}, {"<118>[AvControl] Ksv 0102030405", false},
+        {"<118>[LoginMgr] hmd2 userName: somebody", false}, {"<118>[AvControl] new Session(id=1234)", false}, {"hmd2: serialNumber 1234", false}, {"<118>[SceShellUI] welcome, somebody", false}, {"<118>[SceShellCore] FMEM 0.0 SceSysAvControl.elf", false}};
+    static bool once;
+    for (size_t i = 0; !once && i < sizeof lines / sizeof *lines; i++) CHECK(fit_to_share(lines[i].line) == lines[i].fit);
+    once = true;
+}
 void plat_sleep(unsigned ms) { usleep(ms * 1000); }
 void plat_notify(const char *t) { printf("[notice] %s\n", t); }
 uint32_t plat_firmware(void) { return 0x14230000; }
@@ -680,6 +716,7 @@ __attribute__((destructor)) static void summary(void) {
     const int all = on_time + not_on_time, steps = same_steps + other_steps;
     if (all > 100) printf("SIM pictures seen one after another: %d of %d, %s; handed over %.0f us from the best moment on average, %.0f at most; steps of the same length: %d of %d\n", on_time, all,
                           on_time > all * 0.9 && fabs(off_sum / all) < 1500 && same_steps > steps * 0.9 ? "good" : "BAD", off_sum / all, off_most, same_steps, steps);
+    if (IS("ok")) { printf("SIM after frames that take too long: %.0f us from the best moment at most, %d jumps\n", long_most, jumps); CHECK(since_long > 0 && long_most < 1200 && jumps < 3); }
     if (app) printf("SIM the game's limits: %s\n", number(APP_MAX_FPS) == own_fps && output && output[O_SYNC] ? "its own" : "the mod's");
     if (insides) { const Link *k = link_now(); printf("SIM inside %d, hidden %d, centred %u times, the screen to the eyes %d times, head foreseen within %.2f degrees, %.2f at most\n", insides, hiddens, k ? k->centre : 0, to_the_eyes, error_sum / (insides > 60 ? insides - 60 : 1), error_max); }
     if (real_calls) printf("SIM functions called %ld times, interfaces drawn %ld %ld %ld, blocks given back twice %ld, the controller quiet %ld times and not %ld, the flashlight on %ld times and not %ld, shots by the hand %ld, and not %ld\nSIM blows of the scripts %ld, and not %ld\n", real_calls, real_drawn[0], real_drawn[1], real_drawn[2], real_again, real_quiet[0], real_quiet[1], real_lit[1], real_lit[0], real_shots[1], real_shots[0], real_blows[1], real_blows[0]);

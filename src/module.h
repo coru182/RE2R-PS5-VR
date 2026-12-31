@@ -110,6 +110,7 @@ void pace_go(bool on);         /* to be called all the time: whether the headset
 void pace_seen(uint64_t t);    /* a new picture was handed over at this moment */
 void pace_wait(void);          /* the game's thread, once per frame */
 void pace_say(void);
+float pace_longest(void);      /* microseconds: what the game's thread needed for the slowest of its last frames */
 
 /* ---- picture.c */
 extern uint32_t picture_w, picture_h;

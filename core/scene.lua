@@ -17,8 +17,10 @@ local S = { calm = 0, hide = 0, blink = 0, way = 1, split = false, off = false, 
 local main, second                       -- the game's camera and ours: go, cam, out, joint
 -- What the player chooses. up and front: of the eyes, in centimetres. blend: one of BLENDS. hands: the player's, not the game's. tilt: of
 -- what they hold, in degrees. walk: to where the player looks. raise: the character aims when the gun goes up. torch: the flashlight goes
--- along where the hand points, not as the character holds it. load: the left hand can take ammunition from the belt to the gun
-local CHOICE = { first = true, up = 0, front = 0, blend = 1, hands = true, tilt = 0, walk = true, raise = true, torch = false, load = true }
+-- along where the hand points, not as the character holds it. load: "parts", the gun by its parts; "belt", the left hand takes ammunition from
+-- the belt to the gun and that is all; "button", neither. turn: degrees that the right stick turns at once, 0 if it does it little by little.
+-- cross: the crosshair is seen. buzz: how much the controllers move, 2 all, 1 half, 0 nothing
+local CHOICE = { first = true, up = 0, front = 0, blend = 1, hands = true, tilt = 0, walk = true, raise = true, torch = false, load = "parts", turn = 0, cross = true, buzz = 2, crisp = true }
 __vr = S
 
 ---------------------------------------------------------------- tools
@@ -236,7 +238,7 @@ local function hold(m, s) put(OUTPUT, m.out, S.want) put(OUTPUT, s.out, S.want) 
 local function choose(m) -- from what the game had
     local w, had = WAYS[S.way], m.had
     S.want = { quality = w.now or w.quality, half = w.half and had.half or false, method = w.half and had.method or NORMAL, smooth = (w.alone or BLENDS[CHOICE.blend].alone) and FXAA or had.smooth,
-        sharp = not w.half and S.sharp or had.sharp }
+        sharp = not w.half and (S.sharp or CHOICE.crisp and S.can_sharpen and SHARP) or had.sharp }
 end
 local function memory() -- MB: in use, and all there is
     local t = RENDER .. "Renderer"
@@ -290,10 +292,10 @@ local function next_way(m, s)
     log.info("@way " .. k)
 end
 local function programs(m, s) -- what is drawn at less than the full size needs one of two to be made big again
-    local sharp, plain = select(9, vr.drawn())
+    local sharp, plain, own = select(9, vr.drawn())
     if sharp == nil then return end
-    S.small = sharp or plain
-    note("to make the picture big again: a sharp way %s, a plain one %s", tostring(sharp), tostring(plain))
+    S.small, S.can_sharpen = sharp or plain, sharp
+    note("to make the picture big again: a sharp way %s, a plain one %s; the game itself takes the %s one", tostring(sharp), tostring(plain), own and "sharp" or "plain")
     if sharp ~= plain then S.sharp = sharp and SHARP or PLAIN_SIZE end
     if S.small or WAYS[S.way].half then choose(m) else next_way(m, s) end
 end
@@ -545,6 +547,7 @@ local function goes_on(panel, far)
 end
 local function reticle(pos, turn, eye, wide, high)
     if not next(guis.reticles) then return end
+    if not CHOICE.cross then return goes_on(vr.HIDE, aim) end
     local spot = S.hands and S.hands.aim()
     if spot then -- over what the gun in the hand points at, as big as the game wants
         local far = (spot - eye):length()
@@ -849,17 +852,36 @@ end
 ---------------------------------------------------------------- the menu: both sticks pressed and let go
 local function remember() -- for when the game is opened another time: the loader writes it down
     local c = CHOICE
-    log.info("@keep " .. (1 | (c.first and 0 or 2) | c.blend << 2 | (c.up + 64) << 4 | (c.front + 64) << 11 | (c.hands and 0 or 1) << 18 | (c.walk and 0 or 1) << 19 | (c.tilt // 5 & 15) << 20 | (c.raise and 0 or 1) << 24 | (c.torch and 1 or 0) << 25 | (c.load and 0 or 1) << 26))
+    if c.spanish == nil then -- until the player says: the language of the game, or the one there was when there was only one
+        c.spanish = vr.SPANISH or try("language", function() return fn("via.gui.GUISystem", "get_MessageLanguage"):call(nil) == const("via.Language", "Spanish") end) == true
+        note("the player reads %s", c.spanish and "Spanish" or "English")
+    end
+    log.info("@keep " .. (1 | (c.first and 0 or 2) | c.blend << 2 | (c.up + 64) << 4 | (c.front + 64) << 11 | (c.hands and 0 or 1) << 18 | (c.walk and 0 or 1) << 19 | (c.tilt // 5 & 15) << 20 | (c.raise and 0 or 1) << 24 | (c.torch and 1 or 0) << 25
+        | (c.load == "button" and 1 or 0) << 26 | (c.load == "belt" and 1 or 0) << 27 | (S.reads or 0) << 28 | (c.turn // 15 + 1) // 2 << 30 | (c.cross and 0 or 1) << 32 | (2 - c.buzz) << 33 | (c.crisp and 0 or 1) << 35 | (c.spanish and 2 or 1) << 36))
 end
 local function remind(v)
     local b, up, front, tilt = v >> 2 & 3, (v >> 4 & 127) - 64, (v >> 11 & 127) - 64, ((v >> 20 & 15 ~ 8) - 8) * 5
-    if v & 1 == 0 or v >> 27 ~= 0 or not BLENDS[b] or abs(up) > 30 or abs(front) > 30 or abs(tilt) > 30 then return end
-    CHOICE.first, CHOICE.blend, CHOICE.up, CHOICE.front, CHOICE.hands, CHOICE.walk, CHOICE.tilt, CHOICE.raise, CHOICE.torch, CHOICE.load = v & 2 == 0, b, up, front, v >> 18 & 1 == 0, v >> 19 & 1 == 0, tilt, v >> 24 & 1 == 0, v >> 25 & 1 == 1, v >> 26 & 1 == 0
-    note("chosen another time: %s, eyes %+d and %+d cm, blend %d, hands %s at %+d degrees, aims %s, walks to %s, flashlight %s, loads %s", CHOICE.first and "first person" or "third person", up, front, b, CHOICE.hands and "of the player" or "of the game", tilt,
-        CHOICE.raise and "with the gun up" or "with a button", CHOICE.walk and "where the player looks" or "the front", CHOICE.torch and "along the hand" or "as it is held", CHOICE.load and "by hand too" or "with the button")
+    local turn, buzz = ({ [0] = 0, 30, 45 })[v >> 30 & 3], 2 - (v >> 33 & 3)
+    if v & 1 == 0 or v >> 36 > 2 or not BLENDS[b] or abs(up) > 30 or abs(front) > 30 or abs(tilt) > 30 or not turn or buzz < 0 then return end
+    local c = CHOICE
+    c.first, c.blend, c.up, c.front, c.hands, c.walk, c.tilt, c.raise, c.torch = v & 2 == 0, b, up, front, v >> 18 & 1 == 0, v >> 19 & 1 == 0, tilt, v >> 24 & 1 == 0, v >> 25 & 1 == 1
+    c.load, c.turn, c.cross, c.buzz, S.reads = v >> 26 & 1 == 1 and "button" or v >> 27 & 1 == 1 and "belt" or "parts", turn, v >> 32 & 1 == 0, buzz, v >> 28 & 3
+    c.crisp, c.spanish = v >> 35 & 1 == 0, ({ false, true })[v >> 36]
+    note("chosen another time: %s, eyes %+d and %+d cm, blend %d, hands %s at %+d degrees, aims %s, walks to %s, flashlight %s, loads by %s, turns %s, crosshair %s, vibration %d, %s", c.first and "first person" or "third person", up, front, b,
+        c.hands and "of the player" or "of the game", tilt, c.raise and "with the gun up" or "with a button", c.walk and "where the player looks" or "the front", c.torch and "along the hand" or "as it is held", "the " .. c.load,
+        turn == 0 and "little by little" or turn .. " degrees at once", c.cross and "on" or "off", buzz, c.crisp and "sharper than the game" or "as sharp as in the game")
+end
+local function mark() -- the player says that something is wrong: how everything is at that moment, for whoever reads the report
+    S.marks = (S.marks or 0) + 1
+    note("MARKED BY THE PLAYER, %d: %s, %s, camera %s, picture %d, %d ms of the GPU", S.marks, S.split and "inside the game" or "on the big screen", tostring(S.why), tostring(kind), n, (S.gpu or 0) // 1000)
+    remember()
+    if S.split then try("mark", function() numbers("left", main) what_is_drawn(main) end) end
+    if S.hands then try("mark, hands", function() note("%s", S.hands.report()) end) end
+    log.info("@marked")
 end
 local function options()
-    local function T(en, es) return vr.SPANISH and es or en end
+    if CHOICE.spanish == nil then remember() end
+    local function T(en, es) return CHOICE.spanish and es or en end
     local function choice(k, label, help, o, after)
         o[1], o.help = label, help
         o.get = function() return CHOICE[k] end
@@ -871,33 +893,46 @@ local function options()
         end
         return o
     end
+    local function group(label, help, list) return { label, help = help, group = list } end
+    local function centimetres(k, label, help) return choice(k, label, help, { low = -30, high = 30, by = 2, unit = " cm" }) end
     return {
         choice("first", T("Camera", "Cámara"), T("First person: through the eyes of the character. When something grabs you, you see it from outside until you get free.",
             "Primera persona: ves con los ojos del personaje. Cuando algo te agarra, lo ves desde afuera hasta que te soltás."),
             { values = { { true, T("First person", "Primera persona") }, { false, T("Third person", "Tercera persona") } } }, function() S.stand = true end),
-        choice("up", T("Eye height", "Altura de los ojos"), T("First person only: higher or lower than the eyes of the character.", "Solo en primera persona: más arriba o más abajo que los ojos del personaje."), { low = -30, high = 30, by = 2, unit = " cm" }),
-        choice("front", T("Eyes forward", "Ojos hacia adelante"), T("First person only: raise it if you see the inside of the neck or of the clothes.", "Solo en primera persona: subilo si ves el cuello o la ropa por dentro."), { low = -30, high = 30, by = 2, unit = " cm" }),
-        choice("hands", T("Hands", "Manos"), T("Yours: with the Sense controllers, in first person, the arms go where your hands are and the gun shoots where you point it.",
-            "Las tuyas: con los controles Sense, en primera persona, los brazos van con tus manos y el arma tira a donde apuntás."),
-            { values = { { true, T("Yours", "Las tuyas") }, { false, T("The game's", "Las del juego") } } }, function() if S.hands then S.hands.leave() end end),
-        choice("tilt", T("Gun angle", "Ángulo del arma"), T("Higher or lower than where your hand points, for the gun to be where you feel it.", "Más arriba o más abajo que tu mano, para que el arma quede donde la sentís."), { low = -30, high = 30, by = 5, unit = T(" degrees", " grados") }),
-        choice("raise", T("Aim", "Apuntar"), T("By yourself: with the gun in front of your eyes the character aims, without any button. It walks slowly while it does.", "Al levantarla: con el arma a la altura de los ojos el personaje apunta sin tocar nada. Mientras apunta, camina despacio."),
-            { values = { { true, T("Raising the gun", "Al levantar el arma") }, { false, T("With the button", "Con el botón") } } }),
-        choice("torch", T("Flashlight", "Linterna"), T("As the character does: the light comes out on the side of your little finger. Along your hand: it goes where you point.",
-            "Como la agarra el personaje: la luz sale por el lado del meñique. Con tu mano: alumbra hacia donde apuntás."),
-            { values = { { false, T("As the character does", "Como el personaje") }, { true, T("Along your hand", "Con tu mano") } } }),
-        choice("load", T("Reload", "Recarga"), T("By hand: close your left hand at your belt, with its grip, and take it to the gun. Circle always reloads.", "A mano: cerrá la mano izquierda en el cinturón, con el grip, y llevala hasta el arma. Con Círculo se recarga siempre."),
-            { values = { { true, T("By hand, and with Circle", "A mano y con Círculo") }, { false, T("Only with Circle", "Solo con Círculo") } } }),
-        choice("walk", T("Walk towards", "Caminar hacia"), T("First person with the Sense controllers: to where the left stick forwards takes you.", "En primera persona con los Sense: a dónde te lleva el stick izquierdo hacia adelante."),
-            { values = { { true, T("Where you look", "Donde mirás") }, { false, T("The front", "El frente") } } }),
-        choice("blend", T("Smoothing", "Suavizado"), T("How much of the pictures before stays in each one. Less of it leaves less of a trail, and rougher edges.", "Cuánto queda de los cuadros anteriores en cada uno. Con menos hay menos rastro, y bordes más serruchados."),
-            { values = { { 1, T("Normal", "Normal") }, { 2, T("Little", "Poco") }, { 3, T("None", "Nada") } } }, function() if S.split then change(main, second, HIDE_EYES) end end),
         { T("Picture", "Imagen"), help = T("Inside the game, or on a big screen in front of you.", "Adentro del juego, o en una pantalla grande adelante tuyo."),
             values = { { true, T("Inside the game", "Adentro del juego") }, { false, T("Big screen", "Pantalla grande") } }, get = function() return S.inside end, set = function(v) S.inside = v vr.inside(v) end },
         { T("Centre the view", "Centrar la vista"), help = T("What you are looking at now becomes the front.", "Lo que estás mirando ahora pasa a ser el frente."), act = vr.recentre },
-        { T("Fill the item box", "Llenar el baúl"), help = T("X: guns, ammunition, knives, grenades and medicine to try. Open any item box to take them. If you save the game, they stay in it.",
-            "X: armas, balas, cuchillos, granadas y curas para probar. Abrí cualquier baúl para sacarlas. Si guardás la partida, quedan ahí."), act = function() log.info(try("item box", fill_box) and "@box" or "@nobox") end },
-        { T("Sense buttons", "Botones de los Sense"), help = T("X: what each one does while you play in first person with your hands.", "X: qué hace cada uno mientras jugás en primera persona con tus manos."), page = {
+        group(T("View", "Vista"), T("Where your eyes are, the smoothing and the crosshair.", "Dónde están tus ojos, el suavizado y la mira."), {
+            centimetres("up", T("Eye height", "Altura de los ojos"), T("First person only: higher or lower than the eyes of the character.", "Solo en primera persona: más arriba o más abajo que los ojos del personaje.")),
+            centimetres("front", T("Eyes forward", "Ojos hacia adelante"), T("First person only: raise it if you see the inside of the neck or of the clothes.", "Solo en primera persona: subilo si ves el cuello o la ropa por dentro.")),
+            choice("blend", T("Smoothing", "Suavizado"), T("How much of the pictures before stays in each one. Less of it leaves less of a trail, and rougher edges.", "Cuánto queda de los cuadros anteriores en cada uno. Con menos hay menos rastro, y bordes más serruchados."),
+                { values = { { 1, T("Normal", "Normal") }, { 2, T("Little", "Poco") }, { 3, T("None", "Nada") } } }, function() if S.split then change(main, second, HIDE_EYES) end end),
+            choice("crisp", T("Sharpness", "Nitidez"), T("The picture is made a little bigger for the headset. The sharper way keeps more detail, with harder outlines.",
+                "La imagen se agranda un poco para el visor. La forma más nítida conserva más detalle, con bordes más marcados."),
+                { values = { { true, T("Sharper", "Más nítida") }, { false, T("As in the game", "Como en el juego") } } }, function() if S.split then choose(main) end end),
+            choice("cross", T("Crosshair", "Mira"), T("The one of the game, over what the gun points at. Without it you aim with the sights of the gun.", "La del juego, sobre lo que apunta el arma. Sin ella apuntás con la mira del arma."),
+                { values = { { true, T("Shown", "Se ve") }, { false, T("Hidden", "No se ve") } } }) }),
+        group(T("Movement", "Movimiento"), T("How you turn, and where you walk to.", "Cómo girás, y hacia dónde caminás."), {
+            choice("turn", T("Turning", "Girar"), T("With the right stick. At once is easier on the stomach.", "Con el stick derecho. De golpe marea menos."),
+                { values = { { 0, T("Smooth", "Suave") }, { 30, T("30 degrees at once", "30 grados de golpe") }, { 45, T("45 degrees at once", "45 grados de golpe") } } }),
+            choice("walk", T("Walk towards", "Caminar hacia"), T("First person with the Sense controllers: to where the left stick forwards takes you.", "En primera persona con los Sense: a dónde te lleva el stick izquierdo hacia adelante."),
+                { values = { { true, T("Where you look", "Donde mirás") }, { false, T("The front", "El frente") } } }) }),
+        group(T("Hands and guns", "Manos y armas"), T("With the Sense controllers: how you aim, reload and light, and how much they vibrate.", "Con los controles Sense: cómo apuntás, recargás y alumbrás, y cuánto vibran."), {
+            choice("hands", T("Hands", "Manos"), T("Yours: with the Sense controllers, in first person, the arms go where your hands are and the gun shoots where you point it.",
+                "Las tuyas: con los controles Sense, en primera persona, los brazos van con tus manos y el arma tira a donde apuntás."),
+                { values = { { true, T("Yours", "Las tuyas") }, { false, T("The game's", "Las del juego") } } }, function() if S.hands then S.hands.leave() end end),
+            choice("load", T("Reload", "Recarga"), T("Part by part: as a real gun, see How to reload. From the belt: only take the ammunition to the gun. Circle always reloads.",
+                "Por partes: como un arma de verdad, mirá Cómo recargar. Del cinturón: solo llevás la munición hasta el arma. Círculo recarga siempre."),
+                { values = { { "parts", T("Part by part", "Por partes") }, { "belt", T("From the belt", "Del cinturón") }, { "button", T("Only with Circle", "Solo con Círculo") } } }),
+            choice("raise", T("Aim", "Apuntar"), T("By yourself: with the gun in front of your eyes the character aims, without any button. It walks slowly while it does.", "Al levantarla: con el arma a la altura de los ojos el personaje apunta sin tocar nada. Mientras apunta, camina despacio."),
+                { values = { { true, T("Raising the gun", "Al levantar el arma") }, { false, T("With the button", "Con el botón") } } }),
+            choice("tilt", T("Gun angle", "Ángulo del arma"), T("Higher or lower than where your hand points, for the gun to be where you feel it.", "Más arriba o más abajo que tu mano, para que el arma quede donde la sentís."), { low = -30, high = 30, by = 5, unit = T(" degrees", " grados") }),
+            choice("torch", T("Flashlight", "Linterna"), T("As the character does: the light comes out on the side of your little finger. Along your hand: it goes where you point.",
+                "Como la agarra el personaje: la luz sale por el lado del meñique. Con tu mano: alumbra hacia donde apuntás."),
+                { values = { { false, T("As the character does", "Como el personaje") }, { true, T("Along your hand", "Con tu mano") } } }),
+            choice("buzz", T("Vibration", "Vibración"), T("Of the Sense controllers, for what your hands do.", "De los controles Sense, con lo que hacen tus manos."),
+                { values = { { 2, T("Normal", "Normal") }, { 1, T("Soft", "Suave") }, { 0, T("None", "Nada") } } }) }),
+        { T("Sense buttons", "Botones de los Sense"), help = T("What each one does while you play in first person with your hands.", "Qué hace cada uno mientras jugás en primera persona con tus manos."), page = {
             { T("Right trigger", "Gatillo derecho"), T("Shoot: the character aims by itself", "Disparar: el personaje apunta solo") },
             { T("Right grip", "Grip derecho"), T("Aim", "Apuntar") },
             { T("Circle", "Círculo"), T("Reload", "Recargar") },
@@ -912,7 +947,31 @@ local function options()
             { T("L3", "L3"), T("Run", "Correr") },
             { T("Options", "Options"), T("Pause; held, the map", "Pausa; mantenido, el mapa") },
             { T("L3 + R3", "L3 + R3"), T("This menu", "Este menú") } } },
-    }, T("VR options", "Opciones de VR"), T("Left and right: change     X: choose     O: close", "Izquierda y derecha: cambiar     X: elegir     O: cerrar")
+        { T("How to reload", "Cómo recargar"), help = T("Each kind of gun, part by part. All of it with your left hand and its grip.", "Cada clase de arma, por partes. Todo con la mano izquierda y su grip."), page = {
+            { T("Pistol, submachine gun: 1", "Pistola o subfusil: 1"), T("Grip at the butt: the magazine falls", "Grip en la culata: cae el cargador") },
+            { T("2", "2"), T("Grip at your belt, and take the new one to it", "Grip en el cinturón, y llevá el nuevo hasta ahí") },
+            { T("3, if it was empty", "3, si estaba vacía"), T("Grip on the slide: pull it back and let go", "Grip en la corredera: tirá para atrás y soltá") },
+            { T("Shotgun: to load it", "Escopeta: para cargarla"), T("Grip at your belt, and take each shell to it", "Grip en el cinturón, y acercá cada cartucho") },
+            { T("after each shot", "después de cada tiro"), T("Hold the pump: back and forwards", "Sosteniendo la bomba: para atrás y para adelante") },
+            { T("Revolver, grenades: 1", "Revólver o granadas: 1"), T("Grip in the middle of the gun: it opens", "Grip en el medio del arma: se abre") },
+            { T("2", "2"), T("Grip at your belt, and take the rounds to it", "Grip en el cinturón, y llevá las balas hasta ahí") },
+            { T("3", "3"), T("Grip again, or a flick of the wrist: it closes", "Grip otra vez, o sacudir la muñeca: se cierra") },
+            { T("The rest", "Las demás"), T("Grip at your belt, and take it to the gun", "Grip en el cinturón, y llevá la munición al arma") },
+            { T("Always", "Siempre"), T("Circle reloads as in the game", "Círculo recarga como en el juego") } } },
+        { T("Fill the item box", "Llenar el baúl"), help = T("X: guns, ammunition, knives, grenades and medicine to try. Open any item box to take them. If you save the game, they stay in it.",
+            "X: armas, balas, cuchillos, granadas y curas para probar. Abrí cualquier baúl para sacarlas. Si guardás la partida, quedan ahí."), act = function() log.info(try("item box", fill_box) and "@box" or "@nobox") end },
+        group(T("Something is wrong?", "¿Algo anda mal?"), T("Tell what failed: mark the moment, and then send the report.", "Avisá qué falló: marcá el momento y después mandá el informe."), {
+            { T("Mark this moment", "Marcar este momento"), help = T("X: the report keeps how everything is right now: where you are, the gun and your hands. Do it as soon as something odd happens.",
+                "X: el informe guarda cómo está todo ahora: dónde estás, el arma y tus manos. Hacelo apenas pase algo raro."), act = mark },
+            { T("Send the report", "Mandar el informe"), help = T("Where it is, and what it has.", "Dónde está y qué tiene."), page = {
+                { "1", T("Close the game, for the report to be whole", "Cerrá el juego, para que el informe esté entero") },
+                { "2", T("Copy /data/re2vr/re2vr.txt from the console", "Copiá /data/re2vr/re2vr.txt de la consola") },
+                { "3", T("Take it to github.com/coru182/RE2R-PS5-VR", "Llevalo a github.com/coru182/RE2R-PS5-VR") },
+                { "", T("Issues, New issue: say what happened", "En Issues, New issue: contá qué pasó") },
+                { T("It has", "Tiene"), T("what the mod did, step by step", "lo que hizo el mod, paso a paso") },
+                { T("It does not have", "No tiene"), T("names, accounts or network addresses", "nombres, cuentas ni direcciones de red") } } } }),
+        choice("spanish", "Language / Idioma", T("Of this menu and of the messages.", "De este menú y de los avisos."), { values = { { false, "English" }, { true, "Español" } } }, function() S.reopen = true end),
+    }, T("VR options", "Opciones de VR"), T("Left and right: change     X: choose     O: close", "Izquierda y derecha: cambiar     X: elegir     O: cerrar"), T("Left and right: change     X: choose     O: back", "Izquierda y derecha: cambiar     X: elegir     O: volver")
 end
 local MENU_FAILS, MENU_AGAIN, MENU_WAIT, MENU_HELD = 5, 45, 180, 180 -- times; frames: from one to the next try, to be ready in, once it is asked for, and at most, for the button that closes it
 local function with_menu(name, f, ...) -- it can fail without taking anything else with it
@@ -940,8 +999,8 @@ local function open_menu()
     log.info(CHOICE.first and "@first" or "@third")
 end
 local function tend_menu(playing, t)
-    local taps, buttons, x, y, kept, lamp = vr.pad(S.quiet == true)
-    S.stick_x, S.stick_y, S.buttons = x, y, buttons
+    local taps, buttons, x, y, kept, lamp, turn = vr.pad(S.quiet == true)
+    S.stick_x, S.stick_y, S.turn_x, S.buttons = x, y, turn, buttons
     S.wants_light, S.lamp = S.lamp ~= nil and lamp ~= S.lamp, lamp
     if not S.taps then S.taps = taps remind(kept) end
     if taps ~= S.taps then S.taps = taps with_menu("tap", tapped, playing) end
@@ -950,8 +1009,8 @@ local function tend_menu(playing, t)
     if (S.wanted or S.making or S.played > 60 and S.played % 15 == 0) and playing and n >= (S.menu_wait or 0) and (S.menu_fails or 0) < MENU_FAILS then
         S.making = with_menu("prepare", function()
             if not menu then
-                local list, title, foot = options()
-                menu = new_menu({ title = title, foot = foot, options = list })
+                local list, title, foot, back = options()
+                menu = new_menu({ title = title, foot = foot, back = back, options = list })
             end
             return menu.prepare() == false
         end)
@@ -959,6 +1018,11 @@ local function tend_menu(playing, t)
     if S.wanted then open_menu() end
     if menu and menu.open then
         if playing then with_menu("step", menu.step, buttons, x, y, t / 1e6) else menu.shut() end
+        if S.reopen and menu then -- in the other language
+            with_menu("close", menu.close)
+            menu, S.wanted = nil, n
+        end
+        S.reopen = nil
     end
     if menu and menu.open then S.quiet, S.heard = true, n + MENU_HELD else S.quiet = S.quiet and buttons ~= 0 and n < S.heard end -- the button that closes it is not for the game
 end
@@ -993,9 +1057,22 @@ re.on_application_entry("UpdateJointExpression", function() if S.hands then with
 local function ask_gun() if S.hands and S.view then with_hands("load", S.hands.ask) end end
 re.on_application_entry("UpdateBehavior", ask_gun)
 re.on_pre_application_entry("UpdateMotion", ask_gun)
+local PUSHED, BACK, R3 = 0.65, 0.35, 4   -- of the way of a stick; and the button under the right one: with it, the stick is for something else
+local function turn_at_once(playing) -- whether the right stick is for that
+    local x, by, was = S.turn_x or 0, CHOICE.turn, S.turned
+    if by == 0 or not playing or not S.split then S.turned = true return false end -- held since before, it does not count
+    if S.buttons & R3 ~= 0 then S.turned = true elseif abs(x) < BACK then S.turned = false elseif abs(x) > PUSHED and not was then
+        S.turned = true
+        try("turn", function()
+            single("camera.CameraSystem"):call("addAnglePlayerCamera", rad(x > 0 and -by or by), 0.0)
+            main.out:call("Cut") second.out:call("Cut") -- nothing of the picture before is good for this one
+        end)
+    end
+    return true
+end
 local function tell_hands(playing) -- to the part that reads the controllers
     playing = playing and not (menu and menu.open)
-    local doing = (playing and vr.DO_PLAY or 0) | (S.hands and S.hands.doing() or 0)
+    local doing = (playing and vr.DO_PLAY or 0) | (S.hands and S.hands.doing() or 0) | (turn_at_once(playing) and vr.DO_SNAP or 0)
     if playing and CHOICE.walk and S.split and S.eyes and S.view then
         local a = yaw_of(S.view.faced, 0)
         vr.doing(doing, sin(a), cos(a))

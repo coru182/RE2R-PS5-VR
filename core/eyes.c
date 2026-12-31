@@ -358,7 +358,7 @@ static int l_lamp(lua_State *L) { /* lamp(address of who has it, whether the pla
     return 1;
 }
 /* pad(quiet) -> how many times both sticks were tapped, the buttons, the left stick to the right and up, what the menu kept another
- * time, and how many times the player asked for the flashlight. quiet: the game does not hear the controller. From the first call on, that tap is for the scripts */
+ * time, how many times the player asked for the flashlight, and the right stick to the right. quiet: the game does not hear the controller. From the first call on, that tap is for the scripts */
 static int l_pad(lua_State *L) {
     static uint32_t alive, still; /* what reads it runs on its own thread: if that one stops, nobody would see a button let go */
     Link *k = &V->link;
@@ -371,9 +371,10 @@ static int l_pad(lua_State *L) {
     lua_pushinteger(L, k->pad[0]);
     lua_pushnumber(L, s ? ((int)(s & 255) - 128) / 127.0 : 0);
     lua_pushnumber(L, s ? (128 - (int)(s >> 8 & 255)) / 127.0 : 0);
-    lua_pushinteger(L, k->kept);
+    lua_pushinteger(L, (lua_Integer)k->kept);
     lua_pushinteger(L, k->lamp);
-    return 6;
+    lua_pushnumber(L, s ? ((int)(s >> 16 & 255) - 128) / 127.0 : 0);
+    return 7;
 }
 static int l_inside(lua_State *L) { /* inside(false): on the big screen */
     V->link.inside = lua_toboolean(L, 1) ? 1 : 0;
@@ -401,7 +402,7 @@ static int l_twice(lua_State *L) { /* how many blocks of video memory were given
     return 2;
 }
 /* of each eye: width and height in pixels, only half of its columns, how many frames. Then the programs that make it big again:
- * whether there is a sharp one and a plain one, nil until it is known */
+ * whether there is a sharp one and a plain one, and whether the game would use the sharp one by itself. Nil until it is known */
 static int l_drawn(lua_State *L) {
     for (int i = 0; i < 2; i++) {
         lua_pushinteger(L, drawn[i].w);
@@ -414,7 +415,9 @@ static int l_drawn(lua_State *L) {
         return 8;
     lua_pushboolean(L, have & 1);
     lua_pushboolean(L, have >> 1);
-    return 10;
+    const uint8_t *const renderer = at((const uint8_t *)(uintptr_t)(A->base + RENDERER_AT));
+    lua_pushboolean(L, renderer && renderer[RENDERER_SHARP]);
+    return 11;
 }
 static int l_lens(lua_State *L) { /* outer, inner, top, bottom, distance between the eyes */
     const Link *k = &V->link;
@@ -604,7 +607,7 @@ void eyes_open(Arena *a, lua_State *L) {
     static const luaL_Reg f[] = {{"attach", l_attach}, {"asks", l_asks}, {"lens", l_lens}, {"pose", l_pose}, {"shot", l_shot}, {"eyes", l_eyes}, {"panel", l_panel},
                                  {"new_gui", l_new_gui}, {"gui", l_gui}, {"far", l_far}, {"forget", l_forget}, {"frames", l_frames}, {"drawn", l_drawn}, {"slow", l_slow}, {"twice", l_twice}, {"pad", l_pad}, {"recentre", l_recentre}, {"inside", l_inside}, {"doing", l_doing}, {"shake", l_shake}, {"lamp", l_lamp}, {"muzzle", l_muzzle}, {"shots", l_shots}, {NULL, NULL}};
     static const struct { const char *name; int v; } names[] = {{"SCREEN", SHOW_SCREEN}, {"INSIDE", SHOW_INSIDE}, {"NOTHING", SHOW_NOTHING}, {"LEAVE", GUI_LEAVE}, {"HIDE", GUI_HIDE}, {"PANEL", GUI_PANEL}, {"THING", GUI_THING}, {"AIM", GUI_AIM}, {"MENU", GUI_MENU},
-        {"DO_PLAY", DO_PLAY}, {"DO_HANDS", DO_HANDS}, {"DO_HOLD", DO_HOLD}, {"DO_GUN", DO_GUN}, {"DO_AIM", DO_AIM}, {"DO_READY", DO_READY}};
+        {"DO_PLAY", DO_PLAY}, {"DO_HANDS", DO_HANDS}, {"DO_HOLD", DO_HOLD}, {"DO_GUN", DO_GUN}, {"DO_AIM", DO_AIM}, {"DO_READY", DO_READY}, {"DO_SHUT", DO_SHUT}, {"DO_SNAP", DO_SNAP}};
     A = a;
     V = (Block *)(void *)((uint8_t *)A + A_VR);
     luaL_newlib(L, f);

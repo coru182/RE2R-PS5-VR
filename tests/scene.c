@@ -3,6 +3,7 @@
  * Every name comes from a copy of the game's own type database, so a method that does not exist, or that is
  * called with the wrong arguments, fails here and not on the console. That copy is not in this repository:
  *   TDB=file make scene-test */
+#include <sys/mman.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -539,10 +540,10 @@ static int l_doing(lua_State *L) { /* what the scripts say that the player is do
     lua_pushinteger(L, k->shake[1]);
     return 5;
 }
-static int l_pad(lua_State *L) { /* pad(buttons, stick to the right, up, tapped, flashlight) -> how many times it was asked to centre, inside, whether the scripts listen */
+static int l_pad(lua_State *L) { /* pad(buttons, stick to the right, up, tapped, flashlight, right stick to the right) -> how many times it was asked to centre, inside, whether the scripts listen */
     Link *k = &V->link;
     k->pad[0] = (uint32_t)luaL_optinteger(L, 1, 0);
-    k->pad[1] = (uint32_t)(128 + (int)(luaL_optnumber(L, 2, 0) * 127)) | (uint32_t)(128 - (int)(luaL_optnumber(L, 3, 0) * 127)) << 8 | 0x80800000u;
+    k->pad[1] = (uint32_t)(128 + (int)(luaL_optnumber(L, 2, 0) * 127)) | (uint32_t)(128 - (int)(luaL_optnumber(L, 3, 0) * 127)) << 8 | (uint32_t)(128 + (int)(luaL_optnumber(L, 6, 0) * 127)) << 16 | 0x80000000u;
     if (lua_toboolean(L, 4))
         k->taps++;
     if (lua_toboolean(L, 5))
@@ -554,7 +555,7 @@ static int l_pad(lua_State *L) { /* pad(buttons, stick to the right, up, tapped,
     return 3;
 }
 static int l_kept(lua_State *L) { /* kept(number, spanish): what the loader says before the scripts start */
-    V->link.kept = (uint32_t)luaL_checkinteger(L, 1);
+    V->link.kept = (uint64_t)luaL_checkinteger(L, 1);
     V->link.spanish = (uint32_t)lua_toboolean(L, 2);
     eyes_open(A, L);
     return 0;
@@ -598,6 +599,20 @@ static int l_fire(lua_State *L) {
 static int l_done(lua_State *L) { (void)L; eyes_done(); return 0; }
 static int l_loud(lua_State *L) { quiet = !lua_toboolean(L, 1); return 0; }
 static int l_cost(lua_State *L) { lua_pushnumber(L, 0.1); lua_pushnumber(L, 0.2); lua_pushinteger(L, 3); return 3; }
+static char *whole_file(const char *name, size_t *n);
+static int l_part_of(lua_State *L) { /* part_of(file): another file of the test, already run */
+    const char *const path = luaL_checkstring(L, 1), *const name = lua_pushfstring(L, "@%s", path);
+    size_t n;
+    char *const text = whole_file(path, &n);
+    if (!text)
+        return luaL_error(L, "cannot read %s", path);
+    const int rc = luaL_loadbuffer(L, text, n, name);
+    free(text);
+    if (rc)
+        return lua_error(L);
+    lua_call(L, 0, 1);
+    return 1;
+}
 static int l_load(lua_State *L) {
     size_t n;
     const char *s = luaL_checklstring(L, 1, &n);
@@ -628,7 +643,7 @@ static char *whole_file(const char *name, size_t *n) {
 int main(int c, char **v) {
     size_t n;
     if (c != 4 && c != 5) {
-        fprintf(stderr, "scene TDB scripts.lua test.lua [person | hands]\n");
+        fprintf(stderr, "scene TDB scripts.lua test.lua [person | hands | reload]\n");
         return 2;
     }
     const uint8_t *d = (uint8_t *)whole_file(v[1], &n);
@@ -647,6 +662,11 @@ int main(int c, char **v) {
     V->output = (uintptr_t)output;
     V->f.sceKernelGetProcessTime = clock_us;
     A->base = (uintptr_t)fire_back - FIRE_FROM;
+    static uint8_t renderer[RENDERER_SHARP + 1];
+    const uint8_t *const its = renderer;
+    uint8_t *const page = (uint8_t *)((A->base + RENDERER_AT) & ~4095ull);
+    if (mmap(page, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) != page) return printf("no room for the renderer\n"), 1;
+    memcpy((void *)(uintptr_t)(A->base + RENDERER_AT), &its, 8);
     static const float fov[4] = {1.842f, 0.947f, 1.329f, 1.329f};
     memcpy(V->link.fov, fov, sizeof fov);
     V->link.gap = 0.06f;
@@ -672,6 +692,7 @@ int main(int c, char **v) {
     lua_setglobal(L0, "SCENE");
     lua_pushstring(L0, v[4]);
     lua_setglobal(L0, "PART");
+    lua_register(L0, "part_of", l_part_of);
     const char *test = whole_file(v[3], &n);
     lua_pushcfunction(L0, l_trace);
     if (luaL_loadbuffer(L0, test, n, "@test") || lua_pcall(L0, 0, 1, -2)) {

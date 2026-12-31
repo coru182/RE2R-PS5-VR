@@ -2,10 +2,12 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- The menu: a board made with the game's own pieces, rectangles and texts of via.gui, in an interface of ours. It borrows the
 -- file of one of the game's interfaces, with all that is in it hidden. It does not know what its options do.
---   local m = new_menu({ title = , foot = , options = { ... } })    an option: { label, help = , and
+--   local m = new_menu({ title = , foot = , back = , options = { ... } })    foot: what the buttons do; back: the same, inside of one of its
+--                                     options. An option: { label, help = , and
 --       get = , set = , values = { { value, text }... }                one of a list
 --       get = , set = , low = , high = , by = , unit =                 a number
 --       act = function() end                                           something to do
+--       group = { ... } }                                              more options
 --       page = { { text, text }... } }                                 something to read
 --   m.prepare()                       now and then while the player plays: true once it can be opened, false while it is being made: then, in
 --                                     every frame, so nobody sees what it borrows
@@ -60,10 +62,11 @@ local function name_of(k)
 end
 
 function new_menu(o)
-    local m, at = { open = false }, 1
+    local m, at = { open = false, options = o.options, wide = wide, lines = lines, room = BOARD - 2 * EDGE }, 1
     local go, gui, view, pool, used, made, asked
     local last, held, again = 0, 0, 0
     local page                          -- the option whose page is open
+    local now, above                    -- the list that is seen, and the ones that led to it, each one with where it was
     local size, colour
 
     ---------------------------------------------------------------- its pieces
@@ -159,7 +162,7 @@ function new_menu(o)
         for _, c in ipairs(x.values or {}) do if c[1] == v then return c[2] end end
         return string.format("%+d%s", v, x.unit or "")
     end
-    local function board(h, title) -- where it is
+    local function board(h, title, foot) -- where it is
         used.box, used.text = 0, 0
         local x, y = (1920 - BOARD) / 2, (1080 - h) / 2
         local right, low = x + BOARD - EDGE, y + h
@@ -167,11 +170,11 @@ function new_menu(o)
         box(x, y, BOARD, 2, LINE) box(x, low - 2, BOARD, 2, LINE)
         write(title, x + EDGE, y + 32, 46, WHITE)
         box(x + EDGE, y + 98, BOARD - 2 * EDGE, 1, LINE)
-        write(o.foot, right, low - 44, 24, GREY, 1)
+        write(foot, right, low - 44, 24, GREY, 1)
         return x, y, right, low
     end
     local function read_page()
-        local x, y, right = board(118 + #page.page * THIN + 74, page[1])
+        local x, y, right = board(118 + #page.page * THIN + 74, page[1], o.back)
         for i, e in ipairs(page.page) do
             local top = y + 108 + (i - 1) * THIN
             if i % 2 == 1 then box(x + EDGE - 16, top, BOARD - 2 * EDGE + 32, THIN, 0x20A8A8A8) end
@@ -180,8 +183,8 @@ function new_menu(o)
         end
     end
     local function list()
-        local x, y, right, low = board(118 + #o.options * ROW + 156, o.title)
-        for i, e in ipairs(o.options) do
+        local x, y, right, low = board(118 + #now.options * ROW + 156, now.title, above[1] and o.back or o.foot)
+        for i, e in ipairs(now.options) do
             local top, on = y + 108 + (i - 1) * ROW, i == at
             if on then
                 box(x + EDGE - 16, top + 2, BOARD - 2 * EDGE + 32, ROW - 4, 0x50A8A8A8)
@@ -192,10 +195,12 @@ function new_menu(o)
                 local v = value(e)
                 if on then v = "<  " .. v .. "  >" end
                 write(v, right, top + 12, 32, on and WHITE or SOFT, 1)
+            elseif e.group or e.page then
+                write(">", right, top + 12, 32, on and WHITE or GREY, 1)
             end
         end
         box(x + EDGE, low - 146, BOARD - 2 * EDGE, 1, LINE)
-        for i, s in ipairs(lines(o.options[at].help or "", 26, BOARD - 2 * EDGE)) do if i <= 2 then write(s, x + EDGE, low - 132 + (i - 1) * 34, 26, SOFT) end end
+        for i, s in ipairs(lines(now.options[at].help or "", 26, BOARD - 2 * EDGE)) do if i <= 2 then write(s, x + EDGE, low - 132 + (i - 1) * 34, 26, SOFT) end end
     end
     local function draw()
         if page then read_page() else list() end
@@ -211,6 +216,7 @@ function new_menu(o)
     function m.show()
         if not (view and alive()) then return false end
         m.open, at, last, held, page = true, 1, ~0, 0, nil -- what is pressed now does not count
+        now, above = { title = o.title, options = o.options }, {}
         draw()
         go:call("set_DrawSelf", true)
         return true
@@ -232,13 +238,20 @@ function new_menu(o)
         if v ~= x.get() then x.set(v) end
     end
     local function press(b, fresh)
-        local x = o.options[at]
+        local x = now.options[at]
         if page then
             if b & (CIRCLE | CROSS | LEFT) ~= 0 and fresh then page = nil end
         elseif b & (UP | DOWN) ~= 0 then
-            at = (at - 1 + (b & DOWN ~= 0 and 1 or -1)) % #o.options + 1
+            at = (at - 1 + (b & DOWN ~= 0 and 1 or -1)) % #now.options + 1
         elseif b & CIRCLE ~= 0 then
-            return m.shut()
+            if not above[1] then return m.shut() end
+            now, at = above[#above].list, above[#above].at
+            above[#above] = nil
+        elseif x.group then
+            if b & (CROSS | RIGHT) ~= 0 and fresh then
+                above[#above + 1] = { list = now, at = at }
+                now, at = { title = x[1], options = x.group }, 1
+            end
         elseif x.page then
             if b & (CROSS | RIGHT) ~= 0 and fresh then page = x end
         elseif b & CROSS ~= 0 and x.act then

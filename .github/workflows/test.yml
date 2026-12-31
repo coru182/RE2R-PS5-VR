@@ -1,0 +1,22 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    env:
+      SDK: ${{ github.workspace }}/../ps5-payload-sdk
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y clang-18 lld-18
+      - name: Build the SDK
+        run: |
+          git clone https://github.com/ps5-payload-dev/sdk ../sdk
+          git -C ../sdk checkout dfcd88c
+          make -C ../sdk DESTDIR="$SDK" install
+      - run: make -j4 PS5_PAYLOAD_SDK="$SDK" re2vr.elf build/sim
+      - run: sh tests/run.sh

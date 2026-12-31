@@ -27,6 +27,7 @@
 
 /* The TV output: *(*(*(exe + RENDERER_AT) + 8) + 0x28) is an object with these fields. */
 #define RENDERER_AT 0x8cf36e0ull
+#define RENDERER_SHARP 0x214c         /* of the renderer, a byte: whether it makes the picture big again with the sharp program when the setting does not say */
 enum {
     O_WIDTH = 0x008,
     O_HEIGHT = 0x00c,

@@ -28,6 +28,8 @@ enum { PULLED = 140, LET_GO = 102, TOUCHED = 38, DEEP = 180, FAR = 64, FARTHER =
 #define SQUEEZE_US 150000u       /* the grip and the trigger this close: the whole hand closes, or opens. That is not for the flashlight */
 #define AIMS_US 2000000u         /* how long the character goes on aiming after the last shot, if nothing else asks for it */
 #define WAITS_US 700000u         /* how long a shot waits for the character to have the gun up */
+#define CHANGES_US 250000u       /* how soon after the left grip is pressed it can turn out to be for the gun, and not for the knife */
+#define LASTS_US 180000u         /* and how long the game goes on with it, once let go: a hand that moves fast does not hold it so well */
 enum { PAST = 5 };               /* of the resistance of a trigger: it has given way */
 enum { STATE_BYTES = 0x68, STATE_TRIGGER = 8, STATE_ON = 0x40, PAD_BYTES = 0x50, PAD_ON = 0x4c, INFO_BYTES = 0x1c, INFO_ON = 0xc };
 
@@ -40,6 +42,7 @@ static struct {
     uint64_t still_at;       /* when to stop moving. 0: it does not */
 } side[2] = {{.pad = -1}, {.pad = -1}};
 static const char *const name[2] = {"left", "right"};
+static bool pulls[2];        /* their triggers */
 
 /* What the game gets: written by the module's thread, read by the game's. */
 static volatile struct { uint64_t at; uint32_t buttons; uint8_t stick[4], trigger[2]; } out;
@@ -62,8 +65,12 @@ static bool fresh(uint64_t t) { return out.at && t - out.at < OLD_US; }
 static int state(int handle, uint8_t *d) {
     const int rc = F->scePadReadState(handle, d);
     const uint64_t t = now();
-    if (handle != own || !fresh(t) || (!rc && d[3] & 0x80))
+    const uint32_t doing = t - B->link.did < SILENT_US ? B->link.doing : 0;
+    if (handle != own || !fresh(t) || (!rc && d[3] & 0x80)) {
+        if (handle == own && !rc && doing & DO_SNAP)
+            d[6] = STILL;
         return rc;
+    }
     if (rc || !d[PAD_ON]) { /* asleep: all still */
         memset(d, 0, PAD_BYTES);
         memset(d + 4, STILL, 4);
@@ -82,7 +89,9 @@ static int state(int handle, uint8_t *d) {
     for (int i = 0; i < 2; i++)
         if (out.trigger[i] > d[8 + i])
             d[8 + i] = out.trigger[i];
-    if (B->link.doing & DO_WALK && t - B->link.did < SILENT_US) { /* forward is where the player looks, not where the game's camera does */
+    if (doing & DO_SNAP)
+        d[6] = STILL;
+    if (doing & DO_WALK) { /* forward is where the player looks, not where the game's camera does */
         const float s = B->link.walk[0], c = B->link.walk[1], x = (float)(d[4] - STILL), y = (float)(STILL - d[5]);
         const float to[2] = {x * c - y * s, -(x * s + y * c)};
         for (int i = 0; i < 2; i++) {
@@ -127,7 +136,7 @@ static int information(int handle, uint8_t *info) { /* with its controller aslee
  *   the right grip                        aims, as the left trigger of the other controller does
  *   the right stick, pressed and let go   R1: another kind of bullets
  *   Options, held                         the touchpad: the map
- *   the left grip                         L1, unless that hand is on the gun or going for it
+ *   the left grip                         L1, unless that hand is on the gun or going for it. With it, the right one is only a fist: it does not aim
  * And with the hands of the player, as in REFramework, the VR mod of the PC:
  *   the right trigger                     shoots; if the character was not aiming, it does first
  *   Circle                                reloads, as Square does
@@ -153,12 +162,34 @@ static bool shot_waits(uint64_t t, bool pull, uint32_t doing) { /* the trigger w
         since = 0;
     return since != 0;
 }
+static bool left_grip(uint64_t t, bool on, uint32_t doing) { /* whether it is for the game: the knife, or something to throw */
+    static bool ours, gives; /* ours: pressed for the gun, it goes on being for that until it is let go */
+    static uint64_t since, last;
+    static int told;
+    if (!(doing & DO_PLAY)) {
+        ours = gives = false;
+        return on;
+    }
+    const bool young = !gives || t - since < CHANGES_US;
+    ours = on && (ours || (doing & DO_HOLD && young));
+    if (on && !ours) {
+        if (!gives)
+            since = t;
+        else if (t - last > CHANGES_US / 10 && told++ < 20)
+            say("  the left grip was let go for %d ms: the game does not know", (int)((t - last) / 1000));
+        gives = true;
+        last = t;
+    } else if (ours || young || t - last > LASTS_US) {
+        gives = false;
+    }
+    return gives;
+}
 static void give(uint64_t t) {
     static bool playing;
     static uint32_t old, tapped; /* held since before the game went from a menu to playing, or back: it was for the other one */
     static uint64_t stick_at, options_at, tapped_at, lamp_at, shot_at, grip_at;
     static uint8_t deepest;
-    static bool stick_used, lamp_used, grips, holds, pulled[2], pulls[2]; /* holds: the left grip was pressed for the gun, and goes on being for that until it is let go */
+    static bool stick_used, lamp_used, grips, pulled[2];
     const uint32_t doing = t - B->link.did < SILENT_US ? B->link.doing : 0;
     uint32_t raw = side[LEFT].buttons | side[RIGHT].buttons, b;
     uint8_t lx = side[LEFT].x, ly = side[LEFT].y, rx = side[RIGHT].x, ry = side[RIGHT].y, trigger[2] = {side[LEFT].trigger, side[RIGHT].trigger};
@@ -193,11 +224,12 @@ static void give(uint64_t t) {
         grips = !grips;
         grip_at = t;
     }
+    const bool other = left_grip(t, raw & L1, doing);
     if (playing) {
-        holds = raw & L1 && (holds || doing & DO_HOLD);
-        b &= ~(R1 | R3 | OPTIONS | (holds ? L1 : 0));
-        const uint32_t gun = b & L1 ? 0 : doing & (DO_GUN | DO_AIM | DO_READY); /* with something to throw in the other hand, the trigger is for that */
-        bool aims = raw & R1 || gun & DO_AIM;
+        b = (b & ~(R1 | R3 | OPTIONS | L1)) | (other ? L1 : 0);
+        const uint32_t gun = other ? 0 : doing & (DO_GUN | DO_AIM | DO_READY); /* with a knife or something to throw in the hand, the trigger is for that */
+        const bool shut = gun && doing & DO_SHUT;
+        bool aims = (raw & R1 && !other) || gun & DO_AIM;
         if (raw & OPTIONS) {
             if (!options_at)
                 options_at = t;
@@ -233,9 +265,11 @@ static void give(uint64_t t) {
                 lamp_at = 0;
             }
             trigger[LEFT] = 0;
-            waits = shot_waits(t, pulls[RIGHT], gun);
+            waits = shot_waits(t, pulls[RIGHT] && !shut, gun);
             if (gun & DO_GUN && (trigger[RIGHT] > TOUCHED || waits))
                 shot_at = t;
+            if (shut)
+                trigger[RIGHT] = 0;
             aims = aims || (shot_at && gun & DO_GUN && t - shot_at < AIMS_US);
             if (waits)
                 trigger[RIGHT] = 255;
@@ -391,7 +425,7 @@ void hands_say(void) {
     if (resisted[1])
         say("  the real trigger was in the way %d times", (int)resisted[1]);
 }
-uint32_t hands_add(uint8_t sticks[4]) {
+uint32_t hands_add(uint8_t sticks[4]) { /* what they say, to what the other controller does. The triggers are the pulled ones */
     for (int i = 0; i < 2; i++) {
         const int x = side[i].x - STILL, y = side[i].y - STILL, dx = sticks[2 * i] - STILL, dy = sticks[2 * i + 1] - STILL;
         if (side[i].on && x * x + y * y > dx * dx + dy * dy) {
@@ -399,7 +433,7 @@ uint32_t hands_add(uint8_t sticks[4]) {
             sticks[2 * i + 1] = side[i].y;
         }
     }
-    return side[LEFT].buttons | side[RIGHT].buttons;
+    return side[LEFT].buttons | side[RIGHT].buttons | (side[LEFT].on && pulls[LEFT] ? L2 : 0) | (side[RIGHT].on && pulls[RIGHT] ? R2 : 0);
 }
 void hands_close(void) {
     out.at = 0;

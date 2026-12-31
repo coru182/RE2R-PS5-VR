@@ -78,6 +78,8 @@ enum {
     DO_GUN = 16,   /* there is a gun in the right one: its trigger aims too */
     DO_AIM = 32,   /* the way it holds the gun is aiming */
     DO_READY = 64, /* the character has the gun up: a shot leaves at once */
+    DO_SHUT = 128, /* the gun is not loaded the way the player has it: its trigger does nothing */
+    DO_SNAP = 256, /* the scripts turn the player: the right stick is theirs, to the sides */
 };
 typedef struct {
     /* from the headset */
@@ -94,8 +96,8 @@ typedef struct {
     volatile uint32_t lamp;   /* the same for the trigger of the left Sense controller, while the hands are the player's */
     volatile uint32_t pad[2]; /* all the controllers as the system gives them: their buttons; the sticks, a byte for each way */
     volatile uint32_t hands;  /* which of the Sense controllers are connected: a bit for each */
-    uint32_t spanish;         /* the language of the player: from the loader */
-    uint32_t kept;            /* what the player chose in the menu another time, 0 if nothing: from the loader */
+    uint32_t spanish;         /* the language of the player, as far as the loader knows */
+    uint64_t kept;            /* what the player chose in the menu another time, 0 if nothing: from the loader */
     float fov[4], gap;
     volatile uint32_t every;  /* microseconds between two of the pictures that it asks the game for */
     volatile uint32_t gpu;    /* microseconds that the GPU needs for one */

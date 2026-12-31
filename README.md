@@ -1,164 +1,208 @@
-# RE2R-PS5-VR
+<p align="center">
+  <img src="docs/images/banner.jpg" alt="RE2R PS5 VR: your head, your hands, Raccoon City">
+</p>
 
-Resident Evil 2 (2019) in the PlayStation VR2 on a jailbroken PS5: single player, stereo 3D, first or third person, your
-head and your hands.
+<p align="center">
+  <b>Resident Evil 2 (2019) from the inside, in the PlayStation VR2, running natively on PS5.</b><br>
+  First or third person, 90 frames per second, with your head and your hands. No PC in the middle.
+</p>
 
-> **Early work.** RE2 has been played from inside in the headset on a console, in 3D, in first and in third person, at 90
-> frames per second, one for each refresh. The view goes wherever the head does: it turns, leans and crouches with you.
-> With the PS VR2 Sense controllers, the character's arms, the gun and the flashlight go with your hands, and it shoots where the gun
-> points. That is version 10, on a console. Version 11 has guns that are upright from the first moment, reloading by hand and a knife that
-> cuts when you swing it, and has not run on one yet.
+<p align="center">
+  <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-b3262b"></a>
+  <img alt="Platform: PS5 and PS VR2" src="https://img.shields.io/badge/platform-PS5%20%2B%20PS%20VR2-2b2d33">
+  <img alt="Firmware tested: 14.23" src="https://img.shields.io/badge/firmware%20tested-14.23-2b2d33">
+  <img alt="Status: public alpha" src="https://img.shields.io/badge/status-public%20alpha-c98a1b">
+</p>
 
-## Plan
+<p align="center">
+  <a href="#getting-started">Getting started</a> ·
+  <a href="#controls">Controls</a> ·
+  <a href="#reloading">Reloading</a> ·
+  <a href="docs/reporting.md">Report a problem</a> ·
+  <a href="docs/how-it-works.md">How it works</a> ·
+  <a href="docs/building.md">Building</a> ·
+  <a href="README.es.md">Español</a>
+</p>
 
-| Stage | Goal | Status |
-|---|---|---|
-| 1 | A test picture in the headset from inside the game | works on a console (firmware 14.23) |
-| 2 | The game's own picture on a large virtual screen | works on a console |
-| 3 | One view per eye, and the head moving the camera | works on a console, at 90 frames per second |
-| 4 | First person and a menu | works on a console |
-| 5 | PS VR2 Sense controllers: hands, aiming, walking around the room | works on a console |
-| 6 | Reloading by hand, knife swings, comfort options | the first two in version 11, not on a console yet |
+---
 
-The reasoning and the open questions are in [docs/DESIGN.md](docs/DESIGN.md).
+The police station was always meant to be walked through with a flashlight in one hand. This puts you there: the game draws one view for each eye, your head is the camera, and with the PS VR2 Sense controllers the arms of the character are yours. You aim by aiming, hold a shotgun with both hands, and when the magazine runs out you take it out, put another one in and pull the slide.
 
-## Use
+<p align="center">
+  <img src="docs/images/gameplay.webp" width="880" alt="What each eye sees: the hall of the police station with a submachine gun, a flamethrower, and a magnum with the flashlight in the other hand">
+  <br><sub>What each eye sees. Captured on a PS5 Pro. Brightness raised for readability.</sub>
+</p>
 
-While you play, `re2vr.elf` puts you inside RE2, behind the eyes of the character: each eye has its own camera and your head
-moves both. When something grabs the character, you see it from outside until it gets free. In third person you are behind
-the character, where the game has its camera. Menus, maps, films and loading go on a screen about four metres wide, three
-metres away, that hangs in the room, where you are looking when it comes.
-The TV shows both eyes side by side meanwhile. Only the build `PPSA04288` with 80165 types is accepted. Turn HDR off and
-set the console to 60 Hz first.
+> [!IMPORTANT]
+> **This is an alpha, and it is out to collect reports.** It is played and made on a single console, mostly in the hall of the police station; nobody has gone through the campaign with it yet. Use a save you can afford to lose, and [tell what does not work](docs/reporting.md).
 
-1. With RE2 **closed**, send the payload.
-2. When the notification asks for it, turn the headset on and open RE2.
-3. The headset starts by itself some seconds after the game's first pictures. Put it on, and load a game. If it was off, the
-   mod waits for it and the game goes on on the TV.
+## Features
 
-| L3 and R3 together | |
+- **Two real cameras**, one for each eye, at 90 frames per second: one new picture for each refresh of the headset
+- **First person or third person**, changed from the menu at any moment
+- **Your whole head**: turn, lean, crouch, take a step. The character walks after you
+- **Your hands** with the Sense controllers: arms, fingers, guns and flashlight go where your hands go, and shots go where the gun points
+- **Guns held with both hands**: bring the left one close and it takes hold
+- **Reloading part by part**, each kind of gun in its own way: magazines and slides, pumps, cylinders. Or straight from the belt, or with the button
+- **A knife that cuts when you swing it**
+- **Comfort**: turning in steps, eye height, crosshair on or off, smoothing, sharpness, vibration
+- **A menu inside the headset**, drawn with the game's own interface, in English and Spanish. It also says what each button does and how each gun is loaded
+- **Menus, maps and films on a big screen** that hangs where you are looking
+- **Memory only**: no game file is modified; closing the game removes everything
+- **A report for each run**, without names or accounts, that says what happened if something goes wrong
+
+<table>
+  <tr>
+    <td><img src="docs/images/flashlight.jpg" alt="The flashlight in the left hand and a magnum in the right one"></td>
+    <td><img src="docs/images/two-hands.jpg" alt="A shotgun held with both hands"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/police-station.jpg" alt="A submachine gun over the seal of the Raccoon City police"></td>
+    <td><img src="docs/images/flamethrower.jpg" alt="The flamethrower in the hall of the police station"></td>
+  </tr>
+</table>
+
+## Status
+
+| Area | State |
 |---|---|
-| pressed | the menu while you play; anywhere else, centre the view |
-| held for a second and a half | out to the big screen, or back in |
-| held with R1 | if the picture swims when the head turns: which frame's head goes with each picture (three choices) |
-| held with L1 | if the picture looks broken: another way of reading it |
-| held with Square | inside the game: the next of four ways of drawing |
+| Picture in the headset: 3D, 90 frames per second | Works on console |
+| First and third person, position and turn of the head | Works on console |
+| Sense controllers: arms, buttons, aiming, shooting, holding with both hands | Works on console |
+| Flashlight in the hand | Works on console |
+| Menu, item box filled with things to try | Works on console |
+| Reloading from the belt | Works on console |
+| Knife by swinging it | Works on console. It went away in some positions: corrected in this release, not yet confirmed |
+| Reloading part by part | New in this release, not yet confirmed on console |
+| Rocket launchers | They shot at a fixed place: corrected in this release, not yet confirmed |
+| Pump shotguns with both hands | The left hand spun after a shot: corrected in this release, not yet confirmed |
+| Turning in steps, crosshair off, vibration, sharpness, choosing the language | New in this release, not yet confirmed on console |
+| Throwing grenades, breaking free, scenes | With the game's own arms and animations |
+| Playing as anyone other than Leon | Untested |
+| Standard PS5 | Untested. The picture gets smaller by itself if the graphics chip does not keep up |
+| Firmware other than 14.23 | Untested |
+| Other areas, bosses, long sessions | Untested |
+| Playing left-handed | Not supported yet: the gun goes in the right hand |
 
-### With the Sense controllers
+## Requirements
 
-RE2 asks for a DualSense when it starts. Once you are playing, turn both Sense controllers on with their PS buttons and leave the
-other one aside. In first person:
-
-- The arms go where your hands are. The shots leave from the gun that you see and go where it points, and the reticle is on what it
-  is going to hit.
-- The gun is always ready: pull the trigger and the character aims and shoots. Raised to your eyes, it aims by itself, with the
-  reticle on; that can be turned off in the menu.
-- Bring your left hand to the gun and it takes hold of it. The first time with each gun, the character aims for a moment to do so. A
-  long gun then points from one hand to the other. To let go, take the hand away; with the left grip pressed, it stays on.
-- To reload by hand, take your left hand to your belt, close it with its grip, and bring it to the gun: the ammunition goes in, and the
-  gun loads by itself in your hand, faster than in the game. The controller tells you when there is ammunition at the belt, when you
-  have it and when it goes in. Circle always reloads as in the game, and in the menu you can leave it as the only way.
-- For the knife, keep the left grip pressed and swing your right hand: whatever the blade touches on its way gets cut, and each swing is
-  one cut. With your left hand at the belt and a gun that is not full, that grip is for ammunition: raise the hand for the knife. The
-  right trigger gives the blow of the game, with its own arms.
-- The flashlight goes on by itself where it is dark, as in the game, and a tap of the left trigger turns it on or off. On, it
-  stays so until you tap again; off, until you get to another dark place. The
-  character holds it as in REFramework, with the light on the side of the little finger: raise your hand to the height of the
-  shoulder with that finger forwards, and it lights ahead. In the menu you can have it along your hand instead: it lights where
-  the controller points.
-  When it is not in the hand, the light goes where you look.
-- Take a step in your room, and the character walks after you, up to the walls. The left stick walks to where you look.
-- Throws, grabs and whatever the game does with its arms in a scene are still the game's. While it reloads with the button, the left
-  hand is the game's too.
-- When the headset loses sight of a hand, the game moves that arm until it is back.
-
-The buttons follow the ones of [REFramework](https://github.com/praydog/REFramework), the VR mod of the PC. The menu lists
-them too:
-
-| Sense | |
+| | |
 |---|---|
-| right trigger | shoot |
-| right grip | aim |
-| Circle | reload; by hand too, from the belt |
-| right stick, pressed and let go | another kind of ammunition |
-| left trigger, a tap | the flashlight |
-| left trigger held, and the left stick | the directional buttons: weapons |
-| left grip | L1, the knife, that cuts as you swing it, or a grenade, that the right trigger throws. At the belt, ammunition. Next to the gun, it holds it |
-| Cross, Triangle | action, inventory |
-| left stick, pressed | run |
-| Options, pressed; held | pause; the map |
-| both sticks together | the menu, as L3 and R3 |
+| **Console** | A PS5 that can already run ELF payloads. Tested on a PS5 Pro with firmware 14.23 |
+| **Headset** | PlayStation VR2. The Sense controllers are optional: without them you aim with the DualSense |
+| **Game** | Resident Evil 2, PS5 version, `PPSA04288`, in the build with **80165 types**. With any other one it says so and leaves the game alone |
+| **Screen** | HDR **off** and the output at **60 Hz**, in the console's settings |
 
-In third person and in the game's menus, each button does what the game says of the one with the same name on a DualSense; the
-right grip aims, and the right stick, pressed and pushed, is the directional buttons.
+## Getting started
 
-### The menu
+1. **Get the payload.** Take `re2vr.elf` from [Releases](../../releases), or [build it](docs/building.md).
+2. **Turn HDR off and set the output to 60 Hz** in the console's settings (Screen and Video). Only the first time.
+3. **With the game closed**, send `re2vr.elf` to your ELF loader, usually on port 9021:
+   ```sh
+   nc -w 3 <console-ip> 9021 < re2vr.elf
+   ```
+4. **When the notification asks for it**, turn the headset on and open the game. You have three minutes.
+5. The headset starts by itself a few seconds after the game's first pictures. **Put it on** and load a save.
+6. **Turn both Sense controllers on** with their PS buttons, and leave the DualSense aside.
 
-In the menu, up and down move, left and right change, the cross chooses and the circle closes. What you choose stays for the
-next time, in `/data/re2vr/menu.txt`.
+Repeat steps 3 to 6 each time you start the game. The TV shows both eyes meanwhile.
 
-| Menu | |
+To try things without playing for hours, open the menu with **L3 + R3** and choose **Fill the item box**: guns, ammunition, knives, grenades and medicine, in any item box of the game.
+
+## Controls
+
+They follow the ones of [REFramework](https://github.com/praydog/REFramework), the VR mod of the PC. The menu lists them too.
+
+| Sense | In first person |
 |---|---|
-| Camera | first or third person |
-| Eye height, Eyes forward | where the eyes of the character are, for the first person |
-| Hands | yours, or the game's |
-| Gun angle | how much higher or lower than your hand the gun points, if it does not feel right |
-| Aim | by raising the gun to your eyes, or only with the button |
-| Flashlight | as the character holds it, or along your hand |
-| Reload | by hand and with Circle, or only with Circle |
-| Walk towards | where you look, or the front |
-| Smoothing | how much of the frames before stays in each one: normal, little or none. Less of it leaves less of a trail, and rougher edges |
-| Picture | inside the game, or on the big screen |
-| Centre the view | what you are looking at becomes the front |
-| Fill the item box | guns, ammunition, knives, grenades and medicine to try, in the item box of the game, which all of its boxes share |
-| Sense buttons | what each one does |
+| **Right trigger** | Shoot. The gun is always ready: there is no need to aim first |
+| **Right grip** | Aim. Raising the gun to your eyes does it too |
+| **Left hand near the gun** | It takes hold of it. With the left grip pressed, it does not let go |
+| **Left grip** | At the gun or at your belt, to [reload](#reloading). With the hand up, the knife, that cuts when you swing your right hand, or a grenade, that the right trigger throws |
+| **Left trigger**, a tap | Flashlight |
+| **Left trigger** held + **left stick** | The directional buttons: change weapon |
+| **Left stick** / pressed | Walk to where you look / run |
+| **Right stick** / pressed | Turn / another kind of ammunition |
+| **Circle** | Reload, as in the game |
+| **Cross** / **Triangle** | Action / inventory |
+| **Options** / held | Pause / map |
+| **L3 + R3**, a tap | The menu of the mod. In the game's own menus, it centres the view |
+| **L3 + R3**, held for a second and a half | Out to a big screen, and back in |
 
-Filling the item box does not take anything out of it, and does not add again what is there or what you carry. If you save the
-game afterwards, those things stay in it, except for the guns that the game gives as a prize for finishing it: if you have not
-won them, it takes them away the next time that it loads.
+In third person, or with the DualSense, each button does what it does in the game.
 
-### Ways of drawing
+## Reloading
 
-The four ways of drawing are there to be compared with the headset on. The picture goes away for a moment after each
-change, and then blinks as many times as the number of the way:
+With your left hand and its grip. It is the default; **Reload** in the menu changes it to *From the belt*, that only asks for the ammunition, or to *Only with Circle*.
 
-| Way | |
+| Gun | How |
 |---|---|
-| 1 | 90 frames per second, the whole picture at 90% of its size; the one it starts with |
-| 2 | like 1, but frames are not blended with each other: rougher edges |
-| 3 | 90 frames per second, drawn as the game does: half of the columns in each frame, the others from the frame before |
-| 4 | 60 frames per second at 80%, each one seen twice; the headset turns off for a moment on the way in and out |
+| **Pistols, submachine guns** | 1. Grip at the butt, or at the magazine: it comes out and falls<br>2. Grip at your belt: there is another one in your hand. Take it to the gun<br>3. If the gun was empty, take the slide with the grip, pull it back and let it go |
+| **Shotguns** | Grip at your belt and take each shell to the gun. After each shot, pump: with your left hand on the pump, back and forwards |
+| **Revolvers, grenade launcher** | 1. Grip in the middle of the gun: it opens<br>2. Grip at your belt, and take the rounds to it<br>3. Grip again, or a flick of the wrist: it closes |
+| **Flamethrower, spark shot** | As a magazine, without a slide: the tank comes out and another one goes in |
+| **The rest** | Grip at your belt, and take the ammunition to the gun |
 
-The ones that do not fit in the video memory are left out. If the graphics chip cannot keep the pace, the picture gets
-smaller, down to 50%; if it has time left, it gets bigger the next time that the game comes back from a menu, up to 90%. If
-something else keeps the game under 75 frames per second, it goes to way 4 by itself.
+As in a real gun, the slide is only needed when nothing was left in the chamber. A magazine that you take out does not lose its bullets. The controllers vibrate when something is within reach, and a message says what is missing if you pull the trigger of a gun that is not ready.
 
-It turns ray tracing off, because the game does not stand it with two cameras, and some effects that do not go with two
-eyes (motion blur, depth of field, film grain, lens distortion, volumetric light, reflections of what is on the screen).
-It works until the game closes;
-nothing stays on the console, except that the game may save ray tracing as off. The report is `/data/re2vr/re2vr.txt`.
+## The menu
 
-## Build
+Tap **L3 + R3** while you play. Up and down move, left and right change, **Cross** chooses, **Circle** closes. What you choose is kept.
 
-    make PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk     # SPANISH=1 for Spanish messages
-    make PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk test
+| Page | What is there |
+|---|---|
+| **Camera**, **Picture**, **Centre the view** | First or third person; inside the game or on a big screen; what you are looking at becomes the front |
+| **View** | Eye height, eyes forward, smoothing (less of it, less of a trail), sharpness, crosshair |
+| **Movement** | Turning: smooth, or 30 or 45 degrees at once. Walking to where you look, or to the front |
+| **Hands and guns** | Hands on or off, reload, how it aims, angle of the gun, flashlight, vibration |
+| **Sense buttons**, **How to reload** | The tables above, in the headset |
+| **Fill the item box** | Things to try. If you save the game afterwards, they stay in it |
+| **Something is wrong?** | Marks the moment in the report, and says how to send it |
+| **Language / Idioma** | English or Spanish. The first time, the one of the game |
 
-Firmware 14.23 needs ps5-payload-sdk at commit `dfcd88c` or later. The test runs the same loader and module on a PC
-against a simulated game and headset. Two more tests need files of your own copy of the game, which are not included:
-`TDB=file make scene-test` checks the scene script against a copy of the game's type database, and
-`GAME=directory make real-test` takes over the game's own functions (see `tests/real.h`).
+## Troubleshooting
 
-`re2vrprobe.elf` only reads: which modules the running game has loaded, what the PS VR2 libraries export and how the
-system classified the game. The report goes to `/data/re2vr/vr_<title id>.txt`, and `tools/exports.py` names the
-exports in it.
+Each run writes `/data/re2vr/re2vr.txt`; the one before stays in `re2vr_prev.txt`. [How to report a problem](docs/reporting.md).
 
-## Credits and license
+| Message or problem | What to do |
+|---|---|
+| *RE2 is already open* | Close it. The payload goes first, from the home screen |
+| *This is not the RE2 build that was analysed* | Only the build with 80165 types is supported. Nothing was changed |
+| *RE2 already has another mod loaded* | Close the game and start it with this one alone |
+| *The console did not give the headset to the game* | Turn HDR off and set the output to 60 Hz. Close the game and repeat |
+| *No headset turned on* / *Turn the headset on* | Turn it on before opening the game. If it already was, close the game and start again |
+| *RE2 left no memory for the headset* | Close it and repeat once |
+| *Ray tracing could not be turned off* | Turn it off in the game: Options, Graphics |
+| *Could not take you inside the game* | It stays on the big screen. Please report it |
+| The hands are not yours | Turn on both Sense controllers. They only work in first person |
+| The gun points higher or lower than your hand | Menu, Hands and guns, Gun angle |
+| You see the inside of the neck or of the clothes | Menu, View, Eyes forward |
+| A trail behind what moves | Menu, View, Smoothing: *Little* |
+| The picture swims when you turn your head | Hold L3 + R3 with **R1**: another choice of three |
+| *RE2 crashed* | Attach the report to [an issue](../../issues/new/choose) |
 
-GPL-3.0-or-later. What is included from others is listed in [THIRD_PARTY.md](THIRD_PARTY.md). The PS VR2 groundwork this
-project studies is
-[AstroBotVR2](https://github.com/theghostonline1/AstroBotVR2) by theghostonline,
-[VIVR](https://github.com/thenayr/vivr) by thenayr and
-[botw-bettervr-ps5](https://github.com/Papyszoo/botw-bettervr-ps5) by Papyszoo. The PC reference for RE Engine in VR is
-[REFramework](https://github.com/praydog/REFramework) by praydog.
+While it works, the mod turns off ray tracing and the effects that do not go with two eyes: motion blur, depth of field, film grain, lens distortion, volumetric light and screen-space reflections.
 
-Unofficial, not affiliated with Capcom or Sony. No game files are included; you need your own copy.
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `src/` | The loader and the headset's module: pictures, head, hands and pace |
+| `core/` | Lua inside the game, and the scripts: cameras, menu, hands, reloading |
+| `tests/` | A simulated game and headset, and what is tested with them on a PC |
+| `docs/` | [How it works](docs/how-it-works.md), the [design notes](docs/DESIGN.md), [building](docs/building.md) |
+| `probe/`, `tools/` | A payload that only reads, to study the headset's libraries |
+| `third_party/lua/` | Lua 5.4.7 |
+
+## Credits
+
+- **praydog** and contributors, for [REFramework](https://github.com/praydog/REFramework): what RE Engine needs in VR, and controls worth copying
+- **theghostonline**, for [AstroBotVR2](https://github.com/theghostonline1/AstroBotVR2); **thenayr**, for [VIVR](https://github.com/thenayr/vivr); and **Papyszoo**, for [botw-bettervr-ps5](https://github.com/Papyszoo/botw-bettervr-ps5): the groundwork on the PS VR2 that this project studied
+- **John Törnblom** and contributors, for [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk)
+- **Lua.org, PUC-Rio**, for [Lua](https://www.lua.org/)
+
+## License
+
+[GPL-3.0-or-later](LICENSE). Third-party components keep their own licenses, listed in [THIRD_PARTY.md](THIRD_PARTY.md).
+
+Unofficial fan project, not affiliated with or endorsed by Capcom or Sony Interactive Entertainment. Resident Evil is a trademark of Capcom. No game files are included: you need your own copy. Screenshots belong to their respective owners. Use at your own risk.

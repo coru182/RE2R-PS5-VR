@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <errno.h>
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
-#include <sys/sysctl.h>
 #include <sys/types.h>
+#include <sys/socket.h>
+#include <sys/sysctl.h>
 #include <sys/user.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -152,9 +154,16 @@ int plat_mark_vr2(int pid) {
     return attr3 & ATTR3_VR2 ? 1 : -1;
 }
 
+/* Whoever sent this program may have stopped listening. Waiting for them would leave the game without its loader: the report is what counts. */
+void plat_print(const char *line) {
+    char s[640];
+    const int n = snprintf(s, sizeof s, "%s\n", line);
+    const size_t len = n < (int)sizeof s ? (size_t)n : sizeof s - 1;
+    if (send(1, s, len, MSG_DONTWAIT | MSG_NOSIGNAL) < 0 && errno == ENOTSOCK && write(1, s, len) < 0)
+        return;
+}
+
 void plat_system_log(void) {
-    static const char *const words[] = {"VR", "vr", "Hmd", "hmd", "HMD", "ayout", "AvControl", "HEAD", "inematic", "2port"};
-    static const char *const personal[] = {"serId", "eviceId", "essionId", "Ksv", "ccount", "salt"}; /* people share reports */
     static int fd = -2, lines;
     static char line[300];
     static size_t len;
@@ -175,12 +184,7 @@ void plat_system_log(void) {
             }
             line[len] = 0;
             len = 0;
-            bool keep = false;
-            for (size_t w = 0; w < sizeof words / sizeof *words && !keep; w++)
-                keep = strstr(line, words[w]) != NULL;
-            for (size_t w = 0; w < sizeof personal / sizeof *personal && keep; w++)
-                keep = !strstr(line, personal[w]);
-            if (keep && lines < 600) {
+            if (lines < 400 && fit_to_share(line)) {
                 lines++;
                 say("  sys| %s", line);
             }

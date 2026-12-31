@@ -119,7 +119,9 @@ static void inside_view(View *v, const Shot *s) {
 static struct {
     uint32_t n, missed, soon, late, phase[4], gpu_n;
     float spare, least, gpu, gpu_most;
+    uint32_t game, chip, changed, other; /* stutters while the player is inside: with which of the two busy, or after a change */
 } times;
+static float last_gpu[8]; /* microseconds that the GPU needed for each of the last pictures */
 static void times_new(void) {
     memset(&times, 0, sizeof times);
     times.least = 1e6f;
@@ -142,6 +144,7 @@ static void time_gpu(void) { /* as often as possible: from when it gets a pictur
             static float usual;
             times.gpu += took;
             times.gpu_n++;
+            last_gpu[d % 8] = took;
             if (took > times.gpu_most)
                 times.gpu_most = took;
             usual += (took - usual) * 0.05f;
@@ -151,7 +154,7 @@ static void time_gpu(void) { /* as often as possible: from when it gets a pictur
     done = d;
     done_at = t;
 }
-static void time_picture(uint64_t t, uint64_t display) { /* a new one, handed over at t */
+static bool time_picture(uint64_t t, uint64_t display) { /* a new one, handed over at t. False if the one before was seen too long, or not at all */
     static uint64_t before;
     const float gap = (float)(int64_t)(display - before), spare = (float)(int64_t)(display - t);
     uint64_t at;
@@ -168,12 +171,37 @@ static void time_picture(uint64_t t, uint64_t display) { /* a new one, handed ov
         times.late++;
     if (headset_refreshed(&at) && t >= at)
         times.phase[(uint32_t)((float)((t - at) % (uint32_t)refresh_us) * 4 / refresh_us) & 3]++;
+    return !(gap < refresh_us / 2 || gap > picture_us + refresh_us / 2);
+}
+/* What the player may have felt, and why: the game's thread or the GPU took too long, or what is drawn had just changed. */
+static void stutter(uint64_t t, uint32_t picture, uint32_t since) {
+    static uint64_t before;
+    static int told;
+    float chip = 0;
+    const float game = pace_longest();
+    const bool same = t - before < 60000; /* the same one makes several pictures come at the wrong time */
+    before = t;
+    if (same)
+        return;
+    for (int i = 0; i < 8; i++)
+        chip = last_gpu[i] > chip ? last_gpu[i] : chip;
+    if (since < 90)
+        times.changed++;
+    else if (game > picture_us * 1.3f)
+        times.game++;
+    else if (chip > picture_us * 0.95f)
+        times.chip++;
+    else
+        times.other++;
+    if (since >= 90 && told++ < 150)
+        say("  a stutter at picture %d, %d after the last change: the game's thread took %d us, the GPU %d us", (int)picture, (int)since, (int)game, (int)chip);
 }
 static void times_say(void) {
     const float n = times.n ? (float)times.n : 1;
     say("  times: of %d pictures, %d never seen, %d seen again, %d too close; handed over %d us before they are seen, %d at least; at each quarter of a refresh %d %d %d %d; the GPU needs %d us for each, %d at most",
         (int)times.n, (int)times.missed, (int)times.late, (int)times.soon, (int)(times.spare / n), (int)times.least, (int)times.phase[0], (int)times.phase[1], (int)times.phase[2], (int)times.phase[3],
         (int)(times.gpu / (float)(times.gpu_n ? times.gpu_n : 1)), (int)times.gpu_most);
+    say("  stutters inside the game: %d with its thread busy, %d with the GPU busy, %d right after a change, %d of another kind", (int)times.game, (int)times.chip, (int)times.changed, (int)times.other);
     pace_say();
     times_new();
 }
@@ -190,7 +218,7 @@ static bool plain; /* the pictures are read plain, and the game writes them so. 
 static int show(bool slow) {
     const uint64_t start = now();
     uint64_t good = start, told = start, looked = 0, place_at = 0, seen_on = 0;
-    uint32_t last = picture_done(), handed = last, begun_at = last, shown = 0, again = 0, full = 0, failed = 0, tracked = 0, places = 0, inside = 0, before = SHOW_SCREEN;
+    uint32_t last = picture_done(), handed = last, begun_at = last, shown = 0, again = 0, full = 0, failed = 0, tracked = 0, places = 0, inside = 0, before = SHOW_SCREEN, since = 0;
     Pose head = {{0, 0, 0}, {0, 0, 0, 1}};
     bool have_pose = false, worn = false;
     static uint32_t recentred;
@@ -350,7 +378,9 @@ static int show(bool slow) {
         if (last != handed) {
             const uint64_t at = now();
             pace_seen(at);
-            time_picture(at, display);
+            since = how == SHOW_INSIDE ? since + 1 : 0;
+            if (!time_picture(at, display) && worn && how == SHOW_INSIDE)
+                stutter(at, last, since);
             handed = last;
         }
         if (t - told > (t - start < 120000000 ? 10000000u : 60000000u)) {

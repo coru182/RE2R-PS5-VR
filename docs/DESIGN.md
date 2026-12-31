@@ -294,6 +294,52 @@ flashlight has its button. The shots did not go where the gun pointed, and menus
 go where the gun points with seven of its guns, and menus come where the player looks. The rocket launcher shot anywhere, guns came out on their
 side for a second, the flash of some was away from the barrel, and the flashlight went away by itself.
 
+Version 11: guns come out upright, the flash is at the barrel, ammunition from the belt goes in, the knife cuts by swinging it and the
+flashlight stays. The rocket launcher went on shooting at one place, the left hand spun around while a shotgun was pumped, and the
+knife went away in some positions.
+
+## Stage 6: guns by their parts, and a version for everybody
+
+- **What a gun is made of.** Every gun of the game names its joints the same way: `_01` is the slide, the bolt or the pump, `_02` the
+  hammer or the handle of the bolt, `_03` the trigger, `_04` the magazine or the shell. `core/reload.lua` has a table of kinds: with a
+  magazine, with shells and a pump, and those that open.
+- **What moves, and where to**, is in the animations of the gun itself, the ones that play when the character reloads. The first time that a
+  gun is in the hand they are looked at without playing them (`Motion.getMotionInfoByIndex`, `MotionInfo.getAnimationTransform`), a dozen
+  samples each, six joints in each frame: the one in which a part leaves the gun is the one of loading. From it come the
+  way out of the magazine, how far the slide goes, how far a cylinder or a barrel opens, and when each sound of the game is heard. What they do
+  not say comes from the table. It is done once for each gun, and written down before it starts: if the game goes away in the middle of it
+  twice, it is not done again.
+- **The steps** are states of the gun: whether the magazine is in, whether it is open, whether there is something in the chamber. While a step
+  is missing the trigger does nothing and a message says which one, twice at most. The bullets go in with `Gun.executeReload`,
+  when the new magazine is in, so the count is the game's and nothing is lost by taking a magazine out. The parts move after
+  the game has put them where it wants, and go back there before it looks again.
+- **The pump.** The game pumps a shotgun by itself after each shot, with an animation of both arms: that is what made the left hand spin, because its hold
+  was let go and learnt again in the middle of it. That request (`Equipment.requestPumpAction`) now waits for the hand of the player, and
+  goes by itself after a second without one.
+- **What is in the hand.** Version 10 looked at how far a gun is from the wrist and which way it points to know if it is held. The rocket
+  launcher rests on the shoulder, so it was taken as put away. The game says it: a thing that is put away hangs from a joint of the body
+  (`Implement.get_AttachJoint`), and one in the hand hangs from the arm or from below it.
+- **Stutters.** With the pace of version 11, 900 of 900 pictures were in time in every ten seconds of quiet play. The ones that were lost came with a
+  long frame of the game itself: a menu that opens, a change of camera, an explosion. After each of them the clock of the pace started again
+  from that moment, out of step with the headset, took up to half a second to get back, and the game's own clock jumped by a quarter of a frame meanwhile.
+  Now a long frame costs whole refreshes and nothing else: the pace stays where it was, and the difference goes to the game's clock a little
+  at a time. The report says of each stutter what took long, the game's thread or the graphics chip.
+- **Sharper.** The pictures are drawn at 90% of the size that the headset takes. The renderer has two programs to enlarge them: a plain one,
+  and AMD's contrast adaptive sharpening (`CASScaling`), chosen by `RenderConfig.set_SharpnessType`. The second one is now the default, and an option.
+- **What this game cannot do.** PSSR and foveated rendering are built into a game by its makers, with parts of the engine that this version
+  does not have: there is no reference to either in its executable or in its types. What a modern VR game gains with
+  them, this one gets by drawing less when it has to.
+- **Turning at once**, 30 or 45 degrees with each push of the stick, because smooth turning is what makes most people dizzy. The
+  character does not turn: the front of the view does.
+- **The menu** has groups and pages now, and is in the language of the player: the one of the game, until another one is chosen.
+- **A report that can be shared.** Of the console's own log, only lines about the headset and its output go in, and among them none that mentions a
+  user, a number of a device or the TV (`fit_to_share` in `src/loader.c`). The player can mark a moment, and the report of the run before is
+  kept.
+- **The loader never waits for whoever sent it.** Its output goes to the program that sent the payload. If that one stays connected without
+  reading, writing to it stops the loader, and with it the report and the messages: seen once, for almost seven minutes.
+
+Not seen on a console yet: all of this stage.
+
 ## A block of video memory, given back twice
 
 Leaving the way of drawing with all the columns at full size crashed the game once, on the way to the big screen. The function that
@@ -306,19 +352,18 @@ Exit codes: 10 it was shown; 8 the game crashed; 11 the libraries do not see a P
 
 ## Open questions, in order
 
-1. **Whether every gun loads by itself** when the ammunition goes in, how long each one takes, and what their magazines are called: the report
-   says what each gun was at, and the names of its joints.
-2. **Whether the knife cuts** as fast as it should, and only once in each swing.
-3. **What happens when the gun goes through a wall**: the shot would leave from behind it.
-4. **Whether the hands feel right**: the angle of the gun, where the palm is, the elbows, and the skin of the wrists. The report says how
-   each gun and the flashlight are held, and how far the arms and the gun end from where they had to.
+1. **Whether each gun loads by its parts** as it should: which joints a revolver or a grenade launcher opens, how a magazine looks in the hand,
+   and whether a shotgun shoots after the pump. The report says how each gun moves and what was done with it.
+2. **Whether a standard PS5 keeps the pace**, and how small the picture gets there.
+3. **Other firmware.** The record of the process is found by its contents and the libraries by their names, so nothing else is known to depend on it.
+4. **What happens when the gun goes through a wall**: the shot would leave from behind it.
 5. **Whether the character walks** when only its place changes a little in each frame, and what the enemies make of it.
 6. **What is left of the trail** with less blending, and whether the edges are good enough with it.
 7. **Whether the eyes are at the right place** for every character and with every costume, and which other cameras need
    the view from outside.
 8. **What the game does with its own camera**: throws and things to pick up still go by it, and not by the head.
 9. **Who gives a block back twice**, if it happens again.
-10. **Memory** over a whole session with 256 MB less. Some minutes are no trouble.
+10. **Memory** over a whole session with 256 MB less. A quarter of an hour is no trouble.
 
 ## Safety rules
 

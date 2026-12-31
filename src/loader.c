@@ -28,7 +28,8 @@
 #include "text.h"
 
 #define NAME "re2vr"
-#define VERSION "11"
+#define VERSION "0.1.0-alpha"
+#define BUILD "12"
 #define FIRST_FRAMES 60 /* once the game has drawn these, all that is needed from it is in place */
 #ifndef QUIET_S
 #define QUIET_S 60
@@ -52,17 +53,39 @@ void say(const char *f, ...) {
     va_start(a, f);
     vsnprintf(s, sizeof s, f, a);
     va_end(a);
-    puts(s);
-    fflush(stdout);
     if (report) {
         fprintf(report, "%s\n", s);
         fflush(report);
     }
+    plat_print(s);
+}
+/* People share reports. From the system's log only what the headset and the picture say goes in, and nothing that tells who
+ * the player is or what they own: names, accounts, serial numbers, the TV. */
+bool fit_to_share(const char *line) {
+    static const char *const about[] = {"[avcontrol]", "dce-layout", "hmd2", "vrtracker2", "[xfd]"};
+    static const char *const personal[] = {"user", "account", "login", "session", " name", "\"name", "nickname", "displayname", "mail", "token", "device", "serial", "vendor", "product", "model", "monitor", "edid", "ksv", "salt", "telemetry",
+                                           "address", "lensseparation"};
+    char low[300];
+    size_t n = 0;
+    for (; line[n] && n < sizeof low - 1; n++)
+        low[n] = (char)(line[n] >= 'A' && line[n] <= 'Z' ? line[n] + 32 : line[n]);
+    low[n] = 0;
+    bool fit = false;
+    for (size_t i = 0; i < sizeof about / sizeof *about && !fit; i++)
+        fit = strstr(low, about[i]) != NULL;
+    for (size_t i = 0; i < sizeof personal / sizeof *personal && fit; i++)
+        fit = !strstr(low, personal[i]);
+    return fit;
+}
+static void tell(const char *text) { /* the player */
+    char s[600];
+    snprintf(s, sizeof s, NAME " " VERSION ": %s", text);
+    plat_notify(s);
 }
 static int end(int r, const char *text, const char *detail) {
     char s[400];
     say("RESULT %d: %s", r, detail);
-    snprintf(s, sizeof s, NAME " v" VERSION ": %s %s", text, report ? path : "");
+    snprintf(s, sizeof s, NAME " " VERSION ": %s %s", text, report ? path : "");
     plat_notify(s);
     if (report)
         fclose(report);
@@ -315,17 +338,22 @@ static uint64_t find_output(void) {
     return ok ? p : 0;
 }
 
-/* ---- what the player chose in the menu, for the next time: a number that only the scripts understand */
+/* ---- what the player chose in the menu, for the next time: a number that only the scripts understand, except for the language.
+ * A file from before the language was in it is of a version that only had Spanish. */
+static void language(uint64_t kept) {
+    if (kept & 1)
+        spanish = (kept >> 36 & 3) != 1;
+}
 static FILE *kept_file(const char *how) {
     char s[200];
     snprintf(s, sizeof s, "%s/menu.txt", plat_dir());
     return fopen(s, how);
 }
-static uint32_t kept_before(void) {
+static uint64_t kept_before(void) {
     FILE *f = kept_file("r");
-    unsigned v = 0;
+    unsigned long long v = 0;
     if (f) {
-        if (fscanf(f, "%u", &v) != 1)
+        if (fscanf(f, "%llu", &v) != 1)
             v = 0;
         fclose(f);
     }
@@ -334,9 +362,10 @@ static uint32_t kept_before(void) {
 static void keep(const char *number) {
     FILE *f = kept_file("w");
     if (f) {
-        fprintf(f, "%u\n", (unsigned)strtoul(number, NULL, 10));
+        fprintf(f, "%llu\n", strtoull(number, NULL, 10));
         fclose(f);
     }
+    language(strtoull(number, NULL, 10));
 }
 
 /* ---- what the two parts say: rings that only grow */
@@ -371,18 +400,17 @@ static void drain(Log *l, uint32_t to) {
             if (!strncmp(l->line, "@keep ", 6))
                 keep(l->line + 6);
             else if (l->line[0] == '@') { /* for the player */
-                static const struct { const char *what, *text; } known[] = {{"rays", T_RAYS}, {"screen", T_ONLY_SCREEN}, {"headset", T_TURN_ON}, {"slow", T_SLOW}, {"first", T_FIRST}, {"third", T_THIRD}, {"hands", T_HANDS}, {"box", T_BOX}, {"nobox", T_NO_BOX}};
-                static const char *const ways[] = {T_WAYS};
+                const struct { const char *what, *text; } known[] = {{"rays", T_RAYS}, {"screen", T_ONLY_SCREEN}, {"headset", T_TURN_ON}, {"slow", T_SLOW}, {"first", T_FIRST}, {"third", T_THIRD}, {"hands", T_HANDS}, {"box", T_BOX}, {"nobox", T_NO_BOX},
+                    {"eject", T_EJECT}, {"magazine", T_MAGAZINE}, {"slide", T_SLIDE}, {"pump", T_PUMP}, {"shells", T_SHELLS}, {"open", T_OPEN}, {"close", T_CLOSE}, {"marked", T_NOTED}};
+                const char *const ways[] = {T_WAYS};
                 const char *text = l->line + 1;
                 const unsigned way = strncmp(text, "way ", 4) ? 0 : (unsigned)text[4] - '0';
-                char s[600];
                 if (way - 1 < sizeof ways / sizeof *ways)
                     text = ways[way - 1];
                 for (size_t k = 0; k < sizeof known / sizeof *known; k++)
                     if (!strcmp(text, known[k].what))
                         text = known[k].text;
-                snprintf(s, sizeof s, NAME " v" VERSION ": %s", text);
-                plat_notify(s);
+                tell(text);
             }
         }
         l->seen += n;
@@ -437,7 +465,7 @@ static uint64_t clock_rate(void) {
 }
 
 static int wait_for_game(void) {
-    plat_notify(NAME " v" VERSION ": " T_OPEN_NOW);
+    tell(T_OPEN_NOW);
     plat_system_log();
     for (int i = 0; i < 9000 && !(pid = plat_find(TITLE)); i++)
         plat_sleep(20);
@@ -454,7 +482,7 @@ static int wait_for_game(void) {
         return end(1, T_FAILED, "the game could not be marked as a PS VR2 title. Nothing was changed.");
     if (!reserve_memory())
         return end(1, T_OTHER_BUILD, "the game's start is not as analysed");
-    plat_notify(NAME " v" VERSION ": " T_MARKED);
+    tell(T_MARKED);
     return 0;
 }
 
@@ -493,10 +521,10 @@ static int follow(uint64_t mem) {
         if (a.state == C_FAIL && !told) {
             told = true;
             say("the scripts stopped: only the big screen from now on");
-            plat_notify(NAME " v" VERSION ": " T_ONLY_SCREEN);
+            tell(T_ONLY_SCREEN);
         }
         if (shown < 60 && h.vr_frames >= 60)
-            plat_notify(NAME " v" VERSION ": " T_SHOWING);
+            tell(T_SHOWING);
         shown = h.vr_frames;
         if (h.state == S_WANT_VR_SYMBOLS) {
             uint64_t f[N_VR];
@@ -574,9 +602,7 @@ static const char *build(uint8_t *m, uint64_t mem, uint32_t size, uint64_t outpu
     b->f = funcs_found;
     b->link.inside = 1;
     b->link.kept = kept_before();
-#ifdef SPANISH
-    b->link.spanish = 1;
-#endif
+    b->link.spanish = spanish;
     a->magic = A_MAGIC;
     a->stack_top = mem + A_STACK_END - 64;
     a->size = size;
@@ -605,12 +631,16 @@ static bool copy_in(uint64_t mem, const uint8_t *m, uint8_t *check) {
 }
 
 int main(void) {
+    language(kept_before());
     if (plat_find(TITLE)) /* the report, if there is one, can be of the mod that is in there: it is left alone */
         return end(1, T_CLOSE_FIRST, "the game was already open");
     mkdir(plat_dir(), 0777);
     snprintf(path, sizeof path, "%s/" NAME ".txt", plat_dir());
+    char before[sizeof path];
+    snprintf(before, sizeof before, "%s/" NAME "_prev.txt", plat_dir());
+    rename(path, before); /* the one of the last time: whoever starts again after a crash still has it */
     report = fopen(path, "w");
-    say(NAME " " VERSION ", firmware 0x%08x", plat_firmware());
+    say(NAME " " VERSION ", build " BUILD ", firmware 0x%08x", plat_firmware());
     int r = wait_for_game();
     if (r)
         return r;
@@ -696,7 +726,7 @@ int main(void) {
     free(m);
     free(check);
     say("mod at 0x%llx", (unsigned long long)mem);
-    plat_notify(NAME " v" VERSION ": " T_STARTING);
+    tell(T_STARTING);
     if (!set(mem | 1)) {
         unhook(mem);
         return end(3, T_FAILED, "the mod could not be started");
