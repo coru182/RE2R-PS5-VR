@@ -181,12 +181,13 @@ static void real_flashlight(bool ours) {
 /* The gun: its shot, asked for by the game's own call for the ones that hit something, and where it comes out. The gun that the scripts
  * speak of goes by the hand, and any other one as the game says. */
 #define GUN (CAMERA + 0x3200)
+#define FLASH_FROM 0x19a2b49 /* the same, for the light of the shot: it does not count as another one */
 #define NO_MUZZLE_AT (0x8cf5df0 + 0x40) /* what the game gives for a gun without a muzzle, as these are */
 static const float real_muzzle[16] = {0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 7, 8, 9, 1};
 static long real_shots[2];
 static void real_shot(bool ours) {
     typedef float *(*Fire)(float *, void *, void *, uint32_t);
-    const Fire shot = (Fire)(uintptr_t)(addr(G) + FIRE_FROM + 5), fire = (Fire)(uintptr_t)(addr(G) + F_FIRE_AT);
+    const Fire shot = (Fire)(uintptr_t)(addr(G) + FIRE_FROM + 5), flash = (Fire)(uintptr_t)(addr(G) + FLASH_FROM + 5), fire = (Fire)(uintptr_t)(addr(G) + F_FIRE_AT);
     float *(*const muzzle)(float *, void *, void *) = (float *(*)(float *, void *, void *))(uintptr_t)(addr(G) + F_MUZZLE_AT);
     for (int i = 0; i < 6; i++) {
         void *const gun = (void *)(uintptr_t)(GUN + (i & 1 ? 0x200 : 0));
@@ -194,6 +195,7 @@ static void real_shot(bool ours) {
         WRONG((i > 3 ? muzzle(m, real_ctx, gun) : i > 1 || !ours ? fire(m, real_ctx, gun, 4) : shot(m, real_ctx, gun, 4)) == m);
         const bool hand = near(m[12], 1) && near(m[13], 2) && near(m[14], 3) && near(m[8], 0.96) && near(m[9], 0) && near(m[10], 0.28) && near(m[0], 0.28) && near(m[2], -0.96) && near(m[5], 1) && m[3] == 0 && m[15] == 1;
         WRONG(hand ? !(i & 1) : !memcmp(m, real_muzzle, 64));
+        for (int k = 0; ours && i < 2 && k < 3; k++) WRONG(flash(m, real_ctx, gun, 9) == m);
         if (ours && !(i & 1)) real_shots[hand]++;
     }
 }
@@ -284,7 +286,7 @@ static void real_functions(void) {
     real_flashlight(false);
     /* a way into the game's call for a shot, and out after it: sub rsp, 8; jmp to it; add rsp, 8; ret */
     static const uint8_t out_and_in[] = {0x48, 0x83, 0xC4, 8, 0xC3, 0x48, 0x83, 0xEC, 8, 0xEB, (uint8_t)-16};
-    memcpy(G + FIRE_FROM, out_and_in, sizeof out_and_in); memcpy(G + NO_MUZZLE_AT, real_muzzle, 64);
+    memcpy(G + FIRE_FROM, out_and_in, sizeof out_and_in); memcpy(G + FLASH_FROM, out_and_in, sizeof out_and_in); memcpy(G + NO_MUZZLE_AT, real_muzzle, 64);
     for (int i = 0; i < 3; i++) { uint8_t *k = c + i * 0x1000; memcpy(k + 0x10, &v, 8); memcpy(k + 0x30, lens, 8); memcpy(k + 0x38, lens + 2, 4); k[0x40] = 1; memcpy(k + 0x44, lens + 3, 4); }
     /* the drawing keeps its first eight bytes; then it is ours */
     static const uint8_t undo[5] = {0x41, 0x5E, 0x41, 0x5F, 0x5D}; void *draw = (void *)e_draw;
@@ -352,11 +354,6 @@ static void real_game(uint8_t *g, size_t room, const char *dir) {
         memcpy(to + 8, &v, 8); memcpy(to + 0x18, &s, 8);
     }
     real_names();
-#ifdef HOOKS
-    real_functions();
-#else
-    (void)real_functions;
-#endif
 }
 static void real_stages_run(void) {
     for (int i = 0; i < 7; i++) {

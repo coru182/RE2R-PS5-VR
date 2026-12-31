@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* A pretend game and a pretend headset, to run the real loader and module on a PC.
  * MODE: ok | stop | wedge | refused | notvr | nohmd | nomem | missing | stuck | frozen | closes | late | only120 | slow | off |
- *       unplugged | remade | dirty | build | open | picture | inside | hands | asks
+ *       unplugged | remade | dirty | build | open | picture | inside | hands | asks | newer | changed | differs |
+ *       disagrees | used
  * The headset side only accepts the order and the parameters described by the reference projects;
  * anything else is counted as a mistake. It says nothing about what a real console answers.
  * It also plays the viewer: the screen has to be where it was when the head moves, seen by both eyes at
@@ -12,6 +13,9 @@
  * half with the head that it was drawn for.
  * The TV has HDR and 120 Hz, and the game wants both: at 120 Hz it does not get the headset.
  * asks: one of the places where the game asks about the TV is not as analysed.
+ * newer: the game is a build whose engine was not analysed, and everything of it is somewhere else (tests/other.h); of the functions
+ * that the mod can do without, two are others, and one can be in two places. changed: so is the first of the ones that it needs. differs: so is one of the others.
+ * disagrees: two of them say different things of a third one. used: there is something where the mod writes its own.
  * hands: the player has two Sense controllers. The scripts have to get where they are, with the head of the same moment,
  * and the game their buttons, through its own controller. */
 #define _GNU_SOURCE
@@ -26,13 +30,17 @@
 #include <unistd.h>
 
 #include "game.h"
+#include "other.h"
 #include "plat.h"
 #include "real.h"
 #include "shared.h"
 
 #define IS(m) (!strcmp(mode, m))
 static uint8_t *g;
+static Where its; /* where things are in it */
 static const char *mode = "ok";
+#define NEWER (IS("newer") || IS("changed") || IS("differs") || IS("disagrees") || IS("used"))
+#define HANDS (IS("hands") || IS("newer"))
 static volatile int mistakes, opened, closed_game;
 static uint64_t first_frame, first_seen; /* when the game drew the first one, and when there was one in the headset */
 static volatile unsigned long calls;
@@ -103,11 +111,12 @@ static void make_pictures(void) {
 }
 /* The TV: what the game finds out about it at its start and in each frame, by the numbers of its own code. */
 enum { TV = 0x4e710200, TV_USUAL = 1, TV_120HZ = 15 };
-static const struct { uint64_t at; uint32_t is; } tv_question[N_TV_QUESTIONS] = TV_QUESTIONS;
+static const uint32_t tv_compares[N_TV_QUESTIONS] = TV_COMPARES;
 static bool tv_hdr, tv_quiet; static volatile int tv_now = TV_USUAL;
-static bool tv_yes(uint64_t at, uint8_t answer) { return g[at + 2] == answer; }
+static bool tv_yes(int i, uint8_t answer) { return g[its.tv[i] + 2] == answer; }
+static uint8_t ask_is[5]; /* the call with which it asks how much memory there is */
 static bool tv_restored(void) { /* the game asks as before */
-    for (int i = 0; i < N_TV_QUESTIONS; i++) if (memcmp(g + tv_question[i].at, &tv_question[i].is, 3) && !(IS("asks") && i == 4)) return false;
+    for (int i = 0; i < N_TV_QUESTIONS; i++) if (memcmp(g + its.tv[i], &tv_compares[i], 3) && !(IS("asks") && i == 4)) return false;
     return true;
 }
 static int v_status(int h, void *s) { const uint32_t is[4] = {2, 2, tv_now == TV_USUAL ? 3 : 13}; CHECK(h == TV); memset(s, 0, 48); memcpy(s, is, sizeof is); return 0; }
@@ -116,7 +125,7 @@ static void make_output(void) {
     memcpy(renderer + 0x2448, &config, 8);
     output = calloc(1, O_BYTES);
     label = calloc(1, 8);
-    memcpy(g + RENDERER_AT, &renderer, 8); memcpy(renderer + 8, &views, 8); memcpy(views + 0x28, &output, 8);
+    memcpy(g + its.renderer, &renderer, 8); memcpy(renderer + 8, &views, 8); memcpy(views + 0x28, &output, 8);
     put32(O_WIDTH, PW); put32(O_HEIGHT, PH); put32(O_VIDEO, TV); memcpy(output + O_DONE, &label, 8); output[O_SYNC] = 1; output[O_HDR] = tv_hdr;
     /* what the game's own code writes for its picture */
     static const uint32_t value[16] = {0, 0, 0x10008824, 0, 0x00080208, [14] = 0x03bfc86f, [15] = 0x4506c000};
@@ -127,7 +136,7 @@ static void make_output(void) {
 static Shot drawn[N_SHOTS]; /* what was said of each picture */
 static volatile int hidden_left = 12;
 static Link *link_now(void) {
-    uint64_t m; memcpy(&m, g + SLOT_AT, 8);
+    uint64_t m; memcpy(&m, g + its.tdb + SLOT_IN_TDB, 8);
     return m > 16 && m & 1 ? &((Block *)(uintptr_t)((m & ~0x3fffull) + A_VR))->link : NULL;
 }
 static bool said_now(void) { const Link *k = link_now(); uint32_t n; memcpy(&n, output + O_NEXT, 4); return k && k->shot[n % N_SHOTS].frame == n; }
@@ -426,12 +435,12 @@ static uint32_t inside_buttons(uint64_t t) {
 }
 static int p_handle(int u, int t, int i) {
     static int early;
-    if (IS("hands") && t == 3) { CHECK(u == 0x1234 && !i); sense[0].open = 1; return LEFT_PAD; }
+    if (HANDS && t == 3) { CHECK(u == 0x1234 && !i); sense[0].open = 1; return LEFT_PAD; }
     CHECK(u == 0x1234 && !t && !i); return early++ ? 0x55 : -1;
 }
 static int p_open(int u, int t, int i, const void *p) {
     CHECK(u == 0x1234 && (t == 3 || t == 4) && !i && !p && !sense[t - 3].open);
-    if (!IS("hands")) return (int)0x80920007;
+    if (!HANDS) return (int)0x80920007;
     if (t == 3) return (int)0x80920004; /* something else had it open */
     sense[1].open = 1; return RIGHT_PAD;
 }
@@ -544,7 +553,7 @@ static int p_read(int h, void *d) {
     CHECK(h == 0x55);
     const uint64_t t = f_time(); uint32_t b = 0;
     memset(d, 0, 0x78); memset((uint8_t *)d + 4, 128, 4); ((uint8_t *)d)[0x4c] = 1;
-    if (IS("hands")) {
+    if (HANDS) {
         const int own = steps[step_now < N_STEPS ? step_now : 0].own;
         if (own == 1) memset(d, 0, 0x78);
         if (own == 2) { static const uint8_t v[10] = {0, 0x10, 0, 0, 150, 100, 255, 128, 90, 0}; memcpy(d, v, 10); }
@@ -559,12 +568,11 @@ static int p_read(int h, void *d) {
     memcpy(d, &b, 4); return 0;
 }
 static int p_effect(int h, uint32_t *s) { CHECK(h == 0x55); s[0] = 1; s[1] = 3; return 0; } /* nobody touches it: both wait */
-static const uint64_t import_at[N_PAD] = PAD_IMPORTS;
 /* The game reads its controller, once per frame, the way its own code does. */
 static void hands_frame(void) {
     static uint32_t ever; static int said, lost; static uint32_t taps, lamps;
     uint8_t info[0x1c], d[0x78]; int (*info_of)(int, void *), (*read)(int, void *), (*effect)(int, uint32_t *); uint32_t real[2];
-    memcpy(&read, g + import_at[0], 8); memcpy(&info_of, g + import_at[1], 8); memcpy(&effect, g + import_at[2], 8);
+    memcpy(&read, g + its.pad[0], 8); memcpy(&info_of, g + its.pad[1], 8); memcpy(&effect, g + its.pad[2], 8);
     Link *k = link_now(); const uint64_t t = f_time();
     memset(info, 0xee, sizeof info); memset(d, 0xee, sizeof d);
     info_of(0x55, info); if (info[0xc]) { CHECK(!read(0x55, d)); CHECK(d[0x4c] && info[5] == 7); }
@@ -609,7 +617,13 @@ static void hands_frame(void) {
     if (step_now == N_STEPS) {
         CHECK(lost > 5 && lost < 60 && sense[1].shakes == 2 && !sense[1].shaking && k->hands == 1);
         printf("SIM the Sense controllers did all their steps\n");
-        uint64_t m; memcpy(&m, g + SLOT_AT, 8); ((Block *)(uintptr_t)((m & ~0x3fffull) + A_VR))->stop = 1;
+        uint64_t m; memcpy(&m, g + its.tdb + SLOT_IN_TDB, 8); ((Block *)(uintptr_t)((m & ~0x3fffull) + A_VR))->stop = 1;
+        if (NEWER) { /* what the core has been told */
+            Where told = ((const Arena *)(uintptr_t)(m & ~0x3fffull))->its, is = its;
+            is.mirror = is.give_back = is.indices_kind = 0;
+            for (int i = 0; i < N_PAD; i++) is.pad[i] -= 0x40; /* that is found when the controllers come */
+            CHECK(!memcmp(&told, &is, sizeof is));
+        }
         step_now++;
     }
 }
@@ -637,15 +651,21 @@ static void limits(uint64_t start) {
 static void *loop(void *x) {
     (void)x;
     /* the renderer's start: asks how much is free, through the real call, and takes it */
-    int64_t at; uint64_t n = 0;
+    int64_t at; uint64_t n = 0; int32_t to;
     if (!IS("late")) usleep(300000);
-    ((int (*)(int64_t, int64_t, uint64_t, int64_t *, uint64_t *))(void *)(g + 0x2b6d2d1))(0, 1ll << 40, 0, &at, &n);
+    memcpy(&to, g + its.ask + 1, 4);
+    ((int (*)(int64_t, int64_t, uint64_t, int64_t *, uint64_t *))(void *)(g + its.ask + 5 + to))(0, 1ll << 40, 0, &at, &n);
     taken = n;
-    tv_hdr = tv_yes(0x2b6d357, 2) || tv_yes(0x2b6c3fa, 2) || tv_yes(0x2b6fb96, 2);
+    tv_hdr = tv_yes(0, 2) || tv_yes(1, 2) || tv_yes(2, 2);
     usleep(IS("late") ? 0 : 500000);
+#ifdef HOOKS
+    real_functions(); /* the loader has already seen the ones of the game */
+#else
+    (void)real_functions;
+#endif
     make_output(); /* some time later */
     first_frame = f_time();
-    double (*f)(long, long, long, long, long, long, double, double) = (void *)(g + UPDATE_AT);
+    double (*f)(long, long, long, long, long, long, double, double) = (void *)(g + its.update);
     const long c = G ? (long)(uintptr_t)real_ctx : 1;
     for (long i = 1;; i++) {
         const uint64_t start = f_time();
@@ -658,14 +678,14 @@ static void *loop(void *x) {
         if (G) real_stages_run();
         CHECK(!real_bad);
         calls++;
-        if (IS("hands")) hands_frame();
-        if (!tv_quiet && (tv_yes(0x2b6d388, 1) || tv_yes(0x2b6c44c, 1) || tv_yes(0x2b6fa80, 1)) && !H.vr && H.starts == 0) tv_now = TV_120HZ;
+        if (HANDS) hands_frame();
+        if (!tv_quiet && (tv_yes(3, 1) || tv_yes(4, 1) || tv_yes(5, 1)) && !H.vr && H.starts == 0) tv_now = TV_120HZ;
         if (H.submitted > 250 && !room) room = 1; /* the system finds itself elsewhere */
         if (IS("closes") && H.vr) closed_game = 1;
         if (IS("ok") && H.submitted > 900) closed_game = 1;
         if ((IS("wedge") || IS("only120") || IS("off") || IS("unplugged") || IS("asks")) && H.submitted > 700) closed_game = 1;
         if (IS("stop") && H.submitted > 200 && own_fps > 50) put_number(APP_MAX_FPS, own_fps = 30); /* the game changes its own limit */
-        if (IS("stop") && H.submitted > 700) { uint64_t m; memcpy(&m, g + SLOT_AT, 8); ((Block *)(uintptr_t)((m & ~0x3fffull) + A_VR))->stop = 1; }
+        if (IS("stop") && H.submitted > 700) { uint64_t m; memcpy(&m, g + its.tdb + SLOT_IN_TDB, 8); ((Block *)(uintptr_t)((m & ~0x3fffull) + A_VR))->stop = 1; }
         if (IS("remade") && H.submitted > 200 && H.starts == 1 && pictures[0] == held[0]) make_pictures();
         if (IS("remade") && H.since > 600 && H.starts == 2) closed_game = 1;
         if (IS("slow") && H.submitted > 200) link_now()->slow = 1; /* the scripts have seen that it is not enough */
@@ -682,22 +702,26 @@ static void *loop(void *x) {
 static void start_game(void) {
     g = mmap(NULL, 0xC400000, 7, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (getenv("GAME")) real_game(g, 0xC400000, getenv("GAME"));
-    uint32_t h[5] = {0x424454, 70, 0, 80165u + IS("build"), 536133};
-    uint64_t tab = 0x100, f = (uint64_t)(uintptr_t)(g + UPDATE_AT), go = (uint64_t)(uintptr_t)body;
-    if (!G) { memcpy(g + TDB_AT, h, sizeof h); memcpy(g + TDB_AT + 0x70, &tab, 8); memcpy(g + TDB_AT + tab + 140325 * 16 + 8, &f, 8); }
+    its = BUILDS[NEWER];
+    if (NEWER) CHECK(other_engine(g, &its, IS("newer") ? 1u << P_INDICES | 1u << P_MIRROR : IS("changed") ? 1u << P_RENDERER : IS("differs") ? 1u << P_SCENE | 1u << P_NEW_HDR : 0, IS("newer") ? 1u << P_GIVE_BACK : 0, IS("disagrees")));
+    if (IS("used")) g[its.rooms[0][1] - 1] = 1;
+    uint32_t h[5] = {0x424454, 70, 0, its.types + IS("build"), its.methods};
+    uint64_t tab = 0x100, f = (uint64_t)(uintptr_t)(g + its.update), go = (uint64_t)(uintptr_t)body;
+    if (!G) { memcpy(g + its.tdb, h, sizeof h); memcpy(g + its.tdb + 0x70, &tab, 8); memcpy(g + its.tdb + tab + 140325 * 16 + 8, &f, 8); }
     uint8_t code[] = {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56, 0x48,0xB8,0,0,0,0,0,0,0,0, 0xFF,0xD0, 0x41,0x5E,0x41,0x5F,0x5D,0xC3};
-    memcpy(code + 10, &go, 8); memcpy(g + UPDATE_AT, code, sizeof code);
-    static const uint8_t ask[] = {0x50, 0xE8, 0x29, 0x89, 0xEA, 0x02, 0x59, 0xC3};
-    memcpy(g + 0x2b6d2d1, ask, sizeof ask);
-    for (int i = 0; !G && i < N_TV_QUESTIONS; i++) memcpy(g + tv_question[i].at, &tv_question[i].is, 3);
-    if (IS("asks")) g[tv_question[4].at] ^= 1;
+    memcpy(code + 10, &go, 8); memcpy(g + its.update, code, sizeof code);
+    static const uint8_t ask[] = {0xE8, 0x29, 0x89, 0xEA, 0x02};
+    if (!NEWER) memcpy(g + its.ask, ask, sizeof ask);
+    memcpy(ask_is, g + its.ask, 5);
+    for (int i = 0; !G && i < N_TV_QUESTIONS; i++) memcpy(g + its.tv[i], &tv_compares[i], 3);
+    if (IS("asks")) g[its.tv[4]] ^= 1;
     uint8_t import[12] = {0x48, 0xB8, [10] = 0xFF, [11] = 0xE0}; void *to = f_avail;
-    memcpy(import + 2, &to, 8); memcpy(g + 0x5a15c00, import, 12);
+    memcpy(import + 2, &to, 8); memcpy(g + its.ask_fn, import, 12);
     void *const pad[N_PAD] = {(void *)p_read, (void *)p_info, (void *)p_effect};
-    for (int i = 0; i < N_PAD; i++) memcpy(g + import_at[i], &pad[i], 8);
-    if (IS("dirty")) g[SLOT_AT] = 9;
-    if (G) memcpy(&app, g + G_APP_AT, 8);
-    else { app = calloc(1, 0x1000); memcpy(g + G_APP_AT, &app, 8); }
+    for (int i = 0; i < N_PAD; i++) memcpy(g + its.pad[i], &pad[i], 8);
+    if (IS("dirty")) g[its.tdb + SLOT_IN_TDB] = 9;
+    if (G) memcpy(&app, g + its.app, 8);
+    else { app = calloc(1, 0x1000); memcpy(g + its.app, &app, 8); }
     put_number(APP_SPEED, 1); put_number(APP_BASE_FPS, 60); put_number(APP_MAX_FPS, own_fps);
     pthread_t p; pthread_create(&p, NULL, loop, NULL);
 }
@@ -710,7 +734,11 @@ int plat_find(const char *t) {
 }
 uint64_t plat_base(int pid) { (void)pid; return (uint64_t)(uintptr_t)g; }
 bool plat_read(int pid, uint64_t at, void *to, size_t n) { (void)pid; memcpy(to, (void *)(uintptr_t)at, n); return true; }
-bool plat_peek(int pid, uint64_t at, void *to, size_t n) { return plat_read(pid, at, to, n); }
+bool plat_peek(int pid, uint64_t at, void *to, size_t n) {
+    static int asked;
+    if (NEWER && (asked++ < 3 || (asked > 30 && asked < 36))) return false; /* not in memory yet */
+    return plat_read(pid, at, to, n);
+}
 bool plat_write(int pid, uint64_t at, const void *from, size_t n) { (void)pid; if (n == 8 && !(at & 7)) __atomic_store_n((uint64_t *)(uintptr_t)at, *(const uint64_t *)from, __ATOMIC_SEQ_CST); else memcpy((void *)(uintptr_t)at, from, n); return true; }
 bool plat_exec(int pid, uint64_t at, size_t n) { (void)pid; return !mprotect((void *)(uintptr_t)at, n, 7); }
 uint64_t plat_sym(int pid, const char *lib, const char *name) {
@@ -750,6 +778,6 @@ __attribute__((destructor)) static void summary(void) {
     if (app) printf("SIM the game's limits: %s\n", number(APP_MAX_FPS) == own_fps && output && output[O_SYNC] ? "its own" : "the mod's");
     if (insides) { const Link *k = link_now(); printf("SIM inside %d, hidden %d, centred %u times, the screen to the eyes %d times, head foreseen within %.2f degrees, %.2f at most\n", insides, hiddens, k ? k->centre : 0, to_the_eyes, error_sum / (insides > 60 ? insides - 60 : 1), error_max); }
     if (real_calls) printf("SIM functions called %ld times, interfaces drawn %ld %ld %ld, blocks given back twice %ld, the controller quiet %ld times and not %ld, the flashlight on %ld times and not %ld, shots by the hand %ld, and not %ld\nSIM blows of the scripts %ld, and not %ld\n", real_calls, real_drawn[0], real_drawn[1], real_drawn[2], real_again, real_quiet[0], real_quiet[1], real_lit[1], real_lit[0], real_shots[1], real_shots[0], real_blows[1], real_blows[0]);
-    printf("SIM mistakes %d, game alive %d, code restored %d, direct memory left %lld, headset off %d\n", mistakes, calls > c, g && !memcmp(g + UPDATE_AT, head, 8) && !memcmp(g + import_at[0], pad, 16) && real_restored() && tv_restored() && g[0x2b6d2d3] == 0x29 && g[0x2b6d2d5] == 0xEA, (long long)given,
+    printf("SIM mistakes %d, game alive %d, code restored %d, direct memory left %lld, headset off %d\n", mistakes, calls > c, g && !memcmp(g + its.update, head, 8) && !memcmp(g + its.pad[0], pad, 16) && real_restored() && tv_restored() && !memcmp(g + its.ask, ask_is, 5) && other_restored(g), (long long)given,
            !(H.hmd2 | H.hmd | H.tracker | H.device | H.reproj | H.vr | H.port | H.buffers));
 }

@@ -76,7 +76,7 @@ void pace_wait(void) {
     static uint8_t sync;
     static double due;
     uint64_t where;
-    memcpy(&where, address(B->exe + G_APP_AT), 8);
+    memcpy(&where, address(B->app), 8);
     uint8_t *const app = address(where), *const tv = address(B->output);
     const float us = every;
     const uint64_t t = now(), last = news;

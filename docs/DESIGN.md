@@ -2,7 +2,8 @@
 
 ## Target
 
-PS5 Pro, firmware 14.23, RE2 `PPSA04288`. RE2 is a native PS5 title, so the PS VR2 libraries can run in its process
+PS5 Pro, firmware 14.23, RE2 `PPSA04288`, in the build with 80165 types: every address here is of that one, and [another build](#another-build-of-the-game)
+has them somewhere else. RE2 is a native PS5 title, so the PS VR2 libraries can run in its process
 without the PS4 compatibility layer AstroBotVR2 needs.
 
 ## What other projects established (firmware 13.60 and earlier)
@@ -487,6 +488,30 @@ function is taken over: a block that is not in the table is left out, and the re
 Exit codes: 10 it was shown; 8 the game crashed; 11 the libraries do not see a PS VR2 title; 12 output refused; 13 headset not opened;
 14 another step failed; 15 no memory; 16 the game's picture is not as analysed (nothing touched).
 
+## Another build of the game
+
+Version 01.000.003 has 80240 types, and there was no copy of it to analyse. The addresses that a script core needs were contributed to
+[RE2R-PS5-COOP](https://github.com/coru182/re2r-ps5-coop/issues/1) and work there. The VR needs some 25 more, nearly all of them of the engine.
+
+- **The engine is the same one, somewhere else.** Each function of it that is known in both builds is `0x648d0` bytes further on, and the end
+  of the code `0x65710`. So every other one has to be between those two distances, or close.
+- **What is looked for.** `src/look.h` looks there for fourteen functions, and `src/engine.h` says what they are like in the build that was
+  analysed: a number for every 256 bytes, without the addresses that are in the code. A function has to give all of its numbers, from its start to its end,
+  and in one place only. In the build that was analysed no other place of the code gives even the first number of any of them.
+- **What they say.** Their addresses tell where data is: the renderer, the table with the functions of the system, both kinds of buffer. When
+  several of them name the same place they have to agree, with each other and with what was known already.
+- **The game's own functions**, the ones of the controller, the flashlight and the shots, are found by their names in the type database once
+  the scripts start.
+- **Without the start of the renderer, the end of a frame, the projection, the interfaces or the scene the mod does not start.** The game goes on
+  as it was, and the report says which one is not there, what is most like it and up to where. The others are for one thing each, which then
+  stays as the game has it: HDR and 120 Hz, the mirrors, the block that is given back twice, the glass of a sight.
+- **The space after the code** where the mod writes has to be empty.
+- **What is read of the code** is what is around those places, in the way that the loader already reads the start of each function that it takes over.
+
+With 80165 types nothing is looked for: the addresses are the ones of always. The test with the game's own code also runs with nothing
+known beforehand, and all of it is found where it was known to be. The simulator plays a build whose engine is made up, with bytes that give the
+same numbers, moved, with parts that are missing, changed or that do not agree. **Not yet tried on a console.**
+
 ## Open questions, in order
 
 1. **Whether each gun loads by its parts** as it should: which joints a revolver or a grenade launcher opens, and how each kind of magazine looks in
@@ -506,7 +531,7 @@ Exit codes: 10 it was shown; 8 the game crashed; 11 the libraries do not see a P
 ## Safety rules
 
 - Copying the code of an encrypted game from memory has hung a console on this firmware. Probes read data and kernel
-  records only, never code.
+  records only, never code, and the loader reads no more of it than it needs to know what it is about to change.
 - Check the original bytes before every write, and stop when they differ.
 - Back up the system's app database before any change to it.
 - VIVR saw consoles go down after restoring the output service's code as the game closed. A patched service stays

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* Where things are in RE2 PPSA04288, the build with 80165 types. Offsets from the executable's base,
- * found by static analysis; docs/DESIGN.md says how each one is used. */
+/* Where things are in RE2 PPSA04288, the build with 80165 types, and what they are like. Offsets from the executable's base,
+ * found by static analysis; docs/DESIGN.md says how each one is used. The mod goes by src/builds.h, which has the other builds too:
+ * only that file and the tests use the names of places that are here. */
 #ifndef GAME_H
 #define GAME_H
 
@@ -8,7 +9,8 @@
 #define TDB_AT 0x6f75be0ull
 #define N_TYPES 80165u
 #define N_METHODS 536133u
-#define SLOT_AT (TDB_AT + 0xE8) /* eight unused bytes */
+#define SLOT_IN_TDB 0xE8        /* eight unused bytes */
+#define SLOT_AT (TDB_AT + SLOT_IN_TDB)
 #define CAVE_AT 0x5a18400ull    /* free space after the code */
 #define CAVE_ROOM 0x100
 #define UPDATE_AT 0x9cab80ull   /* InputSystem:update, once per frame */
@@ -27,8 +29,8 @@
 
 /* What the game asks the console about the TV: whether it shows HDR, which is so if the answer is 2, and whether it takes 120 Hz, which
  * is 1. Each comparison with the answer, by its last three bytes: the last one of them is that number. */
-#define TV_QUESTIONS {{0x2b6d357ull, 0x02f183}, {0x2b6c3faull, 0x02f183}, {0x2b6fb96ull, 0x028c7d}, \
-                      {0x2b6d388ull, 0x01f883}, {0x2b6c44cull, 0x01f883}, {0x2b6fa80ull, 0x01f883}}
+#define TV_QUESTIONS {0x2b6d357ull, 0x2b6c3faull, 0x2b6fb96ull, 0x2b6d388ull, 0x2b6c44cull, 0x2b6fa80ull}
+#define TV_COMPARES {0x02f183, 0x02f183, 0x028c7d, 0x01f883, 0x01f883, 0x01f883}
 enum { N_TV_QUESTIONS = 6, TV_NO_ANSWER = 0x7f }; /* and one that the console never gives */
 
 /* The TV output: *(*(*(exe + RENDERER_AT) + 8) + 0x28) is an object with these fields. */
@@ -112,7 +114,8 @@ enum {
 /* What the game takes from the controller, once per frame: app.ropeway.InputUnit.update (context, unit). */
 #define F_INPUT_AT 0xad7280ull
 enum {
-    UNIT_PAD = 0x88,      /* its via.hid.GamePadDevice. In it, bits of buttons: */
+    UNIT_PAD = 0x88,      /* its via.hid.GamePadDevice */
+    UNIT_DEVICE = 0x38,   /* the same, as the type database counts it: "<Device>k__BackingField". In it, bits of buttons: */
     PAD_HELD = 0xd0,
     PAD_PRESSED = 0xd8,
     PAD_RELEASED = 0xdc,
@@ -121,7 +124,8 @@ enum {
     PAD_END = 0x1e8,
 };
 /* Where the game keeps the addresses of three functions of libScePad: scePadReadState, scePadGetControllerInformation and
- * scePadGetTriggerEffectState. */
+ * scePadGetTriggerEffectState. The one of the stack's guard is in the same table, and most functions use it. */
+#define GUARD_AT 0x678ec60ull
 #define PAD_IMPORTS {0x6790110ull, 0x6790118ull, 0x6790158ull}
 enum { N_PAD = 3 };
 /* Whether it is so dark where a character is that it wants its flashlight: SurvivorCondition.get_InLightArea (context, condition). */
@@ -132,6 +136,7 @@ enum { N_PAD = 3 };
 #define F_FIRE_AT 0x19a2e00ull
 #define F_MUZZLE_AT 0x40f0b0ull
 #define FIRE_FROM 0x19a292full /* where the first one returns to when it is for the bullet itself, in Gun.executeFire */
+#define FIRE_ROOM 0x880           /* and how long that one is. Further on it asks again, for the flash */
 enum {
     GUI_OBJECT = 0x10,    /* via.gui.GUI: its GameObject */
     GUI_TARGET = 0x40,    /* the texture it is drawn on, if any */

@@ -9,6 +9,7 @@
 #define SHARED_H
 #include <stddef.h>
 #include <stdint.h>
+#include "builds.h"
 
 enum {
     A_STACK_END = 0x50000,
@@ -54,6 +55,7 @@ typedef struct {
     volatile uint64_t heap_used, heap_peak;
     volatile uint64_t cyc_sum, cyc_max, cyc_n;             /* what the scripts take per frame */
     volatile uint64_t frame_cyc;
+    Where its;                                             /* in the build that is running */
 } Arena;
 
 /* ---- between the script core and the headset's module */
@@ -202,7 +204,7 @@ typedef struct {
     volatile uint32_t state, result, code, log_len, game_frames, vr_frames;
     volatile uint32_t alive; /* moves while the module's thread does */
     volatile uint32_t stop;
-    uint64_t exe, output;    /* the executable's base and its TV output object, checked by the loader */
+    uint64_t app, output;    /* where the game keeps its application, and its TV output object, checked by the loader */
     /* Once there is a Sense controller, three functions of the module: from then on the game calls them instead of the system's
      * scePadReadState, scePadGetControllerInformation and scePadGetTriggerEffectState. The last one can be missing. */
     volatile uint64_t give[3];

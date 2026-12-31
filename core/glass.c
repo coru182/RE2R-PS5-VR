@@ -70,6 +70,7 @@ static void say(Said *s, const char *line) {
 
 /* ---- the model */
 static uint64_t base; /* of the game's code */
+static const Where *its;
 static const uint8_t *inside(const Model *m, const uint8_t *p, size_t n) { /* the n bytes to where the file says there */
     const uint64_t to = u64(p), from = (uintptr_t)m->file;
     return to >= from && n <= m->size && to - from <= m->size - n ? at(to) : NULL;
@@ -86,7 +87,7 @@ static const uint8_t *buffer(const uint8_t *res, uint32_t which, uint64_t kind, 
 static const char *open_model(uint64_t mesh, Model *m) { /* why not, or NULL */
     uint32_t vertices, indices;
     const uint64_t res = good(mesh) ? u64(at(mesh + MESH_MODEL)) : 0;
-    if (!good(res) || u64(at(res)) - base > CODE_END + (64u << 20))
+    if (!good(res) || u64(at(res)) - base > its->code_end + (64u << 20))
         return "it has no model";
     const uint8_t *const r = at(res);
     if (!good(u64(r + MODEL_FILE)))
@@ -99,8 +100,8 @@ static const char *open_model(uint64_t mesh, Model *m) { /* why not, or NULL */
     m->size = u64(m->file + FILE_END);
     if (m->size < 0x100 || m->size > 64u << 20 || !(m->main = inside(m, m->file + FILE_MAIN, 0x40)))
         return "the file of its model is not as expected";
-    m->vertices = (uint8_t *)(uintptr_t)buffer(r, MODEL_VERTICES, VERTICES_KIND, &vertices);
-    m->indices = (uint8_t *)(uintptr_t)buffer(r, MODEL_INDICES, INDICES_KIND, &indices);
+    m->vertices = (uint8_t *)(uintptr_t)buffer(r, MODEL_VERTICES, its->vertices_kind, &vertices);
+    m->indices = (uint8_t *)(uintptr_t)buffer(r, MODEL_INDICES, its->indices_kind, &indices);
     if (!m->vertices || !m->indices)
         return "its triangles are not where they should be";
     m->wide = m->main[MAIN_WIDE] ? 4 : 2;
@@ -549,8 +550,9 @@ static int l_glass_back(lua_State *L) { /* (what was taken out, the via.render.M
     lua_pushinteger(L, n);
     return 1;
 }
-void glass_open(lua_State *L, uint64_t code) {
-    base = code;
+void glass_open(lua_State *L, const Arena *a) {
+    base = a->base;
+    its = &a->its;
     luaL_newmetatable(L, T_KEPT);
     lua_pop(L, 1);
     static const luaL_Reg f[] = {{"glass", l_glass}, {"no_glass", l_no_glass}, {"glass_back", l_glass_back}, {NULL, NULL}};

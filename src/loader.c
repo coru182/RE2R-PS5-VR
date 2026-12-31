@@ -21,8 +21,9 @@
 #include <time.h>
 
 #include "bridge.h"
-#include "game.h"
+#include "builds.h"
 #include "image.h"
+#include "look.h"
 #include "plat.h"
 #include "relocate.h"
 #include "shared.h"
@@ -36,7 +37,6 @@
 #endif
 
 #define RESERVE (256u << 20)
-static const uint8_t ASK_CODE[5] = {0xE8, 0x29, 0x89, 0xEA, 0x02};
 static const uint8_t UPDATE_HEAD[8] = {0x55, 0x48, 0x89, 0xE5, 0x41, 0x57, 0x41, 0x56};
 
 _Static_assert(BRIDGE_PAGES * 4096 == A_HEAP, "bridge.h");
@@ -47,6 +47,7 @@ static char path[200];
 static int pid;
 static bool quiet; /* the player does not want to be told how it goes, see chosen() */
 static uint64_t base, slot;
+static Where its; /* where things are in the build that is running */
 
 void say(const char *f, ...) {
     char s[600];
@@ -102,16 +103,25 @@ static int end(int r, const char *text, const char *detail) {
     return r;
 }
 
+/* Which build it is, by its type database: 1 if it is known, 0 if it is another one, -1 if it is not in memory yet. */
+static int recognise(void) {
+    for (int i = 0; i < N_BUILDS; i++) {
+        uint32_t h[5];
+        if (!plat_read(pid, base + BUILDS[i].tdb, h, sizeof h) || memcmp(h, "TDB", 4))
+            continue;
+        if (its.types != BUILDS[i].types) /* what has been found of it stays */
+            its = BUILDS[i];
+        return h[1] == 70 && h[3] == its.types && h[4] == its.methods;
+    }
+    return -1;
+}
 static bool same_game(void) {
-    uint32_t h[5];
     uint64_t table, fn;
-    if (!plat_read(pid, base + TDB_AT, h, sizeof h) || memcmp(h, "TDB", 4) || h[1] != 70 || h[3] != N_TYPES || h[4] != N_METHODS)
-        return false;
-    if (!plat_read(pid, base + TDB_AT + 0x70, &table, 8))
+    if (recognise() != 1 || !plat_read(pid, base + its.tdb + 0x70, &table, 8))
         return false;
     if (table < base)
-        table += base + TDB_AT;
-    return plat_read(pid, table + UPDATE_ID * 16ull + 8, &fn, 8) && fn == base + UPDATE_AT;
+        table += base + its.tdb;
+    return plat_read(pid, table + UPDATE_ID * 16ull + 8, &fn, 8) && fn == base + its.update;
 }
 
 static void rel32(uint8_t *at, uint64_t next, uint64_t to) {
@@ -123,51 +133,76 @@ static void rel32(uint8_t *at, uint64_t next, uint64_t to) {
  * same: what counts is what this game does with them, and it does nothing when its questions about the TV are compared with an
  * answer that never comes. They go back as they were when the mod ends before the game. */
 static void plain_tv(bool plain) {
-    static const struct { uint64_t at; uint32_t was; } question[N_TV_QUESTIONS] = TV_QUESTIONS;
+    static const uint32_t was[N_TV_QUESTIONS] = TV_COMPARES;
     static bool changed;
     bool ok = true;
     if (plain == changed)
         return;
     for (int i = 0; plain && i < N_TV_QUESTIONS; i++) {
         uint32_t is = 0;
-        if (!plat_peek(pid, base + question[i].at, &is, 3) || is != question[i].was) {
-            say("the TV: question %d of the game about it is 0x%x, not 0x%x, left alone: HDR and 120 Hz stay as the console has them", i, is, question[i].was);
+        if (!its.tv[i]) {
+            say("the TV: question %d of the game about it was not found, left alone: HDR and 120 Hz stay as the console has them", i);
+            return;
+        }
+        if (!plat_peek(pid, base + its.tv[i], &is, 3) || is != was[i]) {
+            say("the TV: question %d of the game about it is 0x%x, not 0x%x, left alone: HDR and 120 Hz stay as the console has them", i, is, was[i]);
             return;
         }
     }
     for (int i = 0; i < N_TV_QUESTIONS; i++) {
-        const uint8_t answer = plain ? TV_NO_ANSWER : (uint8_t)(question[i].was >> 16);
-        ok = plat_write(pid, base + question[i].at + 2, &answer, 1) && ok;
+        const uint8_t answer = plain ? TV_NO_ANSWER : (uint8_t)(was[i] >> 16);
+        ok = plat_write(pid, base + its.tv[i] + 2, &answer, 1) && ok;
     }
     changed = plain;
     say("the TV: %s%s", plain ? "for the game it has neither HDR nor 120 Hz" : "the game can use its HDR and its 120 Hz again", ok ? "" : ", but NOT all of it could be written");
 }
+/* Whether nothing has been written there. */
+static bool blank(uint64_t from, uint64_t to) {
+    uint8_t b[256];
+    for (; from < to; from += sizeof b) {
+        const size_t n = to - from < sizeof b ? to - from : sizeof b;
+        if (!plat_peek(pid, base + from, b, n))
+            return false;
+        for (size_t i = 0; i < n; i++)
+            if (b[i])
+                return false;
+    }
+    return true;
+}
 /* Has to happen between the game's start and its renderer's: a race of a few seconds. */
+static uint8_t ask_was[4];
 static bool reserve_memory(void) {
-    uint8_t code[5], stub[] = {0x41, 0x50,                   /* push r8 (where the size goes) */
-                               0xE8, 0, 0, 0, 0,             /* the original call */
-                               0x41, 0x58,                   /* pop r8 */
-                               0x49, 0x81, 0x28, 0, 0, 0, 0, /* sub qword [r8], RESERVE */
-                               0xC3};
+    uint8_t code[5] = {0};
+    uint8_t stub[] = {0x41, 0x50,                   /* push r8 (where the size goes) */
+                      0xE8, 0, 0, 0, 0,             /* the original call */
+                      0x41, 0x58,                   /* pop r8 */
+                      0x49, 0x81, 0x28, 0, 0, 0, 0, /* sub qword [r8], RESERVE */
+                      0xC3};
     const uint32_t less = RESERVE;
-    uint32_t h[5];
-    int t = 0;
+    int t = 0, known = -1;
     for (; t < 4000; t++, plat_sleep(5)) { /* wait for the executable to be in memory */
         base = plat_base(pid);
-        if (base && plat_read(pid, base + TDB_AT, h, sizeof h) && !memcmp(h, "TDB", 4) && plat_peek(pid, base + ASK_AT, code, 5))
+        known = base ? recognise() : -1;
+        if (known == 1 && its.moved_most)
+            known = look(pid, base, &its, P_PRESENT);
+        if (!known || (known == 1 && plat_peek(pid, base + its.ask, code, 5)))
             break;
         if (t % 200 == 199 && plat_find(TITLE) != pid)
             return false;
     }
-    if (t == 4000 || h[1] != 70 || h[3] != N_TYPES || h[4] != N_METHODS || memcmp(code, ASK_CODE, 5)) {
+    if (known < 0)
+        say("the game's types, or its code, are not where any of the known builds has them");
+    memcpy(ask_was, code + 1, 4);
+    rel32(stub + 3, base + its.ask + 5, base + its.ask_fn); /* what the call should say */
+    if (known != 1 || t == 4000 || code[0] != 0xE8 || memcmp(ask_was, stub + 3, 4) || (its.moved_most && !blank(its.ask_stub, its.ask_stub + sizeof stub))) {
         say("memory: the place to change is not as expected, left alone");
         return false;
     }
     plain_tv(true); /* it asks right after the memory */
-    rel32(stub + 3, base + ASK_STUB + 7, base + ASK_FN);
+    rel32(stub + 3, base + its.ask_stub + 7, base + its.ask_fn);
     memcpy(stub + 12, &less, 4);
-    rel32(code + 1, base + ASK_AT + 5, base + ASK_STUB);
-    if (!plat_write(pid, base + ASK_STUB, stub, sizeof stub) || !plat_write(pid, base + ASK_AT + 1, code + 1, 4))
+    rel32(code + 1, base + its.ask + 5, base + its.ask_stub);
+    if (!plat_write(pid, base + its.ask_stub, stub, sizeof stub) || !plat_write(pid, base + its.ask + 1, code + 1, 4))
         return false;
     say("memory: the game will leave %u MB free (ready after %d ms)", RESERVE >> 20, t * 5);
     return true;
@@ -179,13 +214,24 @@ static int leave(int r, const char *text, const char *detail) {
 }
 /* The renderer asks once, at its start; afterwards the call goes back as it was. */
 static void restore_memory_call(void) {
-    say("memory: the call is %s", plat_write(pid, base + ASK_AT + 1, ASK_CODE + 1, 4) ? "back as it was" : "NOT back");
+    say("memory: the call is %s", plat_write(pid, base + its.ask + 1, ask_was, 4) ? "back as it was" : "NOT back");
 }
 static void wait_ms(unsigned ms) {
     for (unsigned i = 0; i <= ms; i += 100) {
         plat_system_log();
         plat_sleep(100);
     }
+}
+
+/* The rest of what the mod needs of the engine, in a build that was not analysed. */
+static bool look_further(void) {
+    int known = 1;
+    for (int t = 0; its.moved_most && t < 600; t++, wait_ms(0)) {
+        known = look(pid, base, &its, N_PIECES - 1);
+        if (known >= 0 || (t % 10 == 9 && plat_find(TITLE) != pid))
+            break;
+    }
+    return known == 1;
 }
 
 static bool set(uint64_t v) { return plat_write(pid, slot, &v, 8); }
@@ -206,14 +252,13 @@ enum { FAR_JUMP = 13, HOOK_ROOM = FAR_JUMP + 32 };
 static struct { uint64_t fn; uint8_t old[8]; } taken[MAX_HOOKS];
 static uint32_t n_taken, n_seen, room_now, room_used;
 static bool take(uint64_t mem, uint32_t i, const HookSlot *h) {
-    static const uint32_t rooms[][2] = HOOK_ROOMS;
-    const uint32_t n_rooms = sizeof rooms / sizeof *rooms;
+    const uint32_t(*const rooms)[2] = its.rooms, n_rooms = sizeof its.rooms / sizeof *its.rooms;
     uint8_t code[32], in[8], c[HOOK_ROOM] = {0x49, 0xBB, 0, 0, 0, 0, 0, 0, 0, 0, 0x41, 0xFF, 0x23}; /* r11 = slot; jmp [r11] */
     while (room_now < n_rooms && rooms[room_now][0] + room_used + HOOK_ROOM > rooms[room_now][1]) {
         room_now++;
         room_used = 0;
     }
-    if (room_now == n_rooms || h->fn < base || h->fn >= base + CODE_END || h->fn & 7 || h->fn == base + UPDATE_AT)
+    if (room_now == n_rooms || h->fn < base || h->fn >= base + its.code_end || h->fn & 7 || h->fn == base + its.update)
         return false;
     const uint64_t cave = base + rooms[room_now][0] + room_used, original = cave + FAR_JUMP, at = mem + A_HOOKS + i * sizeof *h;
     const int n = plat_peek(pid, h->fn, code, sizeof code) ? steal(code, h->fn, original, c + FAR_JUMP, 32) : 0;
@@ -251,17 +296,34 @@ static void serve_hooks(uint64_t mem, uint32_t count) {
 
 /* What the game reads of its controller goes through the module, once the player has a Sense controller. The game calls these
  * functions through a table with their addresses: only those change. */
-static const uint64_t pad_at[N_PAD] = PAD_IMPORTS;
 static uint64_t pad_was[N_PAD];
 static bool pad_told;
+static void look_for_pad(int i, uint64_t fn) { /* in a build that was not analysed the table can be another one */
+    enum { AROUND = 256 };
+    uint64_t t[2 * AROUND], is = 0;
+    if (!fn || !plat_read(pid, base + its.pad[i] - AROUND * 8, t, sizeof t) || t[AROUND] == fn)
+        return;
+    for (int k = 0; k < 2 * AROUND; k++)
+        if (t[k] == fn) {
+            if (is) /* which one? */
+                return;
+            is = its.pad[i] + (uint64_t)(k - AROUND) * 8;
+        }
+    if (!is)
+        return;
+    say("the game's controller: place %d is 0x%llx, not 0x%llx", i, (unsigned long long)is, (unsigned long long)its.pad[i]);
+    its.pad[i] = is;
+}
 static void lend_pad(const volatile uint64_t *give, const Funcs *f) {
     const uint64_t is[N_PAD] = {(uintptr_t)f->scePadReadState, (uintptr_t)f->scePadGetControllerInformation, (uintptr_t)f->scePadGetTriggerEffectState};
     uint64_t v[N_PAD] = {0};
     if (pad_told)
         return;
     pad_told = true;
+    for (int i = 0; its.moved_most && i < N_PAD; i++)
+        look_for_pad(i, is[i]);
     for (int i = 0; i < N_PAD; i++)
-        if (!plat_read(pid, base + pad_at[i], &v[i], 8) || !v[i] || v[i] != is[i]) {
+        if (!plat_read(pid, base + its.pad[i], &v[i], 8) || !v[i] || v[i] != is[i]) {
             say("the game's controller: place %d to change has 0x%llx, not 0x%llx, left alone: %s", i, (unsigned long long)v[i], (unsigned long long)is[i],
                 i < 2 ? "the buttons of the Sense controllers will do nothing" : "the game can refuse to shoot with them");
             if (i < 2)
@@ -270,7 +332,7 @@ static void lend_pad(const volatile uint64_t *give, const Funcs *f) {
         }
     for (int i = 0; i < N_PAD; i++) {
         const uint64_t ours = give[i];
-        if (v[i] && ours && plat_write(pid, base + pad_at[i], &ours, 8))
+        if (v[i] && ours && plat_write(pid, base + its.pad[i], &ours, 8))
             pad_was[i] = v[i];
     }
     say("the buttons of the Sense controllers %s%s", pad_was[0] && pad_was[1] ? "go to the game" : "could NOT be added", pad_was[2] ? ", and how far their triggers are" : "");
@@ -283,14 +345,14 @@ static bool unhook(uint64_t mem) {
     plain_tv(false);
     for (int i = 0; i < N_PAD; i++)
         if (pad_was[i])
-            ok = plat_write(pid, base + pad_at[i], &pad_was[i], 8) && ok;
+            ok = plat_write(pid, base + its.pad[i], &pad_was[i], 8) && ok;
     for (uint32_t i = 0; i < n_taken; i++)
         ok = plat_write(pid, taken[i].fn, taken[i].old, 8) && ok;
     if (n_taken || pad_was[0])
         plat_sleep(200);
     ok = (!mem || set(mem | 8)) && ok;
     plat_sleep(200);
-    ok = plat_write(pid, base + UPDATE_AT, UPDATE_HEAD, 8) && ok;
+    ok = plat_write(pid, base + its.update, UPDATE_HEAD, 8) && ok;
     plat_sleep(200);
     say("the game's function is %s", ok ? "back as it was" : "NOT back: close the game");
     return ok;
@@ -345,7 +407,7 @@ static uint64_t find_output(void) {
             return 0;
         if (t)
             wait_ms(0);
-        const uint64_t at[3] = {base + RENDERER_AT, 8, 0x28};
+        const uint64_t at[3] = {base + its.renderer, 8, 0x28};
         bool ok = true;
         p = 0;
         for (int i = 0; i < 3 && ok; i++)
@@ -485,7 +547,7 @@ static void drain(Log *l, uint32_t to) {
 
 /* ---- if the game crashes, the core stops there for a moment and this writes down where */
 static void where(uint64_t mem, uint64_t v, const char *name) {
-    if (v >= base && v < base + NAMES_AT)
+    if (v >= base && v < base + its.names)
         say("  %s 0x%llx: executable + 0x%llx", name, (unsigned long long)v, (unsigned long long)(v - base));
     else if (v >= mem + A_CORE && v < mem + A_HOOKS)
         say("  %s 0x%llx: core + 0x%llx", name, (unsigned long long)v, (unsigned long long)(v - mem - A_CORE));
@@ -511,7 +573,7 @@ static void crash_report(uint64_t mem, const Arena *a) {
             const uint64_t v = a->fault_stack[i];
             char name[16];
             snprintf(name, sizeof name, "stack + %x", i * 8);
-            if ((v >= base && v < base + NAMES_AT) || (v >= mem && v < mem + A_HEAP))
+            if ((v >= base && v < base + its.names) || (v >= mem && v < mem + A_HEAP))
                 where(mem, v, name);
         }
     } else
@@ -546,8 +608,11 @@ static int wait_for_game(void) {
     }
     if (marked < 0)
         return end(1, T_FAILED, "the game could not be marked as a PS VR2 title. Nothing was changed.");
-    if (!reserve_memory())
-        return end(1, T_OTHER_BUILD, "the game's start is not as analysed");
+    if (!reserve_memory()) {
+        if (plat_find(TITLE) != pid)
+            return end(1, T_GAME_CLOSED, "the game closed as soon as it was opened");
+        return end(1, its.moved_most ? T_NOT_ALIKE : T_OTHER_BUILD, "the game's start is not as analysed");
+    }
     inform(T_MARKED);
     return 0;
 }
@@ -663,7 +728,7 @@ static const char *build(uint8_t *m, uint64_t mem, uint32_t size, uint64_t outpu
     if (bad)
         return bad;
     b->magic = B_MAGIC;
-    b->exe = base;
+    b->app = base + its.app;
     b->output = output;
     b->f = funcs_found;
     b->link.inside = 1;
@@ -682,6 +747,7 @@ static const char *build(uint8_t *m, uint64_t mem, uint32_t size, uint64_t outpu
     a->f_sigaction = 0;
 #endif
     a->script_len = (uint32_t)script;
+    a->its = its;
     memcpy(m + A_SCRIPT, scene, script);
     return NULL;
 }
@@ -714,7 +780,13 @@ int main(void) {
     /* checks: up to here only the mark and that call were written */
     uint64_t v = 0;
     uint8_t head[8];
-    say("base 0x%llx", (unsigned long long)base);
+    say("base 0x%llx, the build with %u types", (unsigned long long)base, its.types);
+    if (!look_further()) {
+        if (plat_find(TITLE) != pid)
+            return end(1, T_GAME_CLOSED, "the game closed before the start");
+        restore_memory_call();
+        return leave(2, T_NOT_ALIKE, "a part of the game's engine is not as in the build that was analysed. The game was not touched.");
+    }
     const uint64_t output = find_output();
     if (plat_find(TITLE) != pid)
         return end(1, T_GAME_CLOSED, "the game closed before the start");
@@ -723,9 +795,10 @@ int main(void) {
         return leave(2, T_OTHER_BUILD, "not the analysed build");
     if (!output)
         return leave(16, T_PICTURE, "the game's picture is not as analysed. The game was not touched.");
-    slot = base + SLOT_AT;
-    const uint64_t fn = base + UPDATE_AT, cave = base + CAVE_AT;
-    if (!plat_read(pid, slot, &v, 8) || v || !plat_peek(pid, fn, head, 8) || memcmp(head, UPDATE_HEAD, 8))
+    slot = base + its.tdb + SLOT_IN_TDB;
+    const uint64_t fn = base + its.update, cave = base + its.cave;
+    if (!plat_read(pid, slot, &v, 8) || v || !plat_peek(pid, fn, head, 8) || memcmp(head, UPDATE_HEAD, 8) ||
+        (its.moved_most && !(blank(its.cave, its.cave + CAVE_ROOM) && blank(its.rooms[0][0], its.rooms[0][1]))))
         return leave(2, T_DIRTY, "the hook's place is already in use");
 
     /* prepare everything on this side */

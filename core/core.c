@@ -161,7 +161,7 @@ static void step(void) {
     case C_LUA: { /* the game's types */
         if (A->size - A_HEAP < TDB_HEAP)
             rt_fatal("the game granted too little memory for its type database");
-        const char *e = tdb_open(&tdb, (const void *)(uintptr_t)(A->base + TDB_AT), TDB_BYTES);
+        const char *e = tdb_open(&tdb, (const void *)(uintptr_t)(A->base + A->its.tdb), A->its.tdb_end - A->its.tdb);
         if (e)
             rt_fatal(e);
         A->types = tdb.ntypes;
@@ -180,7 +180,7 @@ static void step(void) {
         lua_pop(L, 1);
         lua_register(L, "__report", l_report);
         lua_register(L, "__cost", l_cost);
-        eyes_open(A, L);
+        eyes_open(A, &tdb, L);
         A->state = C_LOAD;
         break;
     }

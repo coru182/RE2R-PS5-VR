@@ -550,6 +550,20 @@ static int l_doing(lua_State *L) { /* what the scripts say that the player is do
     lua_pushinteger(L, k->shake[1]);
     return 5;
 }
+/* In a build of the game that was not analysed, five of its functions are found by their names. Here that has to give the places that are known. */
+static void find_by_name(uint64_t exe) {
+    Arena *const a = calloc(1, A_HEAP);
+    lua_State *const L = luaL_newstate();
+    a->base = exe;
+    a->its = BUILDS[0];
+    a->its.input = a->its.dark = a->its.fire = a->its.muzzle = a->its.fire_from = a->its.fire_room = 0;
+    eyes_open(a, &T, L);
+    const Where *const w = &a->its;
+    if (w->input != F_INPUT_AT || w->dark != F_DARK_AT || w->fire != F_FIRE_AT || w->muzzle != F_MUZZLE_AT || FIRE_FROM - w->fire_from >= w->fire_room || w->fire_from + w->fire_room != F_FIRE_AT)
+        printf("WRONG scene: by their names: %llx %llx %llx %llx %llx %llx\n", (unsigned long long)w->input, (unsigned long long)w->dark, (unsigned long long)w->fire, (unsigned long long)w->muzzle, (unsigned long long)w->fire_from, (unsigned long long)w->fire_room), problems++;
+    lua_close(L);
+    free(a);
+}
 static int l_pad(lua_State *L) { /* pad(buttons, stick to the right, up, tapped, flashlight, right stick to the right) -> how many times it was asked to centre, inside, whether the scripts listen */
     Link *k = &V->link;
     k->pad[0] = (uint32_t)luaL_optinteger(L, 1, 0);
@@ -567,7 +581,7 @@ static int l_pad(lua_State *L) { /* pad(buttons, stick to the right, up, tapped,
 static int l_kept(lua_State *L) { /* kept(number, spanish): what the loader says before the scripts start */
     V->link.kept = (uint64_t)luaL_checkinteger(L, 1);
     V->link.spanish = (uint32_t)lua_toboolean(L, 2);
-    eyes_open(A, L);
+    eyes_open(A, &T, L);
     return 0;
 }
 static int l_shot_of(lua_State *L) { /* shot(frame) -> how, position, turn, edges; nothing if nobody said */
@@ -667,7 +681,10 @@ int main(int c, char **v) {
         fprintf(stderr, "%s: %s\n", v[1], e);
         return 2;
     }
+    if (live)
+        find_by_name(live - TDB_AT);
     A = calloc(1, A_HEAP);
+    A->its = BUILDS[0];
     V = (Block *)(void *)((uint8_t *)A + A_VR);
     V->output = (uintptr_t)output;
     V->f.sceKernelGetProcessTime = clock_us;
@@ -697,7 +714,7 @@ int main(int c, char **v) {
     luaL_newlib(L0, f);
     lua_setglobal(L0, "sim");
     lua_register(L0, "__cost", l_cost);
-    eyes_open(A, L0);
+    eyes_open(A, &T, L0);
     lua_pushstring(L0, whole_file(v[2], &n));
     lua_setglobal(L0, "SCENE");
     lua_pushstring(L0, v[4]);

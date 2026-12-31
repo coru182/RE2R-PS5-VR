@@ -25,7 +25,7 @@ La comisaría siempre estuvo pensada para recorrerla con una linterna en la mano
 
 - Una PS5 que ya pueda ejecutar payloads ELF. Probado en una PS5 Pro con firmware 14.23.
 - El PlayStation VR2. Los controles Sense son opcionales: sin ellos se apunta con el DualSense.
-- Resident Evil 2 de PS5, `PPSA04288`, en la versión de **80165 tipos**. Con cualquier otra avisa y no toca nada.
+- Resident Evil 2 de PS5, `PPSA04288`, en una de dos versiones: la de **80165 tipos**, donde se probó todo, o la **01.000.003** (80240 tipos), que es nueva acá y **todavía nadie probó en una consola**. En esa, el mod busca solo la mayor parte de lo que necesita y lo revisa antes de cambiar nada; si algo no es como esperaba, avisa y el juego sigue como siempre. Si la tenés, [contá cómo te fue](../../issues/new/choose). Con cualquier otra avisa y no toca nada.
 - Cualquier TV. HDR, 120 Hz y VRR pueden quedar prendidos en la consola. Mientras está el mod, el juego no usa los dos primeros.
 
 ## Cómo se usa
@@ -104,7 +104,8 @@ Apenas pase, abrí el menú, **¿Algo anda mal?**, **Marcar este momento**. Desp
 | Aviso o problema | Qué hacer |
 |---|---|
 | *RE2 ya está abierto* | Cerralo. El payload va primero, desde el menú de la consola |
-| *No es la versión de RE2 analizada* | Solo anda la de 80165 tipos. No se tocó nada |
+| *No es la versión de RE2 analizada* | No es ninguna de las [dos que andan](#requisitos). No se tocó nada |
+| *Este RE2 es más nuevo que el analizado, y una parte no es como esperaba* | No se tocó nada. Contalo con el archivo: dice qué parte es, y con eso se puede agregar |
 | *La consola no le dio el visor al juego* | Cerrá el juego y repetí una vez. Si vuelve a pasar, apagá HDR y 120 Hz en Ajustes, Pantalla y video, y contalo |
 | *No encontré el visor prendido* | Prendelo antes de abrir el juego |
 | *RE2 no dejó memoria para el visor* | Cerralo y repetí una vez |

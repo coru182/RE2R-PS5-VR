@@ -4,13 +4,14 @@ The version is the one that `re2vr.elf` shows when it starts. The builds before 
 
 ## 0.1.1-alpha
 
-Build 17. Confirmed on console:
+Build 18. Confirmed on console:
 
 - **The flashlight lights what is ahead.** It was pointed backwards: the hand that had it was very bright, and little else was
 - **A gun that you take out is in your hand at once**, from where you put it away and with the directional buttons. It used to follow the character while they took it from their back, and long guns came out crooked
 
 Not yet confirmed:
 
+- **RE2 version 01.000.003** (80240 types), with the same file. Nobody has tried it on a console yet. What the mod needs of the game's engine is somewhere else in that version: it finds it by itself and checks it whole, and with anything not as expected it says so, does not start and the game goes on as usual. With 80165 types it uses the same places as always
 - **A gun is always held in the same way, with the flashlight on too.** The character carries a long gun at their side then, and it went there in your hand
 - **With your left hand at the gun, or on its way there with something to load, the flashlight lights where the gun points.** Its light comes out along the barrel, with any gun
 - The flashlight stays still in your left hand while you aim with a long gun, and nothing that the character does puts out its light

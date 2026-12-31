@@ -18,7 +18,7 @@ If the game crashed there is nothing else to do: the report says where.
 
 It is plain text, so you can read it before sending it:
 
-- The firmware, and what the loader checked and changed
+- The firmware, which build of the game it is, and what the loader checked and changed
 - The pace of the picture: frames per second, times of the graphics chip, each stutter with what took long
 - Which camera, menu and guns were in use, what the hands took and let go of, how each gun was loaded, each shot with where it left from
 - What is chosen in the menu of the mod
@@ -32,6 +32,7 @@ Please do not attach game files.
 
 ## What helps most right now
 
+- Version 01.000.003 of the game: whether it starts at all. If it does not, the file says which part of the game is not as expected, and that is all that is needed to go on
 - Other consoles: the standard PS5, and firmware other than 14.23
 - Claire, and the other characters
 - Every area past the hall of the police station, bosses, the sewers, the lab

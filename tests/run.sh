@@ -5,6 +5,9 @@ back="mistakes 0, game alive 1, code restored 1"
 clean="$back, direct memory left 0, headset off 1"
 own="the game's limits: its own"
 only=" $* "
+# where things are depends on the build that is running: src/builds.h
+places=$(sed -nE 's/^#define ([A-Z_]+) .*(0x[0-9a-f]+ull|TDB_AT).*/\1/p' src/game.h | paste -sd'|' -)
+if grep -nEw "$places" src/*.c core/*.c; then echo "WRONG these are only of the build with 80165 types"; touch build/out/failed; fi
 run() { # mode, exit code, what has to be in the output. kept: what the menu wrote down another time
     case "$only" in "  " | *" $1 "*) ;; *) return ;; esac
     out=build/out/$1; mkdir -p "$out"; mode=$1; want=$2; shift 2
@@ -52,5 +55,12 @@ kept=68719476737 run picture 16 "$back" "$own" "picture is not as expected" &
 run dirty 2 "$back" "$own" "already has another mod" &
 kept=137438953473 run build 1 "$back" "No es la version de RE2 analizada" &
 kept=1 run open 1 "$back" "RE2 ya esta abierto" &
+# a build whose engine was not analysed: what the mod needs of it is somewhere else. It can go without one of the functions
+run newer 10 "$back" "headset off 1" "the build with 80240 types" "the renderer's start: 0x2bd27b0, 0x65670 further" "the end of a frame: 0x1ef8690, 0x61960 further" "the camera of a mirror: NOT found" "video memory that comes back: it can be in 2 places, the last one is 0x2bec7d0" "the triangles of a model: NOT found. The most like it is at 0x2bc9780: 512 bytes of 1057" "memory 0x5a7b310, renderer 0x8d63c30, guard 0x67f7d78, vertices 0x6754970, triangles 0x0$" "for the game it has neither HDR nor 120 Hz$" "place 2 is 0x67f92b0, not 0x67f9270" "the Sense controllers did all their steps" "$own" "RESULT 10: the headset showed the game" &
+# but not without these
+kept=137438953473 run changed 1 "$back" "$own" "the renderer's start: NOT found. The most like it is at 0x2bd27b0: 768 bytes of 1188" "Este RE2 es mas nuevo que el analizado" &
+run differs 2 "$back" "$own" "question 2 of the game about it was not found" "the matrices of a scene: NOT found" "the call is back as it was" "This RE2 is newer than the one that was analysed" "RESULT 2: a part of the game's engine" &
+run disagrees 2 "$back" "$own" "the camera of a mirror: it has 0x2956990 where 0x29569a0 was expected" "the call is back as it was" "RESULT 2: a part of the game's engine" &
+run used 2 "$back" "$own" "already has another mod" &
 wait
 [ ! -e build/out/failed ]

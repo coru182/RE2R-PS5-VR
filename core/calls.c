@@ -19,8 +19,8 @@ void *game_context(void *c) { void *o = ctx; ctx = c; return o; }
 static uint64_t q(uint64_t a);
 static void *at(uint64_t off) { return (void *)(uintptr_t)(A->base + off); }
 void *game_thread_context(void) {
-    uint64_t vm = q(A->base + G_VM_AT);
-    return vm ? ((void *(*)(uint64_t, int))at(F_CONTEXT_AT))(vm, -1) : NULL;
+    uint64_t vm = q(A->base + A->its.vm);
+    return vm ? ((void *(*)(uint64_t, int))at(A->its.context))(vm, -1) : NULL;
 }
 static uint64_t q(uint64_t a) { uint64_t v; memcpy(&v, (void *)(uintptr_t)a, 8); return v; }
 static bool sane(uint64_t a) { return a >= 0x10000 && a < 0x800000000000ull && !(a & 7); }
@@ -229,11 +229,11 @@ static bool invoke(void *c, lua_State *L, uint32_t m, uint64_t obj, int first, i
     uint32_t np = tdb_method_nparams(T, m), rt = tdb_method_return(T, m), id = tdb_method_invoke_id(T, m);
     if ((uint32_t)(nargs < 0 ? 0 : nargs) < np) return luaL_error(L, "%s: missing arguments", tdb_method_name(T, m));
     enum Kind rk = kind_of(rt);
-    if (rk == K_NONE || np > 12 || !id || id >= N_WRAPPERS) return false;
+    if (rk == K_NONE || np > 12 || !id || id >= A->its.n_wrappers) return false;
     bool mem = rk >= K_VEC2;
     if (mem && tdb_type_size(T, rt) > sizeof ret) return false;
-    uint64_t wrap = q(A->base + G_WRAPPERS_AT + 8ull * id);
-    if (wrap < A->base || wrap - A->base > CODE_END) return false;
+    uint64_t wrap = q(A->base + A->its.wrappers + 8ull * id);
+    if (wrap < A->base || wrap - A->base > A->its.code_end) return false;
     for (uint32_t i = 0; i < np; i++) {
         int a = first + (int)i;
         double d; const float *v;
@@ -338,7 +338,7 @@ static bool readable(void *c, uint64_t a, size_t n) { (void)c; (void)n; return a
 /* The engine wraps every script step this way: without it, whatever is created is never cleaned up. */
 void game_frame_enter(void *c) {
     int32_t *refs = (int32_t *)(void *)((uint8_t *)c + 0x78);
-    if (!refs[0]) ((void (*)(void *))at(F_FRAME_AT))(c);
+    if (!refs[0]) ((void (*)(void *))at(A->its.frame))(c);
     refs[0]++; refs[1]++;
 }
 void game_frame_leave(void *c) {
@@ -346,8 +346,8 @@ void game_frame_leave(void *c) {
     uint64_t *ex = pending();
     if (ex) *ex = 0;
     memcpy(&heap, (uint8_t *)c + 0x60, 8); memcpy(&locals, (uint8_t *)c + 0x98, 4);
-    if (!--refs[1] && (locals > 1 || heap[9] > heap[8])) ((void (*)(void *))at(F_LOCALS_AT))(c);
-    if (!--refs[0]) { ((void (*)(void *))at(F_LOCALS_AT))(c); ((void (*)(void *))at(F_FRAME_END_AT))(c); }
+    if (!--refs[1] && (locals > 1 || heap[9] > heap[8])) ((void (*)(void *))at(A->its.locals))(c);
+    if (!--refs[0]) { ((void (*)(void *))at(A->its.locals))(c); ((void (*)(void *))at(A->its.frame_end))(c); }
 }
 /* ---- object lifetime: counter at +8; negative or zero = local, still owned by a single function */
 static uint64_t dead[8192]; static uint32_t ndead;
@@ -355,7 +355,7 @@ static int32_t refs(uint64_t o) { return __atomic_load_n((int32_t *)(uintptr_t)(
 static bool retain(void *c, uint64_t o, bool force) {
     (void)c;
     if (!type_of(o) || (!force && refs(o) <= 0)) return false;
-    ((void (*)(uint64_t))at(F_ADDREF_AT))(o);
+    ((void (*)(uint64_t))at(A->its.addref))(o);
     return true;
 }
 /* Releasing may destroy the object: deferred to a quiet point of the main thread. */
@@ -363,15 +363,15 @@ static void release(void *c, uint64_t o) { (void)c; if (ndead < sizeof dead / si
 void game_drain(void) {
     uint32_t n = ndead; static uint64_t now[8192];
     memcpy(now, dead, n * 8); ndead = 0;
-    for (uint32_t i = 0; i < n; i++) if (type_of(now[i]) && refs(now[i]) > 0) ((void (*)(uint64_t))at(F_RELEASE_AT))(now[i]);
+    for (uint32_t i = 0; i < n; i++) if (type_of(now[i]) && refs(now[i]) > 0) ((void (*)(uint64_t))at(A->its.release))(now[i]);
 }
 /* Store an object in a field, exactly as the game's setters do. */
 static void store_object(uint64_t owner, uint64_t *p, uint64_t v) {
     if (refs(owner) < 0) { *p = v; return; }
     if (*p == v) return;
-    if (v) ((void (*)(uint64_t))at(F_ADDREF_AT))(v);
+    if (v) ((void (*)(uint64_t))at(A->its.addref))(v);
     uint64_t old = __atomic_exchange_n(p, v, __ATOMIC_SEQ_CST);
-    if (old) ((void (*)(uint64_t))at(F_RELEASE_AT))(old);
+    if (old) ((void (*)(uint64_t))at(A->its.release))(old);
 }
 static uint64_t new_instance(void *c, uint32_t ty) {
     uint64_t t = runtime_type(c, ty);

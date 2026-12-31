@@ -50,14 +50,19 @@ re2vr.elf: src/loader.c src/plat_ps5.c src/bridge.S $(INSIDE) $(HEADERS)
 	$(CC) $(CFLAGS) $(BLOBS) -o $@ src/loader.c src/plat_ps5.c src/bridge.S
 
 # The loader and both parts on a PC, against a simulated game and headset.
-build/sim: src/loader.c src/bridge.S tests/sim.c tests/real.h $(INSIDE) $(HEADERS)
+build/sim: src/loader.c src/bridge.S tests/sim.c tests/other.h tests/real.h $(INSIDE) $(HEADERS)
 	$(HOST_CC) -std=gnu11 -g -O1 -Wall -Wextra -Isrc $(BLOBS) -DQUIET_S=5 -DNO_BLACK_BOX -o $@ src/loader.c src/bridge.S tests/sim.c -lpthread -lm -ldl
 test: build/sim
 	sh tests/run.sh
 # With the game's own functions and types, for whoever has them (see tests/real.h): GAME=directory make real-test
-build/sim-hooks: src/loader.c src/bridge.S tests/sim.c tests/real.h tests/hooks.lua $(INSIDE) $(HEADERS)
+build/sim-hooks: src/loader.c src/bridge.S tests/sim.c tests/other.h tests/real.h tests/hooks.lua $(INSIDE) $(HEADERS)
 	$(HOST_CC) -std=gnu11 -g -O1 -Wall -Wextra -Isrc $(subst build/scripts.lua,tests/hooks.lua,$(BLOBS)) -DHOOKS -DQUIET_S=5 -DNO_BLACK_BOX -o $@ src/loader.c src/bridge.S tests/sim.c -lpthread -lm -ldl
-real-test: build/sim build/sim-hooks
+# The same, but the loader and the core have to find by themselves what is known of that build
+build/loader-look.o: src/loader.c tests/hooks.lua $(INSIDE) $(HEADERS)
+	$(HOST_CC) -std=gnu11 -g -O1 -Wall -Wextra $(subst build/scripts.lua,tests/hooks.lua,$(BLOBS)) -DLOOK_ANYWAY -DQUIET_S=5 -DNO_BLACK_BOX -c -o $@ src/loader.c
+build/sim-look: build/loader-look.o src/bridge.S tests/sim.c tests/other.h tests/real.h $(INSIDE) $(HEADERS)
+	$(HOST_CC) -std=gnu11 -g -O1 -Wall -Wextra -Isrc $(subst build/scripts.lua,tests/hooks.lua,$(BLOBS)) -DHOOKS -o $@ build/loader-look.o src/bridge.S tests/sim.c -lpthread -lm -ldl
+real-test: build/sim build/sim-hooks build/sim-look
 	sh tests/run_real.sh
 
 # What happens inside the game, with a copy of its type database: TDB=file make scene-test

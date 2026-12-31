@@ -69,6 +69,8 @@ static bool spanish; /* what the player reads: see language() in loader.c */
     "RE2 se cayo. El detalle esta en")
 #define T_OTHER_BUILD SAYS("This is not the RE2 build that was analysed. The game was not touched.", \
     "No es la version de RE2 analizada. No se toco el juego.")
+#define T_NOT_ALIKE SAYS("This RE2 is newer than the one that was analysed, and a part of it is not as expected. The game was not touched. Report:", \
+    "Este RE2 es mas nuevo que el analizado, y una parte no es como esperaba. No se toco el juego. Pasame")
 #define T_PICTURE SAYS("RE2's picture is not as expected. The game was not touched. Report:", \
     "La imagen de RE2 no es como esperaba. No se toco el juego. Pasame")
 #define T_DIRTY SAYS("RE2 already has another mod loaded. Close it and repeat without other mods.", \

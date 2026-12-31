@@ -88,6 +88,7 @@ The police station was always meant to be walked through with a flashlight in on
 | Turning in steps, crosshair off, vibration, sharpness, choosing the language | Not yet confirmed on console |
 | Throwing grenades, breaking free, scenes | With the game's own arms and animations |
 | Playing as anyone other than Leon | Untested |
+| Version 01.000.003 of the game | New in this release, not yet tried on a console |
 | Standard PS5 | Untested. The picture gets smaller by itself if the graphics chip does not keep up |
 | Firmware other than 14.23 | Untested |
 | Other areas, bosses, long sessions | Untested |
@@ -99,8 +100,15 @@ The police station was always meant to be walked through with a flashlight in on
 |---|---|
 | **Console** | A PS5 that can already run ELF payloads. Tested on a PS5 Pro with firmware 14.23 |
 | **Headset** | PlayStation VR2. The Sense controllers are optional: without them you aim with the DualSense |
-| **Game** | Resident Evil 2, PS5 version, `PPSA04288`, in the build with **80165 types**. With any other one it says so and leaves the game alone |
+| **Game** | Resident Evil 2, PS5 version, `PPSA04288`, in one of the two builds below. With any other one it says so and leaves the game alone |
 | **Screen** | Any. HDR, 120 Hz and VRR can stay on in the console. While the mod is there, the game does not use the first two |
+
+The builds of the game are told apart by the number of types in their type database:
+
+| Build | State |
+|---|---|
+| **80165 types** | Works on console. Every result under [Status](#status) comes from this one |
+| **80240 types** (version 01.000.003) | New in this release, not yet tried on a console. The mod finds by itself most of what it needs of this one, and checks it before it changes anything. If a part is not as expected, it says so and the game goes on as usual. If you have it, [please tell how it went](../../issues/new/choose) |
 
 ## Getting started
 
@@ -197,7 +205,8 @@ Each run writes `/data/re2vr/re2vr.txt`; the one before stays in `re2vr_prev.txt
 | Message or problem | What to do |
 |---|---|
 | *RE2 is already open* | Close it. The payload goes first, from the home screen |
-| *This is not the RE2 build that was analysed* | Only the build with 80165 types is supported. Nothing was changed |
+| *This is not the RE2 build that was analysed* | It is none of the [supported builds](#requirements). Nothing was changed |
+| *This RE2 is newer than the one that was analysed, and a part of it is not as expected* | Nothing was changed. [Please report it](../../issues/new/choose) with the file: it says which part it was, and that is what is needed to support it |
 | *RE2 already has another mod loaded* | Close the game and start it with this one alone |
 | *The console did not give the headset to the game* | Close the game and repeat once. If it happens again, turn HDR and 120 Hz off in the console's settings (Screen and Video), and please report it |
 | *No headset turned on* / *Turn the headset on* | Turn it on before opening the game. If it already was, close the game and start again |
@@ -230,6 +239,7 @@ While it works, the mod turns off ray tracing and the effects that do not go wit
 
 - **praydog** and contributors, for [REFramework](https://github.com/praydog/REFramework): what RE Engine needs in VR, and controls worth copying
 - **theghostonline**, for [AstroBotVR2](https://github.com/theghostonline1/AstroBotVR2); **thenayr**, for [VIVR](https://github.com/thenayr/vivr); and **Papyszoo**, for [botw-bettervr-ps5](https://github.com/Papyszoo/botw-bettervr-ps5): the groundwork on the PS VR2 that this project studied
+- **glvckoma**, for the addresses of version 01.000.003 that the scripts need, and **JhoanMancilla**, for checking them on another console: both for [RE2R-PS5-COOP](https://github.com/coru182/re2r-ps5-coop/issues/1)
 - **John Törnblom** and contributors, for [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk)
 - **Lua.org, PUC-Rio**, for [Lua](https://www.lua.org/)
 

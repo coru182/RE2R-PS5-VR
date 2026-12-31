@@ -202,10 +202,16 @@ static bool by_the_hand(float *m, const uint8_t *gun) {
     memcpy(m, a->m, 64);
     return true;
 }
+static bool for_the_bullet(uint64_t from) { /* it is the first thing that a shot asks */
+    static volatile uint64_t first = UINT64_MAX;
+    if (from - (A->base + A->its.fire_from) >= A->its.fire_room || from > first)
+        return false;
+    first = from;
+    return true;
+}
 static float *fire(float *m, void *context, const uint8_t *gun, uint32_t kind) {
-    const uint64_t from = (uintptr_t)__builtin_return_address(0);
+    const bool told = for_the_bullet((uintptr_t)__builtin_return_address(0));
     m = ((float *(*)(float *, void *, const uint8_t *, uint32_t))(uintptr_t)taken[FIRE]->tramp)(m, context, gun, kind);
-    const bool told = from == A->base + FIRE_FROM;
     if (told)
         memcpy(fired.was, m, 64);
     const bool ours = by_the_hand(m, gun);
@@ -314,11 +320,12 @@ static const float *vec(lua_State *L, int i) {
     return v;
 }
 static int l_attach(lua_State *L) { /* takes the functions over; true once all of them are, and whether the one of the scenes is */
-    static const uint64_t at[N_TAKEN] = {[PROJECTION] = F_PROJECTION_AT, [GUI_DRAW] = F_GUI_DRAW_AT, [GUI_MATRIX] = F_GUI_MATRIX_AT, [MIRROR] = F_MIRROR_AT, [SCENE] = F_SCENE_AT, [GIVE_BACK] = F_GIVE_BACK_AT, [INPUT] = F_INPUT_AT, [DARK] = F_DARK_AT, [FIRE] = F_FIRE_AT, [MUZZLE] = F_MUZZLE_AT};
+    const Where *const w = &A->its;
+    const uint64_t at[N_TAKEN] = {[PROJECTION] = w->projection, [GUI_DRAW] = w->gui_draw, [GUI_MATRIX] = w->gui_matrix, [MIRROR] = w->mirror, [SCENE] = w->scene, [GIVE_BACK] = w->give_back, [INPUT] = w->input, [DARK] = w->dark, [FIRE] = w->fire, [MUZZLE] = w->muzzle};
     void *const mine[N_TAKEN] = {[PROJECTION] = (void *)projection, [GUI_DRAW] = (void *)draw_gui, [GUI_MATRIX] = (void *)gui_matrix, [MIRROR] = (void *)mirror, [SCENE] = (void *)scene, [GIVE_BACK] = (void *)give_back, [INPUT] = (void *)input, [DARK] = (void *)dark, [FIRE] = (void *)fire, [MUZZLE] = (void *)muzzle};
     bool ok = true;
     for (int i = 0; i < N_TAKEN; i++) {
-        if (!taken[i])
+        if (!taken[i] && at[i])
             taken[i] = hooks_own(at[i], mine[i]);
         const uint32_t state = taken[i] ? taken[i]->state : H_REJECTED;
         if (state == H_REJECTED && i >= MIRROR) /* it can go without these */
@@ -416,7 +423,7 @@ static int l_drawn(lua_State *L) {
         return 8;
     lua_pushboolean(L, have & 1);
     lua_pushboolean(L, have >> 1);
-    const uint8_t *const renderer = at((const uint8_t *)(uintptr_t)(A->base + RENDERER_AT));
+    const uint8_t *const renderer = at((const uint8_t *)(uintptr_t)(A->base + A->its.renderer));
     lua_pushboolean(L, renderer && renderer[RENDERER_SHARP]);
     return 11;
 }
@@ -604,13 +611,38 @@ static int l_frames(lua_State *L) { /* being built, finished */
     lua_pushinteger(L, u32((const void *)(uintptr_t)u64(o + O_DONE)));
     return 2;
 }
-void eyes_open(Arena *a, lua_State *L) {
+/* In a build of the game that was not analysed, its own functions are found by their names. */
+static uint64_t named(const Tdb *t, const char *type, const char *method) {
+    const uint32_t ty = tdb_find_type(t, type), m = ty ? tdb_find_method(t, ty, method) : 0;
+    const uint64_t fn = m ? (uintptr_t)tdb_method_function(t, m) : 0;
+    return fn > A->base ? fn - A->base : 0;
+}
+static void find_named(const Tdb *t) {
+    static const char unit[] = "app.ropeway.InputUnit", gun[] = "app.ropeway.implement.Gun";
+    Where *const w = &A->its;
+    if (!w->input) {
+        const uint32_t ty = tdb_find_type(t, unit), f = ty ? tdb_find_field(t, ty, "<Device>k__BackingField") : 0;
+        w->input = f && tdb_field_offset(t, f) == UNIT_DEVICE ? named(t, unit, "update()") : 0;
+    }
+    if (!w->dark)
+        w->dark = named(t, "app.ropeway.survivor.SurvivorCondition", "get_InLightArea()");
+    if (!w->fire)
+        w->fire = named(t, gun, "getFireMatrix(app.ropeway.weapon.shell.ShellDefine.FireBulletType)");
+    if (!w->muzzle)
+        w->muzzle = named(t, gun, "get_MuzzleJointWorldMatrix()");
+    if (!w->fire_from) {
+        w->fire_from = named(t, gun, "executeFire(System.Int32)");
+        w->fire_room = w->fire_from ? FIRE_ROOM : 0;
+    }
+}
+void eyes_open(Arena *a, const Tdb *t, lua_State *L) {
     static const luaL_Reg f[] = {{"attach", l_attach}, {"asks", l_asks}, {"lens", l_lens}, {"pose", l_pose}, {"shot", l_shot}, {"eyes", l_eyes}, {"panel", l_panel},
                                  {"new_gui", l_new_gui}, {"gui", l_gui}, {"far", l_far}, {"forget", l_forget}, {"frames", l_frames}, {"drawn", l_drawn}, {"slow", l_slow}, {"twice", l_twice}, {"pad", l_pad}, {"recentre", l_recentre}, {"inside", l_inside}, {"doing", l_doing}, {"shake", l_shake}, {"lamp", l_lamp}, {"muzzle", l_muzzle}, {"shots", l_shots}, {NULL, NULL}};
     static const struct { const char *name; int v; } names[] = {{"SCREEN", SHOW_SCREEN}, {"INSIDE", SHOW_INSIDE}, {"NOTHING", SHOW_NOTHING}, {"LEAVE", GUI_LEAVE}, {"HIDE", GUI_HIDE}, {"PANEL", GUI_PANEL}, {"THING", GUI_THING}, {"AIM", GUI_AIM}, {"MENU", GUI_MENU}, {"GAZE", GUI_GAZE},
         {"DO_PLAY", DO_PLAY}, {"DO_HANDS", DO_HANDS}, {"DO_HOLD", DO_HOLD}, {"DO_GUN", DO_GUN}, {"DO_AIM", DO_AIM}, {"DO_READY", DO_READY}, {"DO_SHUT", DO_SHUT}, {"DO_SNAP", DO_SNAP}, {"DO_LOAD", DO_LOAD}, {"DO_HOLSTER", DO_HOLSTER}};
     A = a;
     V = (Block *)(void *)((uint8_t *)A + A_VR);
+    find_named(t);
     luaL_newlib(L, f);
     for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
         lua_pushinteger(L, names[i].v);
@@ -622,5 +654,5 @@ void eyes_open(Arena *a, lua_State *L) {
     lua_setfield(L, -2, "VERSION");
     lua_setglobal(L, "vr");
     bones_open(L);
-    glass_open(L, A->base);
+    glass_open(L, A);
 }
