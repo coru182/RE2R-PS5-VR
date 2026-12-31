@@ -752,7 +752,7 @@ local function person()
     to("Mensajes de debug") check(reads("<  Sí  >"), "it does not say how it goes") pad(RI) check(reads("<  No  >") and said("the player chooses: messages false", from), "only what fails, in Spanish") frames(20)
     for i = from + 1, #lines do number = tonumber(lines[i]:match("@keep (%d+)")) or number end
     sim.fire("reset") kept, from = number, #lines start() frames(100) check(said("chosen another time: first person, eyes +2 and -4 cm, blend 2, hands of the game at -15 degrees, aims with a button, walks to the front, flashlight along the hand, loads by the button, turns 45 degrees at once, crosshair off, vibration 1, as sharp as in the game, guns are not put away on the body, messages only of what fails", from), "what was chosen before, again: %s", tostring(number)) at_eyes(20, 2.69, 29.92, Y(0), "as it was chosen before", 1e-3) tone_is(1, 4, 0.2, "as it was chosen before")
-    for _, wrong in ipairs({ 2, 1, 0xFFFFFFFF, 1 | 1 << 2 | 127 << 4 | 64 << 11, 1 | 1 << 2 | 64 << 4 | 64 << 11 | 7 << 20, 1 | 1 << 2 | 64 << 4 | 64 << 11 | 3 << 36, 1 | 1 << 2 | 64 << 4 | 64 << 11 | 1 << 40, 1 | 1 << 2 | 64 << 4 | 64 << 11 | 3 << 30, 1 | 1 << 2 | 64 << 4 | 64 << 11 | 3 << 33 }) do sim.fire("reset") kept, from = wrong, #lines start() frames(100) check(not said("chosen another time", from), "it believes %d", wrong) at_eyes(20, 2.67, 29.88, Y(0), "with something else written down", 1e-3) end
+    for _, wrong in ipairs({ 2, 1, 0xFFFFFFFF, 1 | 1 << 2 | 127 << 4 | 64 << 11, 1 | 1 << 2 | 64 << 4 | 64 << 11 | 7 << 20, 1 | 1 << 2 | 64 << 4 | 64 << 11 | 3 << 36, 1 | 1 << 2 | 64 << 4 | 64 << 11 | 1 << 44, 1 | 1 << 2 | 64 << 4 | 64 << 11 | 3 << 30, 1 | 1 << 2 | 64 << 4 | 64 << 11 | 3 << 33 }) do sim.fire("reset") kept, from = wrong, #lines start() frames(100) check(not said("chosen another time", from), "it believes %d", wrong) at_eyes(20, 2.67, 29.88, Y(0), "with something else written down", 1e-3) end
     for number, how in pairs({ [1 | 1 << 2 | 64 << 4 | 64 << 11] = "the parts, turns little by little, crosshair on, vibration 2, sharper than the game, guns are put away on the body", [1 | 1 << 2 | 64 << 4 | 64 << 11 | 3 << 26] = "the manual, turns little by little", [1 | 1 << 2 | 64 << 4 | 64 << 11 | 2 << 36 | 1 << 38] = "the parts, turns little by little, crosshair on, vibration 2, sharper than the game, guns are not put away on the body", [1 | 1 << 2 | 64 << 4 | 64 << 11 | 1 << 26] = "the button, turns little by little", [1 | 1 << 2 | 64 << 4 | 64 << 11 | 1 << 27 | 1 << 30] = "the belt, turns 30 degrees at once" }) do
         sim.fire("reset") kept, from = number, #lines start() frames(100) check(said("loads by " .. how, from), "what was written down: %d is not %s", number, how)
     end
@@ -830,14 +830,18 @@ local function hands()
     local skull = joint("head", joint("neck_0", spine, V3(0, 1.52, -0.02), Y(0)), V3(0, 1.62, 0), Y(0))
     -- In the part of the guns that are loaded by their parts the hands are as those of the game: one is the other in a mirror, with the fingers to a
     -- side of the wrist, the thumb to its front and the palm down. And how the arms were made says something else: there the thumbs do not go to the front.
-    local real_hands = PART == "reload" or PART == "holsters"
+    local real_hands = PART == "reload" or PART == "holsters" or PART == "quick" or PART == "grasp"
     local TWIST = real_hands and X(61) or Y(0)
+    local DRAWN = Y(90) * X(180)        -- and the axes of the joints of the left fingers are not as in the mirror
     local function other_side(q) return Quaternion.new(q.w, q.x, -q.y, -q.z) end
     local function real_fingers(a, side, x)
         for i, at in ipairs({ { "thumb", 2.5, -1, 3 }, { "index", 8.8, 0.2, 3.2 }, { "middle", 8.6, 0.5, 0.7 }, { "ring", 8, 0.2, -1.5 }, { "little", 7.2, -0.3, -3.4 } }) do -- centimetres, in the axes of the wrist
-            local up, p = a.wrist, V3(at[2] * x, at[3], at[4]) * 0.01
+            local up, p, turn = a.wrist, V3(at[2] * x, at[3], at[4]) * 0.01, a.wrist.turn_first
             local function part(k, place, bent)
-                up = joint(string.format("%s_hand_%s_%d", side, at[1], k), up, a.wrist.at_first + TWIST * place, (up.turn_first * (x > 0 and bent or other_side(bent))):normalized())
+                local before = up.drawn
+                turn = (turn * (x > 0 and bent or other_side(bent))):normalized()
+                up = joint(string.format("%s_hand_%s_%d", side, at[1], k), up, a.wrist.at_first + TWIST * place, x > 0 and (turn * DRAWN):normalized() or turn)
+                up.drawn, up.before = x > 0 and DRAWN or Y(0), before or Y(0)
                 a.fingers[#a.fingers + 1] = up
             end
             if i > 3 then part(0, p * 0.4, Y(-3 * i)) end -- inside of the palm
@@ -865,6 +869,7 @@ local function hands()
         return a
     end
     local L, R_ = arm("l", 1, Y(-90) * X(35)), arm("r", -1, X(180) * Y(70) * X(10), V3(0, 0.01, -0.018))
+    local function as_other(i) return (L.fingers[i].before:inverse() * other_side(R_.fingers[i].turn) * L.fingers[i].drawn):normalized() end -- how a joint of the left hand has to be to do what that of the right one does
     R_.weapon = joint("r_weapon", R_.wrist, R_.wrist.at_first + V3(-0.06, -0.01, 0.02), Y(33) * X(-20)) -- what the hand has hangs from here
     -- How the animation has it: each joint, turned from there, in the axes of the character.
     local function pose(j, turn) j.turn = j.up.turn_first:inverse() * turn * j.turn_first end
@@ -1141,13 +1146,13 @@ local function hands()
     check(pistol.bullet.props.FireBulletType == 3 and pistol.param.name == "vfx_muzzle1", "it does not shoot where it points: %s from %s", tostring(pistol.bullet.props.FireBulletType), tostring(pistol.param.name))
     check(now.el.y < now.sl.y - 0.1 and now.er.y < now.sr.y - 0.1, "the elbows are up") check(now.sr.x > eyes().x + 0.05 and now.sl.x < eyes().x - 0.05, "the shoulders are not to the sides")
     check(sim.doing() == PLAY | HANDS | WALK | GUN | AIM, "with hands, what it is doing: %d", sim.doing())
-    check(said(real_hands and "fingers: 17 and 17 joints; one hand is the other in a mirror, way 1, but for 0.0 degrees and 0.0 mm" or "one hand is not the other in a mirror"), "it does not say whether one hand is the other in a mirror")
+    check(said("fingers: 17 and 17 joints; one hand is the other in a mirror; 17 are in both, at 0.0 mm from there at most, and their axes at " .. (real_hands and 180 or 164) .. " degrees"), "it does not say whether one hand is the other in a mirror")
     if real_hands then -- the guns that are loaded by their parts
         return part_of("tests/reload.lua")({ check = check, said = said, lines = lines, new = new, M = M, O = O, gun = gun, everything = everything, equipment = equipment, condition = condition, hand = hand, reach = reach, frame = frame, frames = frames, R_ = R_, L = L, hero = hero, T = T, list_of = list_of,
             now = function() return now end, eyes = eyes, near = near, points = points, same_turn = same_turn, world = world, angle = angle, KIND = KIND, cam_system = cam_system, gui = gui, bullets = bullets, in_scene = in_scene, to_option = to_option, start = function(kept) start_scripts(kept, false) end, shown = function() return R.show end,
             both = function(v, g) two, grasp = v, g or 60 end, work = function(f) at_work = f end, call_hooked = call_hooked, FINGERS = FINGERS, fail = function(name) fail = name end, watch = function(f) watch = f end, each = function(f) game_too = f end, where = where, face = function() return face end,
             skips = function(type, name) for _, h in ipairs(debug.getregistry()["recore.hooks"] or {}) do if h.method:get_name() == name and h.method:get_declaring_type():get_full_name() == type then return h.pre({}) == 1 end end end,
-            part = PART, look = function(q) head.turn = facing * q wear() end, THUMB = THUMB, hand_is = hand_is, other_side = other_side, press = function(b) sim.pad(b) frames(2) sim.pad(0) frames(1) end, clicks = function() return count.clicks or 0 end, sim_doing = function() return sim.doing() end, back = function(w, name) return w.part[name].up.turn:inverse() end })
+            part = PART, look = function(q) head.turn = facing * q wear() end, THUMB = THUMB, hand_is = hand_is, as_other = as_other, created = created, destroyed = destroyed, press = function(b) sim.pad(b) frames(2) sim.pad(0) frames(1) end, clicks = function() return count.clicks or 0 end, sim_doing = function() return sim.doing() end, back = function(w, name) return w.part[name].up.turn:inverse() end })
     end
     -- Pointing somewhere else, with the hand turned, and the player looking somewhere else.
     hand.r, hand.rq = V3(0.25, -0.1, -0.35), Y(-30) * X(25) * Z(20)
@@ -1554,7 +1559,7 @@ local function hands()
     sim.fire("reset") check(pistol.bullet.props.FireBulletType == 0 and pistol.param.name == "root", "the gun when the mod goes away")
 end
 if PART == "person" then person() return finish() end
-if PART == "hands" or PART == "reload" or PART == "holsters" then hands() return finish() end
+if PART == "hands" or PART == "reload" or PART == "holsters" or PART == "quick" or PART == "grasp" then hands() return finish() end
 
 ---------------------------------------------------------------- 1. the title: nothing changes
 check(sim.load_script(SCENE, "scene.lua"), "the script does not load")

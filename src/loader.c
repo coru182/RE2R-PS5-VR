@@ -380,7 +380,9 @@ static uint64_t find_output(void) {
 }
 
 /* ---- what the player chose in the menu, for the next time: a number that only the scripts understand, except for the language.
- * A file from before the language was in it is of a version that only had Spanish. */
+ * A file from before the language was in it is of a version that only had Spanish. What the scripts keep that nobody chose is in the bits from
+ * CHOICES up, and apart in the file: the versions before that read the first number, and what they do not know does not take the rest away. */
+#define CHOICES 40
 static void chosen(uint64_t kept) { /* see remember() in core/scene.lua */
     if (kept & 1) {
         spanish = (kept >> 36 & 3) != 1;
@@ -394,21 +396,28 @@ static FILE *kept_file(const char *how) {
 }
 static uint64_t kept_before(void) {
     FILE *f = kept_file("r");
-    unsigned long long v = 0;
+    unsigned long long v = 0, more = 0;
     if (f) {
-        if (fscanf(f, "%llu", &v) != 1)
+        const int n = fscanf(f, "%llu %llu", &v, &more);
+        if (n < 1)
             v = 0;
+        if (n < 2 || v >> CHOICES || more >> (64 - CHOICES))
+            more = 0;
         fclose(f);
     }
-    return v;
+    return v | (uint64_t)more << CHOICES;
 }
 static void keep(const char *number) {
+    const uint64_t v = strtoull(number, NULL, 10), more = v >> CHOICES;
     FILE *f = kept_file("w");
     if (f) {
-        fprintf(f, "%llu\n", strtoull(number, NULL, 10));
+        fprintf(f, "%llu", (unsigned long long)(v & ((1ull << CHOICES) - 1)));
+        if (more)
+            fprintf(f, " %llu", (unsigned long long)more);
+        fputc('\n', f);
         fclose(f);
     }
-    chosen(strtoull(number, NULL, 10));
+    chosen(v);
 }
 
 /* ---- what the two parts say: rings that only grow */
@@ -444,7 +453,7 @@ static void drain(Log *l, uint32_t to) {
                 keep(l->line + 6);
             else if (l->line[0] == '@') { /* for the player */
                 const struct { const char *what, *text; } known[] = {{"rays", T_RAYS}, {"screen", T_ONLY_SCREEN}, {"headset", T_TURN_ON}, {"slow", T_SLOW}, {"first", T_FIRST}, {"third", T_THIRD}, {"hands", T_HANDS}, {"box", T_BOX}, {"nobox", T_NO_BOX}, {"marked", T_NOTED}};
-                const struct { const char *what, *text; } hints[] = {{"eject", T_EJECT}, {"release", T_RELEASE}, {"magazine", T_MAGAZINE}, {"slide", T_SLIDE}, {"pump", T_PUMP}, {"shells", T_SHELLS}, {"open", T_OPEN}, {"close", T_CLOSE}}; /* what a gun needs */
+                const struct { const char *what, *text; } hints[] = {{"eject", T_EJECT}, {"release", T_RELEASE}, {"magazine", T_MAGAZINE}, {"slide", T_SLIDE}, {"pump", T_PUMP}, {"shells", T_SHELLS}, {"open", T_OPEN}, {"close", T_CLOSE}, {"unlock", T_UNLOCK}, {"full", T_FULL}, {"empty", T_EMPTY}}; /* what a gun needs */
                 bool hint = false;
                 const char *const ways[] = {T_WAYS};
                 const char *text = l->line + 1;

@@ -68,6 +68,8 @@ scene-test: build/scene build/scripts.lua
 	build/scene $(TDB) build/scripts.lua tests/scene.lua hands
 	build/scene $(TDB) build/scripts.lua tests/scene.lua reload
 	build/scene $(TDB) build/scripts.lua tests/scene.lua holsters
+	build/scene $(TDB) build/scripts.lua tests/scene.lua quick
+	build/scene $(TDB) build/scripts.lua tests/scene.lua grasp
 clean:
 	rm -rf *.elf build
 .PHONY: all test real-test scene-test clean

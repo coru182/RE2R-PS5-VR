@@ -73,13 +73,14 @@ local function aside(p, from, to) -- how far a place is from the line between tw
 end
 
 ---------------------------------------------------------------- the character's bones
-local function base_in(j, top) -- where a joint is in the axes of one that is above it, as the character was made
-    local p = V3(0, 0, 0)
+local function base_in(j, top) -- where a joint is in the axes of one that is above it, as the character was made, and how it is turned there
+    local p, turn = V3(0, 0, 0), AS_IT_IS
     for _ = 1, 8 do
-        p = j:call("get_BaseLocalPosition") + j:call("get_BaseLocalRotation") * p
+        local q = j:call("get_BaseLocalRotation")
+        p, turn = j:call("get_BaseLocalPosition") + q * p, (q * turn):normalized()
         j = j:call("get_Parent")
         if not j then return nil end
-        if j == top then return p end
+        if j == top then return p, turn end
     end
 end
 local function base_turn(j)
@@ -120,24 +121,38 @@ local function hand(a, side, joints) -- in the axes of the wrist: where the fing
     a.n = side == "l_" and a.f:cross(a.u) or a.u:cross(a.f)
     a.rest = vr.facing(a.f, a.u):inverse()
 end
--- One hand is the other one in a mirror, and so are the axes of their joints: how the fingers of one are says how those of the other have to
--- be to do the same. The signs of x, y and z of a turn, in each way of making it; those of a place are the opposite ones.
-local MIRRORS = { { 1, -1, -1 }, { -1, 1, -1 }, { -1, -1, 1 }, { 1, 1, 1 } }
-local function in_mirror(q, m) return Quaternion.new(q.w, q.x * m[1], q.y * m[2], q.z * m[3]) end
+-- One hand is the other one in a mirror: how the fingers of one are says how those of the other have to be to do the same. What is to the front of
+-- one, to its thumb and to its palm is so in the other. The axes of the joints are not always drawn as in a mirror: how much each one of the
+-- left hand is turned from there is the same in any posture, and it is seen in the one that the character was made with.
+local function mirrored(l, r, v) return l.f * v:dot(r.f) + l.u * v:dot(r.u) + l.n * v:dot(r.n) end
+local function mirrored_turn(l, r, q) -- in a mirror all turns go the other way
+    local a = mirrored(l, r, V3(q.x, q.y, q.z))
+    return Quaternion.new(q.w, -a.x, -a.y, -a.z)
+end
 local function mirror(l, r) -- nil if they are not like that
-    local with, best = {}, nil
-    for i, name in ipairs(l.called) do for k, other in ipairs(r.called) do if name == other then with[i] = r.digits[k] end end end
-    for k, m in ipairs(MIRRORS) do
-        local turn, far, many = 0, 0, 0
-        for i, j in pairs(with) do
-            local p, mine = j:call("get_BaseLocalPosition"), l.digits[i]
-            turn = max(turn, apart(in_mirror(j:call("get_BaseLocalRotation"), m), mine:call("get_BaseLocalRotation")))
-            far = max(far, (V3(-p.x * m[1], -p.y * m[2], -p.z * m[3]) - mine:call("get_BaseLocalPosition")):length())
-            many = many + 1
-        end
-        if many >= 8 and turn < 12 and far < 0.01 and not (best and best.turn + 1000 * best.far < turn + 1000 * far) then best = { m = m, with = with, turn = turn, far = far, k = k } end
+    local m = { with = {}, before = {}, after = {}, far = 0, turn = 0, many = 0 }
+    local function own(mine, other) -- how much a joint is turned from how the other one is seen in the mirror
+        if mine == l.wrist and other == r.wrist then return AS_IT_IS, 0 end
+        local p, q = base_in(mine, l.wrist)
+        local at, turn = base_in(other, r.wrist)
+        if not p or not at then return nil end
+        return (mirrored_turn(l, r, turn):inverse() * q):normalized(), (mirrored(l, r, at) - p):length()
     end
-    return best
+    for i, name in ipairs(l.called) do
+        for k, other in ipairs(r.called) do
+            if name == other then
+                local mine, its = l.digits[i], r.digits[k]
+                local after, far = own(mine, its)
+                local before = own(mine:call("get_Parent"), its:call("get_Parent"))
+                if after and before then
+                    m.with[i], m.before[i], m.after[i] = its, before:inverse(), after
+                    m.far, m.turn, m.many = max(m.far, far), max(m.turn, apart(after, AS_IT_IS)), m.many + 1
+                end
+            end
+        end
+    end
+    m.fits = m.many >= 8 and m.far < 0.03
+    return m
 end
 local function elbow(a, i) -- around what it bends, in the axes of the shoulder. sure: how much it was bent when that was seen
     local up = base_in(a.elbow, a.shoulder)
@@ -163,7 +178,8 @@ local function bones(b)
         said[i] = string.format("%s %s %s, fingers %.2f %.2f %.2f%s, thumb %.2f %.2f %.2f%s, elbow %.2f %.2f %.2f, knuckles %s", name_of(s), name_of(e), name_of(w), a.f.x, a.f.y, a.f.z, a.fingers and "" or " (a guess)", a.u.x, a.u.y, a.u.z,
             a.sided and "" or " (a guess)", a.hinge.x, a.hinge.y, a.hinge.z, a.knuckles)
     end
-    p.mirror = mirror(p.arms[LEFT], p.arms[RIGHT])
+    local pair = mirror(p.arms[LEFT], p.arms[RIGHT])
+    p.mirror = pair.fits and pair or nil
     -- What turns and moves all of it: the last one before the first of all, or the one that has that name.
     local above, j = {}, p.arms[RIGHT].shoulder:call("get_Parent")
     while j do above[#above + 1] = j j = j:call("get_Parent") end
@@ -178,7 +194,7 @@ local function bones(b)
     p.go = b.go
     local fit = comp(b.go, APP .. "IkArmFit")
     note("arms: %s; %s; all of it hangs from %s; the game's own hand on the gun: %s", said[1], said[2], p.base and name_of(base) or "nothing", fit and tostring(fit:get_field("UpdateTiming")) or "none")
-    note("fingers: %d and %d joints; %s", #p.arms[LEFT].digits, #p.arms[RIGHT].digits, p.mirror and string.format("one hand is the other in a mirror, way %d, but for %.1f degrees and %.1f mm", p.mirror.k, p.mirror.turn, 1000 * p.mirror.far) or "one hand is not the other in a mirror")
+    note("fingers: %d and %d joints; %s", #p.arms[LEFT].digits, #p.arms[RIGHT].digits, string.format("%s; %d are in both, at %.1f mm from there at most, and their axes at %.0f degrees", pair.fits and "one hand is the other in a mirror" or "one hand is not the other in a mirror", pair.many, 1000 * pair.far, pair.turn))
     return p
 end
 
@@ -232,7 +248,24 @@ function new_hands()
         g.kind, g.name, g.tries, g.again = nil, nil, 0, 0
     end
     local function shake(i, strength, ms) if CHOICE.buzz > 0 then vr.shake(i, strength * CHOICE.buzz // 2, ms) end end
-    local R = new_reload({ click = function() H.click() end, shake = shake }) -- core/reload.lua
+    local function holder(g) -- of the movements with which the character loads a gun: who, and how it hangs from them. nil: it is not in their hand
+        if not (P and P.cond and gun == g and g.mine and g.held ~= false) then return nil end
+        local by = HANGS.by:call(g.o)
+        local j, at, turn = by and HANGS.joint:get_data(by), nil, nil
+        if j then at, turn = HANGS.at:get_data(by), HANGS.turn:get_data(by)
+        else
+            local name, whose = tostring(T.get_ParentJoint:call(g.place) or ""), T.get_Parent:call(g.place)
+            j = name ~= "" and whose and whose:call("getJointByName(System.String)", name)
+            if j then
+                local back = J.get_Rotation:call(j):inverse()
+                at, turn = back * (PLACE:call(g.place) - J.get_Position:call(j)), (back * T.get_Rotation:call(g.place)):normalized()
+            end
+        end
+        local motion, l = P.cond:call("get_Motion"), P.arms[LEFT]
+        if not (motion and j) then return nil end
+        return { motion = motion:add_ref(), called = tostring(P.go:call("get_Name")), wrist = l.wrist, joint = j:add_ref(), at = at, turn = turn, digits = l.digits, palm = l.f * PALM + l.n * GRASP }
+    end
+    local R = new_reload({ click = function() H.click() end, shake = shake, body = holder }) -- core/reload.lua
     local holsters = new_holsters({ shake = shake }) -- core/holster.lua
     local function bag() -- what the character carries. The game can give it to them after everything else
         if not P.bag and (P.asked or -60) + 60 <= n then
@@ -242,6 +275,15 @@ function new_hands()
             if not b and not P.told then P.told = true note("the character has no inventory yet") end
         end
         return P.bag
+    end
+    local function spare() -- how many bullets for the gun in the hand the character carries, without those in it. nil: the game does not say
+        local slot, fit = bag() and P.bag:call("get_MainSlot"), LOADS.room:call(gun.o) or 0 -- fit: the smallest of what fits in the gun and what there is
+        if slot and (slot:call("get_AlwaysReloadable") == true or slot:call("get_Infinity") == true) then return math.huge end
+        local id = slot and slot:call("get_BulletID")
+        local k = id and id ~= 0 and P.bag:call("getNumber(app.ropeway.gamemastering.Item.ID)", id) or nil
+        if fit > 0 then return max(k or 0, fit) end
+        if (G.left:call(gun.o) or 0) == 0 then return 0 end -- nothing fits in an empty gun: there is nothing, whatever the bag says
+        return k
     end
     local function thing(o) -- what is known of something that a hand has
         local go = o:call("get_GameObject")
@@ -621,17 +663,18 @@ function new_hands()
     local function belt(v, palm, gap, free, grip, pressed, armed) -- palm: the left one. gap: from there to the gun. free: that gun can be loaded now. armed: there is a gun that is loaded from there
         local down, off, at = v.at.y - palm.y, level(palm - v.at):length(), v.face:inverse() * (palm - v.from)
         local there = down > BELT[1] and down < BELT[2] and off < BELT[3] and gap > INTO + 0.05 -- if not, the grip is for the gun
-        if free and there and (not P.there or n % 15 == 0) then P.room = LOADS.room:call(gun.o) or 0 end
+        if free and there and (not P.there or pressed or n % 15 == 0) then P.room = LOADS.room:call(gun.o) or 0 end
         local some, parts = free and there and P.room > 0, R.by_parts(gun)
-        local ready = free and there and R.takes(gun, some) == true
-        if ready and not P.ready and not P.clip then shake(LEFT, 70, 20) end
-        P.there, P.ready = free and there, ready
+        local ready, waits = false, false
+        if free and there then ready, waits = R.takes(gun, some, P.spare) end
+        if waits and not P.ready and not P.clip then shake(LEFT, 70, 20) end
+        P.there, P.ready = free and there, waits
         if P.clip and not (free and grip and P.clip.gun == gun) then
             if P.clip.gun == gun then try("it falls", R.drop, gun) end
             P.clip = nil
         end
         if P.clip then
-            if not P.clip.again then P.clip.off = P.clip.off or (at - P.clip.at):length() > OFF_BELT end
+            P.clip.off = P.clip.off or (at - P.clip.at):length() > OFF_BELT
             if P.clip.off and gap < INTO and not parts then
                 P.clip = nil
                 load_gun()
@@ -640,25 +683,26 @@ function new_hands()
             if ready then
                 P.clip = { at = at, gun = gun, n = n }
                 shake(LEFT, 130, 40)
-            elseif some then
+            elseif free and there then
                 shake(LEFT, 60, 15)
-                R.full(gun)
+                R.none(gun)
             end
             H.belts = (H.belts or 0) + 1
-            if H.belts <= 40 then note("the left hand %s, %.2f m under the eyes and %.2f m from them, %.2f m from the gun", ready and string.format("takes ammunition: there is room for %d", P.room) or some and "takes nothing: the magazine before is still in the gun" or free and there and "finds no ammunition for this gun, or no room" or "closes near the belt", down, off, gap) end
+            if H.belts <= 40 then note("the left hand %s, %.2f m under the eyes and %.2f m from them, %.2f m from the gun%s", ready and string.format("takes ammunition: there is room for %d", P.room) or free and there and "finds no ammunition for this gun, or no room" or "closes near the belt", down, off, gap, P.spare and string.format("; %.0f more in the bag", P.spare) or "") end
         end
         H.loads = P.clip ~= nil or armed and there -- with nothing to take too: the grip does not take the knife out there
     end
 
-    -- What the left hand takes is in it as the butt of the gun is in the right one, seen in a mirror: inside of the fist, against the palm.
-    local function in_left(v) local l, r = P.arms[LEFT], P.arms[RIGHT] return l.f * v:dot(r.f) + l.u * v:dot(r.u) + l.n * v:dot(r.n) end
-    local function bring(j, own, mid, up) -- a part of the gun. own: how it is turned in the gun; mid: from there to what is in the middle of the hand, in the axes of the gun; up: how it is turned in the hand, if it is not as in the gun
+    -- What the left hand takes is in it as the character has it there when they load the gun, if that is known. If not, a magazine as the butt of
+    -- the gun is in the right one, seen in a mirror: against the palm; and a shell inside of the fist.
+    local function in_left(v) return mirrored(P.arms[LEFT], P.arms[RIGHT], v) end
+    local function bring(own, mid, up, grip) -- where a part of the gun goes, and how it is turned. own: how it is in the gun; mid: from there to what is in the middle of the hand, in the axes of the gun; up: how it is turned in the fist; grip: see core/reload.lua
         local l = P.arms[LEFT]
         local w, q = l.free and l.w or l.got, l.free and l.wq or l.turn
+        if grip then return w + q * grip.at, (q * grip.turn):normalized() end
         local turn = vr.facing(in_left(gun.its_turn * OUT), in_left(gun.its_turn * TOP)) -- of a gun in that hand
         if up then turn = turn * up end
-        J.set_Position:call(j, w + q * (in_left(gun.its_at) - (mid and turn * mid or V3(0, 0, 0))))
-        J.set_Rotation:call(j, (q * turn * own):normalized())
+        return w + q * ((up and l.f * PALM + l.n * GRASP or in_left(gun.its_at)) - (mid and turn * mid or V3(0, 0, 0))), (q * turn * own):normalized()
     end
     local function take_magazine() -- while it takes ammunition
         local j = gun.magazine
@@ -667,12 +711,15 @@ function new_hands()
         J.set_LocalPosition:call(j, P.was.magazine[2])
         J.set_LocalRotation:call(j, P.was.magazine[3])
         local own, k = T.get_Rotation:call(gun.place):inverse() * J.get_Rotation:call(j), gun.k or {}
-        bring(j, own, k.mid, k.up)
+        local at, turn = bring(own, k.mid, k.up, gun.grip)
+        J.set_Position:call(j, at)
+        J.set_Rotation:call(j, turn)
     end
     local function fist() -- the fingers of the left hand, closed as those of the right one are around the butt
-        if not (P.mirror and gun and gun.mine) then return nil end
+        local m = P.mirror
+        if not (m and gun and gun.mine) then return nil end
         local out = {}
-        for i, j in pairs(P.mirror.with) do out[i] = in_mirror(J.get_LocalRotation:call(j), P.mirror.m) end
+        for i, j in pairs(m.with) do out[i] = (m.before[i] * mirrored_turn(P.arms[LEFT], P.arms[RIGHT], J.get_LocalRotation:call(j)) * m.after[i]):normalized() end
         return out
     end
 
@@ -794,9 +841,10 @@ function new_hands()
         loaded("stops")
         give_back_guns()
         knife, R.gun = nil, nil
+        try("only the gun", R.leave)
         holsters.leave()
         if P then
-            for _, k in ipairs({ "turn", "twist", "walks", "holds", "raised", "grips", "clip", "swing", "there", "ready", "palm_was", "rest", "at_gun", "pace", "seeks" }) do P[k] = nil end
+            for _, k in ipairs({ "turn", "twist", "walks", "holds", "raised", "grips", "clip", "swing", "there", "ready", "mine", "palm_was", "rest", "at_gun", "pace", "seeks" }) do P[k] = nil end
             for _, a in ipairs(P.arms) do a.mode, a.swap, a.shown, a.free = "game", 0, nil, true end
         end
         room[LEFT].gone, room[RIGHT].gone = nil, nil
@@ -913,6 +961,7 @@ function new_hands()
             keep_loading()
             H.loads = false
             local armed = CHOICE.load ~= "button" and right and gun ~= nil and gun.mine and gun.f ~= nil
+            if armed and (pressed or P.spare_of ~= gun or n % 15 == 0) then P.spare, P.spare_of = try("spare", spare), gun end
             if left then belt(v, lp, gap, armed and not (on_gun or is.IsChangeWeapon or loading or H.hold), grip, pressed, armed) else P.clip = nil end
             return true
         end) then loading, P.clip, H.loads = nil, nil, false end
@@ -927,7 +976,7 @@ function new_hands()
             local turns = P.turn_was and 2 * math.acos(min(1, abs((P.turn_was:inverse() * turn).w))) / max(0.004, dt) or 0
             P.turn_was = turn
             local ok, is_at_it = pcall(R.frame, gun, { palm = left and lp or nil, seen = seen(LEFT), grip = grip, pressed = pressed, other = two and two.on and rp + rq * (two.palm - r.f * PALM) or nil, held = H.hold, clip = P.clip, left = G.left:call(gun.o) or 0,
-                loads = is.IsReload, turns = turns, shoots = shoots, dt = dt })
+                loads = is.IsReload, turns = turns, shoots = shoots, spare = P.spare, dt = dt })
             if not ok then
                 failed("reload", is_at_it)
                 R.fails = (R.fails or 0) + 1
@@ -935,8 +984,9 @@ function new_hands()
             end
             at_it = ok and is_at_it
             if R.used(gun) then P.clip = nil end
-            local button = (S.buttons or 0) & LOADS_IT ~= 0 and not S.quiet
-            if button and not P.button and CHOICE.load == "manual" and not (P.clip or on_gun) then R.button(gun) end
+            local button, ready = (S.buttons or 0) & LOADS_IT ~= 0 and not S.quiet, P.clip ~= nil and gun.k.kind ~= "shells" -- the new one is in the hand: that button makes room for it
+            P.mine = ready or P.mine and button -- until it is let go of
+            if button and not P.button and (CHOICE.load == "manual" or ready) and not on_gun then R.button(gun, P.clip ~= nil) end
             P.button = button
             if shoots and R.shut(gun) then
                 H.click()
@@ -1023,10 +1073,8 @@ function new_hands()
         if P.clip and not R.gun then try("magazine", take_magazine) end
         -- Its fingers: around the gun, if the game does not have them there; in a fist, with what it has taken or if the player closes it.
         local open, to = two and two.digits, nil
-        if P.clip then to = not (gun.k and gun.k.wide) and fist() or open or fist()
-        elseif l.mode == "slide" then -- not so closed: it is wider than the butt
-            to = fist() or open
-            if open and to ~= open then for i, q in pairs(to) do to[i] = open[i] and q:slerp(open[i], 0.5):normalized() or q end end
+        if P.clip then to = gun.grip and gun.grip.digits or gun.k and gun.k.up and fist() or open or fist()
+        elseif l.mode == "slide" then to = open or fist()
         elseif l.mode == "gun" then to = not on_gun and P.holds <= HOLDING and open or nil
         elseif l.mode == "hand" and grip and not is.TakeFlashLight then to = fist() end
         l.curl = max(0, min(1, (l.curl or 0) + (to and 1 or -1) / SWAP))
@@ -1044,7 +1092,7 @@ function new_hands()
     function H.doing() -- for the part that reads the controllers
         if not H.used or H.throws then return 0 end
         return vr.DO_HANDS | ((H.hold or H.near or H.loads) and vr.DO_HOLD or 0) | (H.points and gun and vr.DO_GUN or 0) | (H.aims and vr.DO_AIM or 0) | (is.IsHold and is.EnableAttack and vr.DO_READY or 0) | (R.gun and R.shut(R.gun) and vr.DO_SHUT or 0)
-            | (R.gun and CHOICE.load == "manual" and vr.DO_LOAD or 0) | (holsters.at and vr.DO_HOLSTER or 0)
+            | (R.gun and (CHOICE.load == "manual" or P.mine) and vr.DO_LOAD or 0) | (holsters.at and vr.DO_HOLSTER or 0)
     end
     -- The flashlight: the game takes it out where it is dark, and puts it away where it is not. What the player asks for goes before that:
     -- on, it stays, and off too, until it gets dark another time. It does not go away and come back by the arms of the character: while

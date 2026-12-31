@@ -43,12 +43,18 @@ static bool spanish; /* what the player reads: see language() in loader.c */
     "Falta tirar de la corredera: agarrala con el grip izquierdo, para atras y soltala.")
 #define T_PUMP SAYS("It has to be pumped: with your left hand on the pump, back and forwards.", \
     "Falta bombear: con la mano izquierda en la bomba, para atras y para adelante.")
-#define T_SHELLS SAYS("There are no shells: your left hand at your belt, its grip, and take them to the gun.", \
-    "Sin cartuchos: mano izquierda en el cinturon, su grip, y llevalos hasta el arma.")
+#define T_SHELLS SAYS("There are no shells: your left hand at your belt, its grip, and take one to the gun.", \
+    "Sin cartuchos: mano izquierda en el cinturon, su grip, y lleva uno hasta el arma.")
 #define T_OPEN SAYS("First open the gun: your left hand in the middle of it, and its grip.", \
     "Primero abri el arma: mano izquierda en el medio y su grip.")
 #define T_CLOSE SAYS("The gun has to be closed: the left grip again, or a flick of the wrist.", \
     "Falta cerrar el arma: el grip izquierdo otra vez, o una sacudida de la muneca.")
+#define T_UNLOCK SAYS("First open the gun: with Circle.", \
+    "Primero abri el arma: con Circulo.")
+#define T_FULL SAYS("The magazine before is still in the gun: Circle drops it, and the new one goes in.", \
+    "El arma todavia tiene el cargador anterior: Circulo lo suelta, y entra el nuevo.")
+#define T_EMPTY SAYS("You have no ammunition left for this gun.", \
+    "No te queda municion para esta arma.")
 #define T_NOTED SAYS("Marked in the report. When you close RE2 it is in /data/re2vr/re2vr.txt.", \
     "Anotado en el informe. Cuando cierres RE2 esta en /data/re2vr/re2vr.txt.")
 #define T_WAYS SAYS("way 1 of 4: 90 frames", \

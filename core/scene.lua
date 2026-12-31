@@ -899,16 +899,17 @@ local function remember() -- for when the game is opened another time: the loade
     end
     log.info("@keep " .. (1 | (c.first and 0 or 2) | c.blend << 2 | (c.up + 64) << 4 | (c.front + 64) << 11 | (c.hands and 0 or 1) << 18 | (c.walk and 0 or 1) << 19 | (c.tilt // 5 & 15) << 20 | (c.raise and 0 or 1) << 24 | (c.torch and 1 or 0) << 25
         | ({ parts = 0, button = 1, belt = 2, manual = 3 })[c.load] << 26 | (S.reads or 0) << 28 | (c.turn // 15 + 1) // 2 << 30 | (c.cross and 0 or 1) << 32 | (2 - c.buzz) << 33 | (c.crisp and 0 or 1) << 35 | (c.spanish and 2 or 1) << 36
-        | (c.holster and 0 or 1) << 38 | (c.messages and 0 or 1) << 39))
+        | (c.holster and 0 or 1) << 38 | (c.messages and 0 or 1) << 39 | (S.holds or 0) << 40 | (S.twins or 0) << 42))
 end
 local function remind(v)
     local b, up, front, tilt = v >> 2 & 3, (v >> 4 & 127) - 64, (v >> 11 & 127) - 64, ((v >> 20 & 15 ~ 8) - 8) * 5
     local turn, buzz = ({ [0] = 0, 30, 45 })[v >> 30 & 3], 2 - (v >> 33 & 3)
-    if v & 1 == 0 or v >> 36 & 3 > 2 or v >> 40 ~= 0 or not BLENDS[b] or abs(up) > 30 or abs(front) > 30 or abs(tilt) > 30 or not turn or buzz < 0 then return end
+    if v & 1 == 0 or v >> 36 & 3 > 2 or v >> 44 ~= 0 or not BLENDS[b] or abs(up) > 30 or abs(front) > 30 or abs(tilt) > 30 or not turn or buzz < 0 then return end
     local c = CHOICE
     c.first, c.blend, c.up, c.front, c.hands, c.walk, c.tilt, c.raise, c.torch = v & 2 == 0, b, up, front, v >> 18 & 1 == 0, v >> 19 & 1 == 0, tilt, v >> 24 & 1 == 0, v >> 25 & 1 == 1
     c.load, c.turn, c.cross, c.buzz, S.reads = ({ [0] = "parts", "button", "belt", "manual" })[v >> 26 & 3], turn, v >> 32 & 1 == 0, buzz, v >> 28 & 3
     c.crisp, c.spanish, c.holster, c.messages = v >> 35 & 1 == 0, ({ false, true })[v >> 36 & 3], v >> 38 & 1 == 0, v >> 39 & 1 == 0
+    S.holds, S.twins = v >> 40 & 3, v >> 42 & 3
     note("chosen another time: %s, eyes %+d and %+d cm, blend %d, hands %s at %+d degrees, aims %s, walks to %s, flashlight %s, loads by %s, turns %s, crosshair %s, vibration %d, %s, %s, messages %s", c.first and "first person" or "third person", up, front, b,
         c.hands and "of the player" or "of the game", tilt, c.raise and "with the gun up" or "with a button", c.walk and "where the player looks" or "the front", c.torch and "along the hand" or "as it is held", "the " .. c.load,
         turn == 0 and "little by little" or turn .. " degrees at once", c.cross and "on" or "off", buzz, c.crisp and "sharper than the game" or "as sharp as in the game", c.holster and "guns are put away on the body" or "guns are not put away on the body", c.messages and "on" or "only of what fails")
@@ -997,7 +998,8 @@ local function options()
             { T("Pistol, submachine gun: 1", "Pistola o subfusil: 1"), T("Grip at the butt: the magazine falls", "Grip en la culata: cae el cargador") },
             { T("2", "2"), T("Grip at your belt, and take the new one to it", "Grip en el cinturón, y llevá el nuevo hasta ahí") },
             { T("3, if it was empty", "3, si estaba vacía"), T("Grip on the slide: pull it back and let go", "Grip en la corredera: tirá para atrás y soltá") },
-            { T("Shotgun: to load it", "Escopeta: para cargarla"), T("Grip at your belt, and take each shell to it", "Grip en el cinturón, y acercá cada cartucho") },
+            { T("In a hurry", "Recarga rápida"), T("The new one in your hand, Circle, and it goes in", "El nuevo en la mano, Círculo, y entra") },
+            { T("Shotgun: to load it", "Escopeta: para cargarla"), T("Grip at your belt, one shell each time", "Grip en el cinturón, un cartucho cada vez") },
             { T("after each shot", "después de cada tiro"), T("Hold the pump: back and forwards", "Sosteniendo la bomba: para atrás y para adelante") },
             { T("Revolver, grenades: 1", "Revólver o granadas: 1"), T("Grip in the middle of the gun: it opens", "Grip en el medio del arma: se abre") },
             { T("2", "2"), T("Grip at your belt, and take the rounds to it", "Grip en el cinturón, y llevá las balas hasta ahí") },

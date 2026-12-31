@@ -54,7 +54,9 @@ The rest of the time the game does not know: it moves the character, plays its a
 
 ## 6. Reloading
 
-All the guns of the game name their parts the same way: slide, trigger, magazine. Where each part goes, and when, is in the animation that the game plays when the character reloads. The scripts read those animations a few samples per frame, the first time that each gun is in the hand, and from then on move the parts with the hand of the player. The bullets go in with the game's own function, so what it counts is what there is.
+All the guns of the game name their parts the same way: slide, trigger, magazine. Where each part goes, and when, is in the animation that the game plays when the character reloads. The scripts read those animations a few samples per frame, the first time that each gun is in the hand, and from then on move the parts with the hand of the player. The bullets go in with the game's own function, so what it counts is what there is, and with none left there is nothing to take from the belt.
+
+The animation of the character that goes with that one says how they have a shell in the hand, and that is how you have it. A gun has only one magazine: for the new one to be in your hand while the old one is still in its place, or falls, there is a second copy of the gun of which only the magazine is seen.
 
 ## 7. Safety
 

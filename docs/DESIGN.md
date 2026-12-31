@@ -335,19 +335,39 @@ knife went away in some positions.
 - **What is in the hand.** Version 10 looked at how far a gun is from the wrist and which way it points to know if it is held. The rocket
   launcher rests on the shoulder, so it was taken as put away. The game says it: a thing that is put away hangs from a joint of the body
   (`Implement.get_AttachJoint`), and one in the hand hangs from the arm or from below it.
-- **How the left hand has something.** One hand is the other one in a mirror, and so are the axes of their joints. The game says how the right one
-  has the butt of a gun: where that is in its wrist, and how each finger is bent. Seen in a mirror (x of each turn as it is, y and z the other way
-  around; the signs are looked for in the skeleton, not assumed) that is a left hand with something as thick in the fist. The middle of a
-  magazine goes where the origin of the gun is in the right hand, turned as the gun. A shell goes on its end, its front out of the side of
-  the thumb. Around a tank the fingers are the ones of the hand that holds the gun, more open. Build 13 put all of it over the bones of the
-  palm, with the wrong side of the thumb and the hand open.
+- **How the left hand has something.** One hand is the other one in a mirror. The game says how the right one has the butt of a gun: where that
+  is in its wrist, and how each finger is bent. Seen in a mirror (x of each turn as it is, y and z the other way around; the signs are looked for in
+  the skeleton, not assumed) that is a left hand with something as thick in the fist. The middle of a magazine goes where the origin of the
+  gun is in the right hand, turned as the gun. Its fingers, and those around a tank, are the ones of the hand that holds the gun, more
+  open. Build 13 put all of it over the bones of the palm, with the wrong side of the thumb and the hand open.
+- **A mirror for the joints, not for their axes.** The knuckles of one hand are where the mirror puts those of the other, to the millimetre. The
+  axes of each joint are not turned as in the mirror: they were drawn another way. So how much each joint of the fingers is turned from what
+  the mirror shows, and the one that it hangs from too, is taken once from the hands as they were made, and goes before and after each turn that is copied.
+  Build 14 wanted the axes to be alike, found that they were not, and gave up: the left hand stayed open, with the shell at the end of the thumb.
+- **A shell, as the character has it.** The loading animation of the gun says where the shell is in the gun; the one of the character, where
+  both hands are. Together, where the shell is in the left hand. The movements of the character (`SurvivorCondition.get_Motion`) are looked
+  at as those of the gun, without playing them, for the ones that take as long as the gun's, and both arms are followed from the chest to the wrist.
+  The longest while in which the shell is out of the gun and stays at one place of the hand, within 16 cm of the palm, is how it is held, with
+  the fingers of that moment. If there is none, it goes in the middle of the fist, its front out of the side of the thumb. Magazines do
+  not need it. The report says which movements there were, and what came of them.
+- **What there is left.** The gun says how many bullets go into it, and that is the smallest of its room and what the character carries: with a
+  full gun it says nothing about the bag. The bag does (`survivor.Inventory.getNumber`, with the ammunition that the slot of the gun has chosen). With
+  none, there is no magazine at the belt; the one that has just come out can go back if it had something in it.
+- **Two magazines at once.** To take the new one before the old one is out, both have to be seen, and the gun has one. There is another object with
+  the mesh and the materials of the gun, all of it 50 metres under the floor except for the joint of the magazine. It is made once for each gun, is
+  not drawn while nobody needs it, and goes away with the gun. What it takes to be ready is waited for, and it is looked at once before it is used:
+  if the magazine does not end where it is told to, there is only one, as before, for the hand first and for the floor after that.
+- **What is asked only twice.** Looking at animations that nobody plays, those of the character too, and making that second object are
+  things that the game does not do by itself. Before each one starts, that is written down with what the player has chosen; if the game goes away in the middle of it twice,
+  it is not done again.
 - **The slide** is wide: a hand can take it anywhere from its middle to its back end (where the hammer is, if there is one), at the height of the
   barrel, which goes through the middle of it. It takes it where it is along that line, so nothing jumps, and the palm goes on top, leaning up to 35 degrees to
   how the player has it. The bones of a palm are 2.8 cm from what it closes around.
 - **The parts can be made again.** Coming back from the item box the game gives the same gun other joints, and the ones of before say
   nothing or raise an exception. Each frame asks whether they are still there (`via.Joint.get_Valid`), and looks for them again by their name.
 - **Only by hand.** The scripts say so (`DO_LOAD`), and Circle is not Square any more: it is read by them, and takes the magazine out, or
-  opens and closes what opens. With a gun that they do not load by its parts it is the game's.
+  opens and closes what opens. With a gun that they do not load by its parts it is the game's. With a new magazine in the left hand it is theirs in
+  the other way of loading too, until it is let go of: the old one falls, and 0.12 seconds later the new one can go in.
 - **Where the guns are put away** (`core/holster.lua`): two boxes in the axes of the chest, from the eyes: at the right hip, opposite
   the belt of the left hand, and over the right shoulder. The headset does not see a hand behind the head, so there the last
   place where it was seen counts, for two seconds and with some margin. While the hand is in one, its grip does not aim (`DO_HOLSTER`), and once pressed
@@ -381,7 +401,10 @@ is pumped by hand and shoots after it, the rocket launcher shoots where it point
 left hand had things turned and out of the fist, took hold of the gun when it went to load it, and the weapons to choose from were
 hard to see. The animations of the guns have no sounds: parts click.
 
-Not seen on a console yet: what build 14 changes of that, the holsters, loading only by hand, and guns that open.
+With build 14: loading only by hand, with Circle to let the magazine out. A shell was still at the end of the thumb and was good for four, and there
+were magazines at the belt with no bullets left.
+
+Not seen on a console yet: what build 15 changes of that, the holsters, and guns that open.
 
 ## A block of video memory, given back twice
 

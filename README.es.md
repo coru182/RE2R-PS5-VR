@@ -54,7 +54,7 @@ Siguen los de [REFramework](https://github.com/praydog/REFramework), el mod de V
 | **Gatillo izquierdo** apretado + **stick izquierdo** | La cruceta: cambiar de arma |
 | **Stick izquierdo** / apretado | Caminar hacia donde mirás / correr |
 | **Stick derecho** / apretado | Girar / otro tipo de munición |
-| **Círculo** | Recargar, como en el juego. Si elegiste recargar [solo a mano](#recargar), suelta el cargador |
+| **Círculo** | Recargar, como en el juego. Con un cargador nuevo en la mano izquierda, o si elegiste recargar [solo a mano](#recargar), suelta el que está en el arma |
 | **Cruz** / **Triángulo** | Acción / inventario |
 | **Options** / mantenido | Pausa / mapa |
 | **L3 + R3**, un toque | El menú del mod. En los menús del juego, centra la vista |
@@ -76,12 +76,14 @@ Con la mano izquierda y su grip. Con **Recarga**, en el menú, elegís cómo:
 | Arma | Cómo |
 |---|---|
 | **Pistolas y subfusiles** | 1. Grip en la culata, o en el cargador: sale y cae<br>2. Grip en el cinturón: aparece otro en tu mano. Llevalo hasta el arma<br>3. Si el arma estaba vacía, agarrá la corredera con el grip, tirá para atrás y soltala |
-| **Escopetas** | Grip en el cinturón y acercá cada cartucho. Después de cada tiro, bombeá: con la mano izquierda en la bomba, para atrás y para adelante |
+| **Escopetas** | Grip en el cinturón y acercá el cartucho, uno por viaje. Después de cada tiro, bombeá: con la mano izquierda en la bomba, para atrás y para adelante |
 | **Revólveres y lanzagranadas** | 1. Grip en el medio del arma: se abre<br>2. Grip en el cinturón, y llevá las balas<br>3. Grip otra vez, o una sacudida de la muñeca: se cierra |
 | **Lanzallamas y Spark Shot** | Como un cargador, sin corredera: sale el tanque y entra otro |
 | **Las demás** | Grip en el cinturón, y llevá la munición hasta el arma |
 
-Como en un arma de verdad, la corredera solo hace falta si no quedaba nada en la recámara. Un cargador que sacás no pierde sus balas. Mientras el arma espera que la cargues, la mano izquierda no la agarra sola.
+**Si estás apurado**, agarrá primero el cargador nuevo: grip en el cinturón y, mientras llevás la mano al arma, **Círculo**. El viejo cae y entra el nuevo. Un revólver o un lanzagranadas se abre con él, y entran las balas.
+
+Como en un arma de verdad, la corredera solo hace falta si no quedaba nada en la recámara. Un cargador que sacás no pierde sus balas. Sin munición no hay nada en el cinturón, salvo para devolver el cargador que acabás de sacar. Mientras el arma espera que la cargues, la mano izquierda no la agarra sola.
 
 ## Guardar el arma
 

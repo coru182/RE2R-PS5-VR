@@ -1,46 +1,53 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- Loading a gun by its parts, as with a real one. The left hand takes the magazine out, and it falls; brings another one from the belt and
--- puts it in; and pulls the slide, if there was nothing left to shoot. Into a shotgun the shells go one by one, and it is pumped after
--- each shot. What opens is opened, filled and closed. Until all of that is done, the trigger does nothing.
+-- puts it in; and pulls the slide, if there was nothing left to shoot. Who is in a hurry brings the new one first, and the button drops the
+-- one before. Into a shotgun the shells go one by one, each one from the belt, and it is pumped after each shot. What opens is opened,
+-- filled and closed. Until all of that is done, the trigger does nothing.
 -- Which parts a gun has, where they go and what they sound like is in its own movements, the ones that the game plays when the
 -- character loads it. They are read once, a few in each frame; what they do not say comes from a table.
 -- The bullets are the game's: they go in with its own function, and what it counts is what there is.
---   local r = new_reload({ click = , shake = })
+--   local r = new_reload({ click = , shake = , body = })   body(gun): the character that has it, for how they hold what goes in; nil if they do not
 --   r.meet(gun)            a gun that has just come to the hand: what kind it is. gun: as in core/hands.lua
 --   r.by_parts(gun)        whether it is loaded this way. If not, what comes from the belt goes in and that is all
---   r.takes(gun, some)     whether what comes from the belt can go in: a magazine only without the one before. some: there is room for bullets
+--   r.takes(gun, some, spare)   whether there is something to take from the belt, and whether the gun waits for it. some: there are bullets for it, and
+--                          room; spare: the ones that the character carries, without those in it; nil if nobody knows
 --   r.frame(gun, c)        in each frame, before the arms. c: palm, the left one, nil if it has something else to do; grip, pressed; other,
 --                          where that hand goes to hold the gun; held, that it does; clip, what it brings; left, the bullets in the gun;
 --                          loads, that the game does it; turns, radians per second of the right hand; seen, whether there is a left one;
---                          shoots, that the trigger has just been pulled; dt. Returns whether that hand is at it
+--                          shoots, that the trigger has just been pulled; spare; dt. Returns whether that hand is at it
 --   r.used(gun)            whether what the left hand brought is not in it any more
 --   r.asks(gun)            whether it waits for something else of the left hand than to be held
---   r.button(gun)          the button of loading, for who loads only by hand: the magazine comes out, or it opens and closes
+--   r.none(gun)            the left hand looks for ammunition, and there is none
+--   r.button(gun, has)     the button of loading, for who loads only by hand: the magazine comes out, or it opens and closes. has: the new one is in the
+--                          left hand, so it only makes room for it
 --   r.hand(gun)            where the middle of the closed hand goes, its fingers and its thumb, in the axes of the gun, while it has a part of it
 --   r.fired(gun)           it has just shot
 --   r.drop(gun)            the left hand opens with what it was bringing
 --   r.ask(equipment)       more than once in a frame: the gun forgets that it has to pump unless it is right before it looks
 --   r.shut(gun)            whether the trigger does nothing
---   r.pose(gun, with, bring)   the parts, where they have to be, once the game has put them where it wants. bring: puts one in the left hand,
---                          see core/hands.lua
+--   r.pose(gun, with, bring)   the parts, where they have to be, once the game has put them where it wants. bring: where one goes in the left
+--                          hand, see core/hands.lua
 --   r.back()               as the game had them
---   r.study()              in each frame: a bit more of what the movements say
+--   r.study()              in each frame: a bit more of what the movements say, and of what it takes to see two magazines at once
+--   r.leave()              nobody has it: what is not of the gun is not seen
+--   gun.grip               how the character holds what goes into it, once that is known: at, turn, in the axes of the left wrist; digits
 -- It goes after core/scene.lua and before core/hands.lua, in the same file, and uses what is in the first one.
 ;(function() -- with room for its own names
 local V3 = Vector3f.new
 local LEFT, RIGHT = 1, 2
 local NOTHING, OUT, TOP, AS_IT_IS = V3(0, 0, 0), V3(0, 0, 1), V3(0, 1, 0), Quaternion.new(1, 0, 0, 0)
 local GRAVITY, LIES, FAR = 9.8, 20, 6   -- metres per second per second; seconds that a magazine stays on the floor, and metres to it
--- How near the left hand has to be, in metres: to take the magazine out, to put one in, to go for another shell, to take the slide, the same
--- when nothing asks for it, to open, and to go on with the slide
-local EJECTS, ENTERS, AGAIN, PULLS, PLAYS, OPENS, LEAVES_IT = 0.13, 0.15, 0.19, 0.2, 0.1, 0.16, 0.36
+-- How near the left hand has to be, in metres: to take the magazine out, to put one in, to take the slide, the same when nothing asks for it, to
+-- open, and to go on with the slide
+local EJECTS, ENTERS, PULLS, PLAYS, OPENS, LEAVES_IT = 0.13, 0.15, 0.2, 0.1, 0.16, 0.36
+local CLEARS = 0.12                     -- seconds from one magazine out to the other one in
+local DEEP = V3(0, -50, 0)              -- where the rest of a gun is when only its magazine is wanted
 local UNDER, OVER = 0.03, 0.028         -- metres from the end of the magazine to the middle of the hand that has it; and from the middle of the slide to the palm over it
 local SURE = 0.03                       -- and how much closer to the magazine than to where it holds the gun, for a hand that is holding it
 local FULLY, HALF = 0.8, 0.35           -- of how far a slide goes: it has been pulled, and it is back
 local ALONG = 0.07                      -- metres that the hand that pumps can go to a side
 local SLIDES_OUT, GOES_IN, SNAPS, SWINGS = 0.09, 0.12, 0.05, 0.16 -- seconds that each of them takes
 local FLICK = 7                         -- radians per second: the right hand closes it by itself
-local HANDFUL = 4                       -- shells that the hand takes from the belt
 local PUMPS, HUSH = 45, 90              -- frames: how long the gun is asked to pump, and how long its own movement of that is not seen: the hand makes it
 local ALONE, MISSES = 1, 120            -- seconds without a left hand, and it is pumped by itself; frames that a shot can take
 local HINTS, HINT_AGAIN = 2, 900        -- how many times the player is told what to do, and frames between two of them
@@ -48,12 +55,12 @@ local HINTS, HINT_AGAIN = 2, 900        -- how many times the player is told wha
 -- _03: the trigger. _04: the magazine, or the shell. Metres, in the axes of the gun: x to its left, y up, z to its front.
 --   out: to where the magazine comes out; long: how much of it is inside; pull: how far the slide goes; stays: it does when nothing is left;
 --   grab: from the slide to where the hand takes it. That of a pistol, anywhere from its back end to its middle; port: where the shells go in
--- And for the hand that brings ammunition: mid, from the part to what is in the middle of that hand; up, how it is turned there; wide, it does not
--- close around it. A shell goes with its front out of the side of the thumb.
+-- And for the hand that brings ammunition, until it is known how the character does: mid, from the part to what is in the middle of that hand; up, how
+-- it is turned there; wide, it does not close around it. A shell goes with its front out of the side of the thumb, and mid is from the fist.
 local ON_END = Quaternion.new(cos(rad(-45)), sin(rad(-45)), 0, 0)
 local PISTOL = { kind = "magazine", part = "_04", slide = "_01", out = V3(0, -0.96, -0.28), long = 0.085, pull = 0.04, stays = true, mid = V3(0, -0.04, -0.012) }
-local OPEN = { kind = "opens", part = "_04", port = V3(0.02, 0.05, 0.05), opens = true, mid = V3(0, 0, -0.02), up = ON_END }
-local SHOTGUN = { kind = "shells", part = "_04", slide = "_01", port = V3(0, -0.02, 0.17), pull = 0.09, mid = V3(0, 0, -0.03), up = ON_END }
+local OPEN = { kind = "opens", part = "_04", port = V3(0.02, 0.05, 0.05), opens = true, mid = V3(0, 0, 0), up = ON_END }
+local SHOTGUN = { kind = "shells", part = "_04", slide = "_01", port = V3(0, -0.02, 0.17), pull = 0.09, mid = V3(0, 0, 0), up = ON_END }
 local TANK = { kind = "magazine", part = "_04", out = V3(0, -1, 0), long = 0.1, studied = true, mid = V3(0.02, 0, 0), wide = true }
 local KINDS = {
     [0] = PISTOL, [100] = PISTOL, [200] = PISTOL, [400] = PISTOL, [600] = PISTOL, [700] = PISTOL, [3000] = PISTOL, [7000] = PISTOL, [7010] = PISTOL, [7020] = PISTOL, [7030] = PISTOL,
@@ -68,6 +75,12 @@ local SOUND = 1                         -- of via.motion.SequenceCategory
 local MOTION, U32 = 1, 7                -- of via.motion.MotionType, the ones that have joints; and of via.timeline.PropertyType
 local COARSE, FINE, BIT = 12, 120, 6    -- how many pieces of each movement are looked at, the same for the one of loading, and joints in each frame
 local MOVED, GONE, BENT = 0.005, 0.08, 20 -- metres that a joint moves, for it to count, and to leave the gun; and degrees that something turns to open it
+-- What the character has in the left hand: metres from the palm, and that it is out of the gun; metres and degrees that it can move in the hand, and still
+-- be held; for how many pictures; and how many of the character's movements are looked at: banks, of each one, in each frame, and as closely as it takes.
+local IN_HAND, OUT_OF, KEEPS, TURNS_IN, HELD = 0.16, 0.02, 0.012, 12, 4
+local BANKS, WAYS, AT_ONCE, CLOSELY = 96, 600, 12, 6
+local MESH = "via.render.Mesh"
+local COMES, SHOWN = 240, 60            -- frames: for the game to have the second magazine ready; and that it is seen on top of the first one, to know that it can be
 local QUARTER = math.pi / 4
 
 local function made(j) -- where a joint is in the gun and how it is turned there, as the gun was made
@@ -90,7 +103,7 @@ function new_reload(tools)
     local MOVES, NODE, TREE = fn(ITEM, "get_Motion"), fn("via.behaviortree.BehaviorTree", "getCurrentNodeName"), fn(ITEM, "get_MotionFsm")
     local PUMP, SHELL = fn(APP .. "survivor.Equipment", "requestPumpAction"), fn(GUN, "createCartridge")
     local SIZE = { fn("via.Joint", "get_LocalScale"), fn("via.Joint", "set_LocalScale") }
-    local TURN = fn("via.Transform", "get_Rotation")
+    local TURN, MOVE_TO = fn("via.Transform", "get_Rotation"), fn("via.Transform", "set_Position")
     local R = {}
     local was = {}                      -- the joints that are not where the game had them: each one with its place, turn and size
     local shake = tools.shake
@@ -154,14 +167,17 @@ function new_reload(tools)
         end
         if k.kind == "shells" and not g.slide then g.k = PLAIN end
         R.asked = R.asked or {}
-        R.asked[#R.asked + 1] = g
+        R.asked[#R.asked + 1] = { what = "reads", g = g }
     end
     function R.by_parts(g) return (CHOICE.load == "parts" or CHOICE.load == "manual") and g ~= nil and g.k ~= nil and g.k ~= PLAIN and not R.off end
-    function R.takes(g, some)
+    local function some_left(m) return (m.spare or 1) > 0 end -- if nobody knows, there are
+    function R.takes(g, some, spare)
         local m = R.by_parts(g) and g.m
-        if not m then return some end
-        if g.k.kind == "magazine" then return not m.inside end -- the one that came out could be full
-        return some and (g.k.kind == "shells" or m.open == true)
+        if not m then return some, some end
+        m.spare = spare
+        if g.k.kind ~= "magazine" then return some, some and (g.k.kind == "shells" or m.open == true) end
+        local can = some_left(m) or not m.inside and m.had ~= 0 -- with none left, the one that came out, if it had something in it
+        return can, can and not m.inside
     end
     -- What to do now, for who does not know: the loader turns it into a notification. Each one, only a few times.
     local hints = {}
@@ -172,11 +188,12 @@ function new_reload(tools)
     end
     function R.stuck(g) -- the trigger was pulled, and it does nothing
         local m, kind = g.m, g.k.kind
-        if kind == "magazine" then hint(not m.inside and "magazine" or m.had > 0 and "slide" or CHOICE.load == "manual" and "release" or "eject")
+        if m.had == 0 and not some_left(m) and not m.open then hint("empty")
+        elseif kind == "magazine" then hint(not m.inside and "magazine" or m.had > 0 and "slide" or CHOICE.load == "manual" and "release" or "eject")
         elseif kind == "shells" then hint(m.had > 0 and "pump" or "shells")
         else hint(m.open and "close" or "open") end
     end
-    function R.full(g) hint(g.k.kind == "opens" and "open" or CHOICE.load == "manual" and "release" or "eject") end -- the hand looks for ammunition with the magazine before still in the gun
+    function R.none(g) if R.by_parts(g) and g.m and not some_left(g.m) then hint("empty") end end
     local function room(g, now)
         local m = g.m
         if now or not m.room or n % 10 == 0 then m.room = ROOM:call(g.o) or 0 end
@@ -196,7 +213,7 @@ function new_reload(tools)
         local m, kind = g.m, g.k.kind
         if not m or m.n < n - 2 then return false end
         local for_more = (m.room or 0) > 0
-        if kind == "magazine" then return not m.inside or not m.ready and (m.had > 0 or for_more) end
+        if kind == "magazine" then return not m.inside and (m.had ~= 0 or some_left(m)) or m.inside and not m.ready and (m.had > 0 or for_more) end
         if kind == "shells" then return m.had == 0 and for_more end
         return m.open == true or not m.ready and for_more
     end
@@ -204,7 +221,7 @@ function new_reload(tools)
     function R.fired(g) if g.m then g.m.shot = true end end
     function R.drop(g) -- what the left hand had
         local m = g.m
-        if not (R.by_parts(g) and m and m.from and g.gp and g.k.kind == "magazine" and not m.inside) then return end
+        if not (R.by_parts(g) and m and m.from and g.gp and g.k.kind == "magazine") then return end
         m.fall = { t = 0, at = 0, pos = g.gp + g.gq * m.from, turn = (g.gq * m.from_turn):normalized(), by = NOTHING, side = g.gq * V3(1, 0, 0) }
         m.from = nil
     end
@@ -227,7 +244,7 @@ function new_reload(tools)
     end
     local function eject(g)
         local m = g.m
-        m.inside, m.goes_in = false, nil
+        m.inside, m.goes_in, m.cleared = false, nil, 0
         m.fall = { t = 0, at = 0 }
         sound(g, "out")
         shake(RIGHT, 120, 40) shake(LEFT, 120, 40)
@@ -242,24 +259,23 @@ function new_reload(tools)
         g.m.open, g.m.inside = false, true
         chambered(g, how)
     end
-    function R.button(g)
+    function R.button(g, has)
         local m, kind = g.m, g.k.kind
         if not m or m.n < n - 2 or m.game then return end
         if kind == "opens" then
-            if m.open then shut(g, "closed with the button") else open(g) end
+            if not m.open then open(g) elseif not has then shut(g, "closed with the button") end
         elseif kind == "magazine" and m.inside then
             room(g, true)
             eject(g)
-        else hint(kind == "magazine" and "magazine" or m.had > 0 and not m.ready and "pump" or "shells") end
+        elseif not has then hint(kind == "magazine" and "magazine" or m.had > 0 and not m.ready and "pump" or "shells") end
     end
     local function enter(g, clip, k)
         local m = g.m
         local first = m.had == 0
-        m.inside, m.goes_in, m.fall = true, { t = 0 }, nil
+        m.inside, m.goes_in = true, { t = 0 }
         sound(g, "in")
         shake(RIGHT, 190, 45) shake(LEFT, 190, 45)
         if room(g, true) > 0 then put(g, k) end
-        clip.off = false
         told(g, "%s goes in, %.1f s after it was taken; %s", g.k.kind == "shells" and "a shell" or "a magazine", (n - (clip.n or n)) * S.every / 1e6, first and "there was nothing left" or "there was something left")
     end
     local function forward(g, c) -- the slide, or the pump, with no hand on it
@@ -298,11 +314,19 @@ function new_reload(tools)
             end
             return on
         end
+        if m.cleared then m.cleared = m.cleared + c.dt end
         if c.clip then
-            if c.clip.off and not m.inside and under < ENTERS then
-                enter(g, c.clip, -1)
-                m.used = true
-                return true
+            if c.clip.off and under < ENTERS then
+                if not m.inside and (m.cleared or 9) > CLEARS then
+                    enter(g, c.clip, -1)
+                    m.used = true
+                    return true
+                end
+                if m.inside and not c.clip.full then -- there is one in it
+                    c.clip.full = true
+                    shake(LEFT, 90, 30) shake(RIGHT, 60, 20)
+                    hint("full")
+                end
             end
             return under < ENTERS + 0.1
         end
@@ -332,17 +356,12 @@ function new_reload(tools)
         local m, k = g.m, g.k
         local at = p and (p - k.port):length() or 9
         if c.clip then
-            if c.clip.again then
-                if at > AGAIN then
-                    c.clip.again, c.clip.off = nil, true
-                    m.used = room(g, true) <= 0 -- by now the one before is in it
-                end
-            elseif c.clip.off and at < ENTERS then
+            if c.clip.off and at < ENTERS then
                 enter(g, c.clip, 1)
-                c.clip.again, c.clip.hand = true, (c.clip.hand or HANDFUL) - 1
-                m.used = c.clip.hand <= 0 or room(g, true) <= 0
+                m.used = true
+                return true
             end
-            return at < AGAIN + 0.05
+            return at < ENTERS + 0.1
         end
         if m.ready then
             m.front, m.grab, m.alone = nil, nil, nil
@@ -387,10 +406,17 @@ function new_reload(tools)
         local at = p and (p - k.port):length() or 9
         if m.open and not c.clip and c.turns > FLICK then shut(g, "closed with a flick") return false end
         if c.clip then
-            if m.open and not m.inside and c.clip.off and at < ENTERS then
-                enter(g, c.clip, -1)
-                m.used = true
-                return true
+            if c.clip.off and at < ENTERS then
+                if m.open and not m.inside then
+                    enter(g, c.clip, -1)
+                    m.used = true
+                    return true
+                end
+                if not m.open and not c.clip.full then
+                    c.clip.full = true
+                    shake(LEFT, 90, 30)
+                    hint("unlock")
+                end
             end
             return at < ENTERS + 0.1
         end
@@ -404,7 +430,7 @@ function new_reload(tools)
         if not R.by_parts(g) then return false end
         local m = g.m
         if not m or m.n < n - 30 and m.had ~= c.left then ready(g, c.left) m = g.m end -- it was somewhere else in the meantime
-        m.n = n
+        m.n, m.spare = n, c.spare
         local was = m.ready
         if c.loads then -- the game does all of it, and it is as new after that
             m.game = true
@@ -478,6 +504,39 @@ function new_reload(tools)
         sdk.hook(fn(APP .. "survivor.fsmv2.action.SurvivorPumpAction", "onUpdate"), function() if R.gun and R.pumps(R.gun) then return 1 end end)
     end)
 
+    ---------------------------------------------------------------- two magazines at once
+    -- The gun has only one. For the one before to be seen too, there is another gun of which only the magazine is near: the rest is under the ground.
+    local twins = {}
+    local function twin_of(g) local t = g.twin return t and valid(t.go) and J.get_Valid:call(t.j) == true and t or nil end
+    local function show(t, at, turn)
+        if not t.seen then
+            t.seen = true
+            t.go:call("set_DrawSelf", true)
+        end
+        MOVE_TO:call(t.place, at)
+        for _, j in ipairs(t.rest) do J.set_LocalPosition:call(j, DEEP) end
+        J.set_Position:call(t.j, at)
+        J.set_Rotation:call(t.j, turn)
+    end
+    local function unseen(t)
+        if not t or not t.seen then return end
+        t.seen = nil
+        if valid(t.go) then t.go:call("set_DrawSelf", false) end
+    end
+    local function away(t)
+        if valid(t.go) then fn("via.GameObject", "destroy(via.GameObject)"):call(nil, t.go) end
+    end
+    function R.leave() for _, t in ipairs(twins) do unseen(t) end end
+    local function tidy() -- the ones of guns that are not there any more, and of those that are not in the hand
+        for i = #twins, 1, -1 do
+            local t = twins[i]
+            if not valid(t.g.go) or not valid(t.go) then
+                table.remove(twins, i)
+                away(t)
+            elseif t.seen and t.g ~= R.gun then unseen(t) end
+        end
+    end
+
     ---------------------------------------------------------------- where the parts are
     local function mine(j) -- to put it back
         for _, w in ipairs(was) do if w[1] == j then return w end end
@@ -550,13 +609,23 @@ function new_reload(tools)
         R.posed = n
         if R.by_parts(g) and m and m.n >= n - 2 and not m.game and alive(g) then
             part = g.part
+            local other = twin_of(g)
+            local both = false -- whether the other one is seen
             if part then
+                local own = false -- whether the one of the gun has where to be
                 if clip then
-                    mine(part.j)
-                    bring(part.j, part.turn, k.mid, k.up)
-                    m.from, m.from_turn = J.get_Position:call(part.j), J.get_Rotation:call(part.j)
-                    m.from, m.from_turn = gq:inverse() * (m.from - gp), gq:inverse() * m.from_turn
+                    local pos, turn = bring(part.turn, k.mid, k.up, g.grip)
+                    m.from, m.from_turn = gq:inverse() * (pos - gp), gq:inverse() * turn
+                    if m.inside or not some_left(m) then m.fall = nil end -- there are no more than two; and if none is left, it is the one that was on the floor
+                    if other and (m.inside or m.fall) then
+                        show(other, pos, turn)
+                        both = true
+                    else
+                        goes(part.j, pos, turn)
+                        own = true
+                    end
                 elseif m.goes_in and m.from then -- from the hand to under where it goes, and in
+                    own = true
                     local e = m.goes_in
                     e.t = e.t + dt / GOES_IN
                     local home, turn = k.kind == "magazine" and part.at or k.port, part.turn
@@ -566,11 +635,21 @@ function new_reload(tools)
                         if k.kind ~= "magazine" then hide(part.j) end
                     elseif e.t < 0.5 then goes(part.j, gp + gq * m.from:lerp(gate, e.t * 2), (gq * m.from_turn:slerp(turn, e.t * 2)):normalized())
                     else goes(part.j, gp + gq * gate:lerp(home, e.t * 2 - 1), (gq * turn):normalized()) end
-                elseif m.fall and k.kind == "magazine" then
+                end
+                if m.fall and k.kind == "magazine" then
+                    local with_own = not own and not m.inside
                     local pos, turn = falls(g, gp, gq, dt)
-                    if pos then goes(part.j, pos, turn) else hide(part.j) end
-                elseif not m.inside then hide(part.j) end
+                    if pos and with_own then
+                        goes(part.j, pos, turn)
+                        own = true
+                    elseif pos and other and not both then
+                        show(other, pos, turn)
+                        both = true
+                    end
+                end
+                if not own and not m.inside then hide(part.j) end
             end
+            if not both then unseen(other) end
             if g.slide and k.stays and not g.pull and m.had == 0 and m.stuck then stays_at(g, m) end
             if g.slide and (m.back > 0 or not m.ready or n < m.hush) then
                 for _, s in ipairs({ g.slide, g.also }) do
@@ -676,7 +755,7 @@ function new_reload(tools)
             end
         end
         if not rest() then return end
-        local got = { slid = slid and open(slid) and goes_to(slid, by_name[g.slide.name], FINE // 2) or nil }
+        local got = { loads = loads, slid = slid and open(slid) and goes_to(slid, by_name[g.slide.name], FINE // 2) or nil }
         local function sounds(m) -- of what it says to the sound engine: when, and which one
             local from, set, out, others = SOUNDS.of:call(g.o), sdk.create_instance(KEYS):add_ref(), {}, 0
             if not from then return out end
@@ -750,6 +829,7 @@ function new_reload(tools)
     end
     local function learnt(g, got) -- what the table said goes when the gun says something else
         local k = {}
+        g.loads = got.loads
         for name, v in pairs(g.k) do k[name] = v end
         local guess = KINDS[g.number]
         if got.sounds then g.sounds = got.sounds end
@@ -771,33 +851,207 @@ function new_reload(tools)
         g.k, g.m = k, g.k.kind == k.kind and g.m or nil
         note("  so it is loaded as what has %s: its way out %s, its slide %.1f cm", k.kind == "opens" and "something to open" or k.kind == "shells" and "shells" or "a magazine", g.out and string.format("%.2f %.2f %.2f", g.out.x, g.out.y, g.out.z) or "?", (g.pull or k.pull or 0) * 100)
     end
-    local job
-    -- The first time ever that this is done, it is written down before. If the game does not get to the end of it twice, it is not done again.
+    -- How the character holds what goes into the gun: in their own movement of loading it, the one that takes as long as that of the gun, the part goes with
+    -- the left hand for a while. From there, where it is in that hand, and how the fingers are.
+    local AGAIN = "again"               -- the gun is not in the hand any more
+    local holds = {}
+    local function grasp(g) -- as look()
+        local who, its = tools.body(g), MOVES:call(g.o)
+        if not g.loads or not g.part then return nil end
+        if not (who and its) then return AGAIN end
+        local key, part, loads = who.called .. " " .. g.called, g.part, g.loads
+        if holds[key] ~= nil then return holds[key] end
+        its = its:add_ref()
+        local info, theirs, at = sdk.create_instance(INFO):add_ref(), sdk.create_instance(INFO):add_ref(), sdk.create_instance(DATA):add_ref()
+        local function rest() coroutine.yield() return valid(g.go) and R.gun == g and J.get_Valid:call(who.wrist) == true end
+        local function above(j) -- it, and what it hangs from
+            local list = {}
+            while j and #list < 24 do
+                list[#list + 1] = { j = j, hash = LOOK.hash:call(j), p = j:call("get_BaseLocalPosition"), q = j:call("get_BaseLocalRotation") }
+                j = j:call("get_Parent")
+                j = j and j:add_ref()
+            end
+            return list
+        end
+        local function place(from, list, frame) -- where the first one is, in the axes of what is above the last one
+            local p, q = NOTHING, AS_IT_IS
+            for _, e in ipairs(list) do
+                local by, turn = e.p, e.q
+                if LOOK.where:call(from, e.hash, frame + 0.0, at) == true then
+                    by, turn = LOOK.has_p:call(at) == true and LOOK.p:call(at) or by, LOOK.has_q:call(at) == true and LOOK.q:call(at) or turn
+                end
+                p, q = by + turn * p, (turn * q):normalized()
+            end
+            return p, q
+        end
+        local hand, from, in_gun = above(who.wrist), above(who.joint), above(part.j)
+        while #hand > 1 and #from > 0 and hand[#hand].j == from[#from].j do hand[#hand], from[#from] = nil, nil end -- what both of them hang from moves the two in the same way
+
+        local all, looked, seen, tag = {}, 0, {}, loads.name:match("_(%u+%d+)_") or loads.name
+        for b = 0, min(BANKS, LOOK.banks:call(who.motion) or 0) - 1 do
+            local bank = LOOK.bank:call(who.motion, b)
+            local id = bank and LOOK.id:call(bank)
+            for i = 0, id and not seen[id] and min(WAYS, LOOK.many:call(who.motion, id) or 0) - 1 or -1 do
+                if LOOK.one:call(who.motion, id, i, theirs) == true and LOOK.kind:call(theirs) == MOTION and abs(LOOK.last:call(theirs) - loads.last) < 1.5 then
+                    local name = tostring(LOOK.name:call(theirs))
+                    all[#all + 1] = { bank = id, i = i, name = name, like = (name:lower():find("reload", 1, true) and 2 or 0) + (name:find(tag, 1, true) and 1 or 0) + 1 / (#all + 2) }
+                end
+                looked = looked + 1
+                if looked % AT_ONCE == 0 and not rest() then return AGAIN end
+            end
+            if id then seen[id] = true end
+        end
+        table.sort(all, function(a, b) return a.like > b.like end)
+        local names = {}
+        for i, m in ipairs(all) do names[i] = m.name end
+        note("of the %d movements of %s, those that take as long as %s: %s", looked, who.called, loads.name, #all > 0 and table.concat(names, ", "):sub(1, 500) or "none")
+
+        local best, whose, nearest
+        local function open(m) return LOOK.one:call(who.motion, m.bank, m.i, theirs) == true and LOOK.one:call(its, loads.bank, loads.i, info) == true end
+        local function in_hand(frame) -- where the part is in the axes of the left wrist
+            local p, q = place(info, in_gun, frame)
+            if (p - part.at):length() < OUT_OF then return nil end
+            local w, wq = place(theirs, hand, frame)
+            local j, jq = place(theirs, from, frame)
+            local back = wq:inverse()
+            local e = { from = frame, to = frame, at = back * (j + jq * (who.at + who.turn * p) - w), turn = (back * (jq * who.turn * q)):normalized() }
+            local far = (e.at - who.palm):length()
+            nearest = min(nearest or far, far)
+            return far < IN_HAND and e or nil
+        end
+        for k = 1, min(CLOSELY, #all) do
+            local m, now = all[k], nil
+            if not rest() then return AGAIN end
+            for frame = 0, open(m) and math.floor(loads.last) or -1 do
+                local e = in_hand(frame)
+                if e and now and (e.at - now.at):length() < KEEPS and turned(e.turn, now.turn) < TURNS_IN then now.to = frame else now = e end
+                if now and now.to - now.from >= HELD and (not best or now.to - now.from > best.to - best.from) then best, whose = now, m end
+                if frame % 3 == 2 and not (rest() and open(m)) then return AGAIN end
+            end
+            if best and m.like >= 2 then break end
+        end
+        holds[key] = false
+        if not best then
+            note("  what goes into the %s is not in the left hand in any of them; at %.1f cm from it at least", g.called, 100 * (nearest or 9))
+            return false
+        end
+        if not (rest() and open(whose)) then holds[key] = nil return AGAIN end
+        local grip, frame = nil, (best.from + best.to) // 2
+        grip = in_hand(frame) or best
+        grip.digits = {}
+        for i, j in ipairs(who.digits) do
+            local q = LOOK.where:call(theirs, LOOK.hash:call(j), frame + 0.0, at) == true and LOOK.has_q:call(at) == true and LOOK.q:call(at)
+            grip.digits[i] = q or j:call("get_BaseLocalRotation")
+        end
+        local by, front = grip.at - who.palm, grip.turn * part.turn:inverse() * OUT
+        note("  so what goes into the %s is held as %s does from %d to %d: at %.1f %.1f %.1f cm from the middle of the left hand, its front to %.2f %.2f %.2f of the wrist", g.called, whose.name, best.from, best.to, 100 * by.x, 100 * by.y, 100 * by.z, front.x, front.y, front.z)
+        holds[key] = grip
+        return grip
+    end
+
+    local function double(g) -- as look()
+        local from = comp(g.go, MESH)
+        local model, paint = from and from:call("getMesh"), from and from:call("get_Material")
+        if not (model and paint and g.part) then return nil end
+        local go = fn("via.GameObject", "create(System.String, via.Folder)"):call(nil, "re2vr_magazine", g.go:call("get_Folder")):add_ref()
+        local t = { g = g, go = go, place = go:call("get_Transform"):add_ref(), rest = {}, seen = true }
+        twins[#twins + 1] = t
+        unseen(t)
+        local its = go:call(CREATE, sdk.typeof(MESH)):add_ref()
+        its:call("setMesh", model)
+        its:call("set_Material", paint)
+        local function lost(why)
+            note("the %s has only one magazine to be seen: %s", g.called, why)
+            t.g = { go = nil } -- tidy() takes it away
+            return nil
+        end
+        local waited = 0
+        repeat
+            coroutine.yield()
+            waited = waited + 1
+            if not valid(g.go) or not valid(go) or waited > COMES then return lost("the other one does not come") end
+        until its:call("get_MeshReady") == true and its:call("get_MaterialReady") == true
+        for i = 0, min(256, from:call("getPartsEnableCount") or 0) - 1 do its:call("setPartsEnable", i, from:call("getPartsEnable", i) == true) end
+        for i = 0, min(64, from:call("get_MaterialNum") or 0) - 1 do its:call("setMaterialsEnable", i, from:call("getMaterialsEnable", i) == true) end
+        local j, joints = t.place:call("getJointByName(System.String)", g.part.name), t.place:call("get_Joints")
+        for _, x in ipairs(joints and joints:get_elements() or {}) do if not x:call("get_Parent") then t.rest[#t.rest + 1] = x:add_ref() end end
+        if not j or #t.rest == 0 then return lost("the other one has no parts") end
+        t.j = j:add_ref()
+        for _ = 1, SHOWN do -- on top of the one of the gun, where nobody sees it
+            if R.gun ~= g or not valid(g.go) or not valid(go) or J.get_Valid:call(g.part.j) ~= true then
+                t.g = { go = nil }
+                return AGAIN
+            end
+            local at = J.get_Position:call(g.part.j)
+            show(t, at, J.get_Rotation:call(g.part.j))
+            local off = (J.get_Position:call(t.j) - at):length()
+            if off > 0.005 then return lost(string.format("the other one ends at %.1f cm from where it has to be", 100 * off)) end
+            coroutine.yield()
+        end
+        unseen(t)
+        note("the %s has another magazine to be seen, ready in %d frames", g.called, waited)
+        return t
+    end
+
+    ---------------------------------------------------------------- little by little
+    -- The first time ever that one of these things is done, it is written down before. If the game does not get to the end of it twice, it is not done again.
     local NEVER, ONCE, FINE_, TWICE = 0, 1, 2, 3
+    local WORKS = {
+        reads = { f = look, called = "the movements of the ", never = "the movements of the guns are not read" },
+        holds = { f = grasp, called = "how they hold what goes into the ", never = "how the character holds what goes into a gun is not looked at", hand = true },
+        twins = { f = double, called = "the other magazine of the ", never = "only one magazine is seen at once", hand = true },
+    }
+    local job
+    local function ask(what, g) R.asked[#R.asked + 1] = { what = what, g = g } end
+    local function got(what, g, x)
+        if what == "holds" then g.grip = x or nil return end
+        if what == "twins" then g.twin = x return end
+        if x then try("what they say", learnt, g, x) end
+        if g.k.kind == "magazine" then ask("twins", g) elseif g.loads and g.k ~= PLAIN then ask("holds", g) end
+    end
+    local function next_job()
+        for i, e in ipairs(R.asked or {}) do
+            if not valid(e.g.go) then table.remove(R.asked, i) return nil end
+            if not WORKS[e.what].hand or R.gun == e.g then return table.remove(R.asked, i) end
+        end
+    end
     function R.study()
-        if R.blind or not (R.asked and R.asked[1] or job) then return end
-        local reads = S.reads or NEVER
-        if reads ~= FINE_ and not R.since then
-            if reads == TWICE then R.blind = true return note("the game did not get to the end of this the last times: the movements of the guns are not read") end
-            S.reads, R.since = reads == ONCE and TWICE or ONCE, n
-            remember()
+        tidy()
+        job = job or next_job()
+        if not job then return end
+        local what, g = job.what, job.g
+        local w, was = WORKS[what], S[what] or NEVER
+        if was ~= FINE_ and not w.since then
+            w.was = was
+            if was == TWICE then
+                w.since = -math.huge
+                note("the game did not get to the end of this the last times: %s", w.never)
+            else
+                S[what], w.since = was == ONCE and TWICE or ONCE, n
+                remember()
+            end
         end
-        if R.since and n - R.since < 180 then return end
-        if not job then
-            local g = table.remove(R.asked, 1)
-            if not valid(g.go) then return end
-            job = { g = g, run = coroutine.create(look) }
+        if w.since == -math.huge then
+            job = nil
+            return got(what, g)
         end
-        local ok, got = coroutine.resume(job.run, job.g)
-        if not ok then failed("the movements of the " .. job.g.called, got) end
+        if w.since and n - w.since < 180 then return end
+        job.run = job.run or coroutine.create(w.f)
+        local ok, x = coroutine.resume(job.run, g)
+        if not ok then failed(w.called .. g.called, x) end
         if coroutine.status(job.run) ~= "dead" then return end
-        local g = job.g
+        local times = (job.times or 0) + 1
         job = nil
-        if S.reads ~= FINE_ then
-            S.reads, R.since = FINE_, nil
+        if S[what] ~= FINE_ then -- if it did not get to do it, that says nothing
+            S[what], w.since = (what == "reads" or ok and x ~= nil and x ~= AGAIN) and FINE_ or w.was, nil
             remember()
         end
-        if ok and got and valid(g.go) then try("what they say", learnt, g, got) end
+        if not valid(g.go) then return end
+        if ok and x == AGAIN then
+            if times < 9 then R.asked[#R.asked + 1] = { what = what, g = g, times = times } end
+            return
+        end
+        got(what, g, ok and x or nil)
     end
     return R
 end

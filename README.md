@@ -43,7 +43,7 @@ The police station was always meant to be walked through with a flashlight in on
 - **Your whole head**: turn, lean, crouch, take a step. The character walks after you
 - **Your hands** with the Sense controllers: arms, fingers, guns and flashlight go where your hands go, and shots go where the gun points
 - **Guns held with both hands**: rest the left one on it and it takes hold
-- **Reloading part by part**, each kind of gun in its own way: magazines and slides, pumps, cylinders. Or straight from the belt, or with the button
+- **Reloading part by part**, each kind of gun in its own way: magazines and slides, shells one by one, pumps, cylinders. Or straight from the belt, or with the button
 - **Guns put away on your body**: a short one at your right hip, a long one over your right shoulder, and out of there again
 - **A knife that cuts when you swing it**
 - **Comfort**: turning in steps, eye height, crosshair on or off, smoothing, sharpness, vibration
@@ -77,7 +77,9 @@ The police station was always meant to be walked through with a flashlight in on
 | Knife by swinging it | Works on console. It went away in some positions: corrected in this release, not yet confirmed |
 | Reloading part by part | Works on console with a pistol, the magnum, a submachine gun and the shotgun. Revolvers, grenade launcher, flamethrower and spark shot: not yet confirmed |
 | How the left hand holds magazines, shells and slides | Corrected in this release, not yet confirmed |
-| Reloading only by hand, guns put away at the hip or over the shoulder | New in this release, not yet confirmed on console |
+| Reloading only by hand, with Circle as the button of the magazine | Works on console |
+| The new magazine in your hand before the old one is out, one shell each time, nothing at the belt without ammunition | New in this release, not yet confirmed on console |
+| Guns put away at the hip or over the shoulder | New in this release, not yet confirmed on console |
 | Rocket launchers, pump shotguns with both hands | Work on console |
 | Turning in steps, crosshair off, vibration, sharpness, choosing the language | New in this release, not yet confirmed on console |
 | Throwing grenades, breaking free, scenes | With the game's own arms and animations |
@@ -125,7 +127,7 @@ They follow the ones of [REFramework](https://github.com/praydog/REFramework), t
 | **Left trigger** held + **left stick** | The directional buttons: change weapon |
 | **Left stick** / pressed | Walk to where you look / run |
 | **Right stick** / pressed | Turn / another kind of ammunition |
-| **Circle** | Reload, as in the game. If you chose to do it [only by hand](#reloading), the magazine comes out |
+| **Circle** | Reload, as in the game. With a new magazine in your left hand, or if you chose to do it [only by hand](#reloading), the one in the gun falls out |
 | **Cross** / **Triangle** | Action / inventory |
 | **Options** / held | Pause / map |
 | **L3 + R3**, a tap | The menu of the mod. In the game's own menus, it centres the view |
@@ -147,12 +149,14 @@ With your left hand and its grip. **Reload** in the menu says how:
 | Gun | How |
 |---|---|
 | **Pistols, submachine guns** | 1. Grip at the butt, or at the magazine: it comes out and falls<br>2. Grip at your belt: there is another one in your hand. Take it to the gun<br>3. If the gun was empty, take the slide with the grip, pull it back and let it go |
-| **Shotguns** | Grip at your belt and take each shell to the gun. After each shot, pump: with your left hand on the pump, back and forwards |
+| **Shotguns** | Grip at your belt and take the shell to the gun, one each time. After each shot, pump: with your left hand on the pump, back and forwards |
 | **Revolvers, grenade launcher** | 1. Grip in the middle of the gun: it opens<br>2. Grip at your belt, and take the rounds to it<br>3. Grip again, or a flick of the wrist: it closes |
 | **Flamethrower, spark shot** | As a magazine, without a slide: the tank comes out and another one goes in |
 | **The rest** | Grip at your belt, and take the ammunition to the gun |
 
-As in a real gun, the slide is only needed when nothing was left in the chamber. A magazine that you take out does not lose its bullets. The controllers vibrate when something is within reach, and a message says what is missing if you pull the trigger of a gun that is not ready. While a gun waits to be loaded, the left hand does not take hold of it by itself.
+**In a hurry**, take the new magazine first: grip at your belt, and on the way to the gun press **Circle**. The old one falls and the new one goes in. A revolver or a grenade launcher opens with it, and the rounds go in.
+
+As in a real gun, the slide is only needed when nothing was left in the chamber. A magazine that you take out does not lose its bullets. With no ammunition left there is nothing at your belt, except to put back the magazine that you have just taken out. The controllers vibrate when something is within reach, and a message says what is missing if you pull the trigger of a gun that is not ready. While a gun waits to be loaded, the left hand does not take hold of it by itself.
 
 ## Putting guns away
 

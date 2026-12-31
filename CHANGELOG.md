@@ -4,15 +4,18 @@ The version is the one that `re2vr.elf` shows when it starts. The builds before 
 
 ## 0.1.0-alpha
 
-Build 14, the first public version.
+Build 15, the first public version.
 
 New in it, and not yet confirmed on console:
 
+- **A quick reload**: take the new magazine from your belt first, and on the way to the gun press Circle. The old one falls and the new one goes in; both are seen meanwhile
+- With no ammunition left there is nothing to take from the belt. There were magazines for ever
+- One shell each time that the hand goes to the belt, and it leaves the hand when it goes into the gun
+- A shell is in the hand as the character has it when they load the gun. Where the game does not say, in the middle of the fist
 - **Guns are put away on your body**: a short one at your right hip, a long one over your right shoulder, with the right grip. There, and in the same way, you take them out
 - The left hand has magazines, shells and slides as the right one has the butt of a gun: inside of the fist. They were turned, and next to it
 - The slide is taken where the hand is, between its middle and its back end
 - The left hand takes hold of a gun once it rests on it, and not when it goes by to load it
-- *Only by hand*, a new way of reloading: Circle is the button of the magazine, and it falls out
 - The cross of the weapons comes in the middle of where you look, and stays there
 - *Debug messages* in the menu: with *No*, the notifications only say what fails or what you ask for
 - Every notification says which build it is, not only the version. The menu too
@@ -20,6 +23,7 @@ New in it, and not yet confirmed on console:
 
 Since build 11, confirmed on console:
 
+- *Only by hand*, a new way of reloading: Circle is the button of the magazine, and it falls out
 - **Reloading part by part**, each kind of gun in its own way: take the magazine out, take another one from your belt, pull the slide; load shells one by one and pump after each shot; open, fill and close what opens. The parts and how far they go come from the game's own animations. The two ways of before are still in the menu
 - Rocket launchers shoot where they point. They shot at one fixed place
 - The left hand no longer spins while a shotgun is pumped
